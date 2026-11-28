@@ -140,6 +140,7 @@ func (c *Config) ActivateProvider(name string) error {
 	if err := validateTimeoutValue("provider "+name+" timeout", int64(provider.Timeout)); err != nil {
 		return err
 	}
+	switched := c.ActiveProvider != "" && c.ActiveProvider != name
 	c.ActiveProvider = name
 	c.Endpoint = provider.Endpoint
 	c.APIKey = provider.APIKey
@@ -148,6 +149,11 @@ func (c *Config) ActivateProvider(name string) error {
 	}
 	if provider.Timeout > 0 {
 		c.Timeout = provider.Timeout
+	}
+	if switched {
+		c.ChatCapabilities = provider.ChatCapabilities
+	} else {
+		c.ChatCapabilities = c.ChatCapabilities.Merge(provider.ChatCapabilities)
 	}
 	return nil
 }
@@ -174,5 +180,6 @@ func (c *Config) UpdateActiveProvider() {
 	}
 	p.Model = c.Model
 	p.Timeout = c.Timeout
+	p.ChatCapabilities = c.ChatCapabilities
 	c.Providers[c.ActiveProvider] = p
 }

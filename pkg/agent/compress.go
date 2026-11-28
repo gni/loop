@@ -39,15 +39,20 @@ func CompressionThresholdRatio() float64 {
 // compression threshold ratio. CompactionTrigger and UI context meters share
 // this formula so 100% on the status bar matches auto-compaction.
 func CompactionLimit(effectiveLimit int, ratio ...float64) int {
+	return CompactionLimitWithLimits(effectiveLimit, limits.Current(), ratio...)
+}
+
+func CompactionLimitWithLimits(effectiveLimit int, bounds limits.Limits, ratio ...float64) int {
 	if effectiveLimit <= 0 {
 		return 0
 	}
+	bounds = limits.Resolve(bounds)
 	// A reserve larger than the local context would request compaction after
 	// every tool turn. Scale it down while keeping room for the output floor.
-	outputFloor := limits.Current().CompletionTokenFloor
+	outputFloor := bounds.CompletionTokenFloor
 	framingHeadroom := max(64, effectiveLimit/40)
 	minimumReserve := min(max(0, effectiveLimit-1), outputFloor+framingHeadroom)
-	reserve := min(limits.CompactionReserveTokens(), max(1, effectiveLimit/4))
+	reserve := min(bounds.CompactionReserveTokens, max(1, effectiveLimit/4))
 
 	r := CompressionThresholdRatio()
 	if len(ratio) > 0 && ratio[0] > 0 {
@@ -75,12 +80,12 @@ func CompactionTrigger(promptTokens, completionTokens, effectiveLimit int, ratio
 }
 
 // CompactionLimit returns the usable pre-compaction token budget for the given
-// effective context window using this agent's configured compression threshold.
+// effective context window using this agent's configured limits and threshold.
 func (a *Agent) CompactionLimit(effectiveLimit int) int {
 	if effectiveLimit <= 0 {
 		return 0
 	}
-	return CompactionLimit(effectiveLimit, a.CompressionThreshold())
+	return CompactionLimitWithLimits(effectiveLimit, a.GetLimits(), a.CompressionThreshold())
 }
 
 // GetStatusContextLimit returns the usable pre-compaction token budget for UI
@@ -90,7 +95,10 @@ func (a *Agent) GetStatusContextLimit(currentPromptTokens int) int {
 }
 
 func (a *Agent) CompactionTrigger(promptTokens, completionTokens, effectiveLimit int) bool {
-	return CompactionTrigger(promptTokens, completionTokens, effectiveLimit, a.CompressionThreshold())
+	if effectiveLimit <= 0 || promptTokens <= 0 {
+		return false
+	}
+	return promptTokens+completionTokens >= a.CompactionLimit(effectiveLimit)
 }
 
 func (a *Agent) maybeCompress(ctx context.Context, messages *[]db.Message, sessionID string, theme style.UITheme, w io.Writer, allowlist []string, promptTokens, completionTokens, effectiveLimit int, engine *TurnEngine) (int, int, error) {
@@ -286,7 +294,8 @@ func (a *Agent) CompressHistoryWithOutcome(
 		a.emit(Event{Type: "compaction_end", SessionID: sessionID, IsError: compressionErr != nil, Data: metrics})
 	}()
 
-	keepMsgCount := keepRecentMessageCount(snapshot, max(512, a.GetEffectiveContextLimit(0)/3))
+	keepBudget := min(a.GetLimits().CompactionKeepRecentTokens, max(512, a.GetEffectiveContextLimit(0)/3))
+	keepMsgCount := keepRecentMessageCount(snapshot, keepBudget)
 	keepIdx := len(snapshot) - keepMsgCount
 	if keepIdx <= 1 {
 		fmt.Fprintln(w, "conversation is already compact (too few messages to compress).")
@@ -302,7 +311,7 @@ func (a *Agent) CompressHistoryWithOutcome(
 	readFiles := sortedMapKeys(readFilesMap)
 	modifiedFiles := sortedMapKeys(modifiedFilesMap)
 
-	summaryPrompt := fmt.Sprintf(domaintool.SystemPromptsSnapshot().CompressionPrompt, transcript)
+	summaryPrompt := fmt.Sprintf(a.PromptCatalog().SystemPromptsSnapshot().CompressionPrompt, transcript)
 	if len(instructions) > 0 && strings.TrimSpace(instructions[0]) != "" {
 		summaryPrompt += fmt.Sprintf("\n\nUser Instructions for Focus: %s", strings.TrimSpace(instructions[0]))
 	}

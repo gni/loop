@@ -88,7 +88,6 @@ func (sr *StreamRenderer) StartToolCall(toolName string, toolCallIndex int) {
 		sr.parser.PathPrinted = false
 		sr.parser.IsContent = false
 		sr.parser.IsPath = false
-		sr.parser.IsRawStream = false
 		sr.parser.OutputBuf.Reset()
 		sr.parser.LineBuffer.Reset()
 		sr.parser.InString = false
@@ -110,31 +109,6 @@ func (sr *StreamRenderer) StartToolCall(toolName string, toolCallIndex int) {
 	}
 }
 
-func (sr *StreamRenderer) SetToolTarget(target string, toolCallIndex int) {
-	sr.mu.Lock()
-	defer sr.mu.Unlock()
-	if sr.parser != nil {
-		if sr.parser.ActiveToolName == "task_state" {
-			return
-		}
-		if sr.parser.ActiveToolIndex < 0 && toolCallIndex >= 0 {
-			sr.parser.ActiveToolIndex = toolCallIndex
-		}
-		sr.parser.Path = target
-		sr.parser.IsRawStream = true
-		if sr.parser.GuessedLang == "" && target != "" {
-			sr.parser.GuessedLang = DetectLangFromPath(target)
-		}
-		if sr.parser.TitlePrinted {
-			sr.parser.PathPrinted = true
-			sr.parser.UpdateStreamTitleWithPath(sr.w, sr.theme)
-		} else if sr.parser.StreamWrites {
-			sr.parser.PrintStreamTitle(sr.w, sr.theme)
-			sr.parser.PathPrinted = true
-		}
-	}
-}
-
 func (sr *StreamRenderer) WriteToolCall(content string) {
 	if len(content) > 0 {
 		sr.runBeforeWrite()
@@ -146,11 +120,7 @@ func (sr *StreamRenderer) WriteToolCall(content string) {
 	}
 
 	if sr.parser != nil {
-		if sr.parser.IsRawStream {
-			sr.parser.FeedRaw(content, sr.w, sr.theme)
-		} else {
-			sr.parser.Feed(content, sr.w, sr.theme)
-		}
+		sr.parser.Feed(content, sr.w, sr.theme)
 	}
 }
 

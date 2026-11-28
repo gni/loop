@@ -40,7 +40,7 @@ func DrawStaticStatsLine(w io.Writer, theme style.UITheme, spinnerFrame, textToD
 	_, _ = w.Write(buf.Bytes())
 }
 
-func DrawStaticPromptSeparatorWithHover(w io.Writer, showThinking bool, reasoningEffort string, showAutoBadge, autoApprove, commandsOpen bool, activeThemeName string, hovered HoverTarget, theme style.UITheme, width, height, pasteLinesOffset int, gitBranch ...string) []Hitbox {
+func DrawStaticPromptSeparatorWithHover(w io.Writer, showThinking bool, reasoningEffort string, showAutoBadge, autoApprove, commandsOpen bool, activeThemeName string, hovered HoverTarget, expandTooltips bool, theme style.UITheme, width, height, pasteLinesOffset int, gitBranch ...string) []Hitbox {
 	if w == nil || height < 5 {
 		return nil
 	}
@@ -48,7 +48,7 @@ func DrawStaticPromptSeparatorWithHover(w io.Writer, showThinking bool, reasonin
 	if sepRow < 1 {
 		return nil
 	}
-	line, hitboxes := formatPromptSeparatorLayout(showThinking, reasoningEffort, showAutoBadge, autoApprove, true, commandsOpen, activeThemeName, hovered, sepRow, theme, width, gitBranch...)
+	line, hitboxes := formatPromptSeparatorLayout(showThinking, reasoningEffort, showAutoBadge, autoApprove, true, commandsOpen, activeThemeName, hovered, expandTooltips, sepRow, theme, width, gitBranch...)
 	var buf bytes.Buffer
 	sync := !terminal.InSyncFrame(w)
 	if sync {
@@ -65,11 +65,11 @@ func DrawStaticPromptSeparatorWithHover(w io.Writer, showThinking bool, reasonin
 	return hitboxes
 }
 
-func DrawStatusBarWithHover(w io.Writer, theme style.UITheme, width, height, scrollBottom int, indicator string, collapsed, hovered bool, newStatusBarText string) *Hitbox {
+func DrawStatusBarWithHover(w io.Writer, theme style.UITheme, width, height, scrollBottom int, indicator string, collapsed, hovered, expandTooltips bool, newStatusBarText string) *Hitbox {
 	if w == nil || height < 4 {
 		return nil
 	}
-	sepLine, hb := FormatStatusBarSeparatorLayout(width, height-1, indicator, collapsed, hovered, theme)
+	sepLine, hb := FormatStatusBarSeparatorLayout(width, height-1, indicator, collapsed, hovered, expandTooltips, theme)
 	var buf bytes.Buffer
 	sync := !terminal.InSyncFrame(w)
 	if sync {

@@ -10,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/alecthomas/chroma/v3/quick"
-
 	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/domain/task"
 	domaintool "loop/pkg/domain/tool"
@@ -86,25 +84,8 @@ func highlightToolBody(body, toolName, argsJSON string, isJSON, bodyWasStreamed 
 	}
 
 	lang = syntax.ResolveSyntaxLanguage(lang, body)
-	chromaStyle := theme.ChromaStyle
-	if chromaStyle == "" {
-		chromaStyle = "github-dark"
-	}
-	formatter := style.ChromaFormatterName()
-	if formatter == "" {
-		return body
-	}
 	var codeBuf bytes.Buffer
-	err := quick.Highlight(&codeBuf, body, lang, formatter, chromaStyle)
-	if err != nil && formatter != "terminal256" {
-		codeBuf.Reset()
-		err = quick.Highlight(&codeBuf, body, lang, "terminal256", chromaStyle)
-	}
-	if err != nil {
-		codeBuf.Reset()
-		err = quick.Highlight(&codeBuf, body, lang, "terminal16", chromaStyle)
-	}
-	if err == nil && codeBuf.Len() > 0 {
+	if err := syntax.Highlight(&codeBuf, body, lang, theme.ChromaStyle); err == nil && codeBuf.Len() > 0 {
 		return codeBuf.String()
 	}
 	return body

@@ -60,6 +60,7 @@ type SettingItem struct {
 	Value       func() string
 	EditValue   func() string
 	Secret      bool
+	SecretMask  func(string) string
 	Description string
 	Options     []string
 	IsBool      bool
@@ -401,11 +402,14 @@ func RunSettingsMenuLoop(rlInput io.Reader, rlOutput io.Writer, theme style.UITh
 					if item.EditValue != nil {
 						initial = item.EditValue()
 					}
+					fieldTitle := "Edit " + strings.TrimSpace(item.Name)
 					var err error
-					if item.Secret {
-						_, err = ReadMenuSecretField(sr, sigChan, rlOutput, theme, "Edit "+item.Name, item.Description, "Value", initial, item.OnEdit)
+					if item.SecretMask != nil {
+						_, err = ReadMenuMaskedField(sr, sigChan, rlOutput, theme, fieldTitle, item.Description, "Value", initial, item.SecretMask, item.OnEdit)
+					} else if item.Secret {
+						_, err = ReadMenuSecretField(sr, sigChan, rlOutput, theme, fieldTitle, item.Description, "Value", initial, item.OnEdit)
 					} else {
-						_, err = ReadMenuField(sr, sigChan, rlOutput, theme, "Edit "+item.Name, item.Description, "Value", initial, item.OnEdit)
+						_, err = ReadMenuField(sr, sigChan, rlOutput, theme, fieldTitle, item.Description, "Value", initial, item.OnEdit)
 					}
 					comp.Invalidate()
 					if err != nil && !errors.Is(err, ErrSelectionCancelled) {

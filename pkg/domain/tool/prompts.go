@@ -113,6 +113,108 @@ func AgentTemplatesSnapshot() AgentToolTemplates {
 	return MasterAgentTemplates
 }
 
+// ReadPromptCatalog loads the embedded default prompt catalog and optionally
+// overlays a user catalog file without mutating process-global state.
+func ReadPromptCatalog(path string) (*PromptCatalog, error) {
+	catalog, err := decodeCatalog(embeddedPromptCatalog)
+	if err != nil {
+		return nil, fmt.Errorf("embedded prompt catalog is invalid: %w", err)
+	}
+	if path != "" {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			if os.IsNotExist(err) {
+				return &catalog, nil
+			}
+			return nil, fmt.Errorf("failed to read prompt catalog: %w", err)
+		}
+		user, err := decodeCatalog(data)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse prompt catalog JSON: %w", err)
+		}
+		mergeCatalog(&catalog, user)
+	}
+	return &catalog, nil
+}
+
+// DefaultPromptCatalog returns a snapshot of the active default catalog.
+func DefaultPromptCatalog() *PromptCatalog {
+	catalogMu.RLock()
+	defer catalogMu.RUnlock()
+	sp := MasterSystemPrompts
+	if sp.CoreRules != nil {
+		sp.CoreRules = append([]string(nil), sp.CoreRules...)
+	}
+	toolsCopy := make(map[string]ToolPrompt, len(MasterToolPrompts))
+	for k, v := range MasterToolPrompts {
+		tp := v
+		if v.Guidelines != nil {
+			tp.Guidelines = append([]string(nil), v.Guidelines...)
+		}
+		if v.ParamDescriptions != nil {
+			tp.ParamDescriptions = maps.Clone(v.ParamDescriptions)
+		}
+		toolsCopy[k] = tp
+	}
+	return &PromptCatalog{
+		SystemPrompts:      sp,
+		ToolPrompts:        toolsCopy,
+		Templates:          MasterTemplates,
+		AgentToolTemplates: MasterAgentTemplates,
+		RuntimeMessages:    maps.Clone(MasterRuntimeMessages),
+	}
+}
+
+func (c *PromptCatalog) SystemPromptsSnapshot() SystemPrompts {
+	if c == nil {
+		return SystemPromptsSnapshot()
+	}
+	sp := c.SystemPrompts
+	if sp.CoreRules != nil {
+		sp.CoreRules = append([]string(nil), sp.CoreRules...)
+	}
+	return sp
+}
+
+func (c *PromptCatalog) TemplatesSnapshot() PromptTemplates {
+	if c == nil {
+		return TemplatesSnapshot()
+	}
+	return c.Templates
+}
+
+func (c *PromptCatalog) AgentTemplatesSnapshot() AgentToolTemplates {
+	if c == nil {
+		return AgentTemplatesSnapshot()
+	}
+	return c.AgentToolTemplates
+}
+
+func (c *PromptCatalog) FormatCoreRules(workspaceRoot string) []string {
+	if c == nil {
+		return FormatCoreRules(workspaceRoot)
+	}
+	rules := make([]string, 0, len(c.SystemPrompts.CoreRules))
+	for _, r := range c.SystemPrompts.CoreRules {
+		if strings.Contains(r, "%s") {
+			rules = append(rules, fmt.Sprintf(r, workspaceRoot))
+		} else {
+			rules = append(rules, r)
+		}
+	}
+	return rules
+}
+
+func (c *PromptCatalog) RuntimeMessage(key, fallback string) string {
+	if c == nil {
+		return RuntimeMessage(key, fallback)
+	}
+	if v := c.RuntimeMessages[key]; v != "" {
+		return v
+	}
+	return fallback
+}
+
 func LoadPromptCatalog(path string) error {
 	customTools := make(map[string]bool)
 	catalog, err := decodeCatalog(embeddedPromptCatalog)

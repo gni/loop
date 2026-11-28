@@ -147,7 +147,7 @@ func (a *Agent) consumeTurnChunks(
 		a.emit(Event{Type: "message_update", SessionID: sessionID, Delta: chunk.Content, Kind: chunk.Type})
 		if chunk.Content != "" {
 			switch chunk.Type {
-			case "reasoning", "text", "tool_name", "tool_target", "tool_call":
+			case "reasoning", "text", "tool_name", "tool_call":
 				now := time.Now()
 				if genStart.IsZero() {
 					genStart = now
@@ -183,18 +183,12 @@ func (a *Agent) consumeTurnChunks(
 				loader.Feed()
 			}
 			toolStream.Feed(chunk)
-		case "tool_target":
-			streamChars += len(chunk.Content)
-			streamTokens = DisplayTokensFromChars(streamChars)
-			toolStream.Feed(chunk)
 		case "tool_call":
 			streamChars += len(chunk.Content)
 			streamTokens = DisplayTokensFromChars(streamChars)
 			if loader != nil {
 				loader.Feed()
 			}
-			toolStream.Feed(chunk)
-		case "tool_done":
 			toolStream.Feed(chunk)
 		}
 		a.refreshStreamPresentation(sr)

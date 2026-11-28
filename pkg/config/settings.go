@@ -60,7 +60,6 @@ func (cfg *Config) normalizeValues() {
 	if mode, err := ParseAskUserMode(cfg.AskUserMode); err == nil {
 		cfg.AskUserMode = mode
 	}
-	cfg.ToolProtocol = strings.ToLower(strings.TrimSpace(cfg.ToolProtocol))
 	cfg.ContextProfile = strings.ToLower(strings.TrimSpace(cfg.ContextProfile))
 	cfg.HistoryCompression = strings.ToLower(strings.TrimSpace(cfg.HistoryCompression))
 	if cfg.CompressionThreshold > 0 {
@@ -75,18 +74,28 @@ type settingDescriptor struct {
 	field reflect.StructField
 }
 
-// Build schema metadata once; configuration values remain instance-owned.
-var settingsSchema = func() []settingDescriptor {
-	t := reflect.TypeFor[Config]()
+// collectSettingDescriptors recursively flattens anonymous embedded config
+// structs so reflection lookups work identically with grouped domain structs.
+func collectSettingDescriptors(t reflect.Type, prefix []int) []settingDescriptor {
 	fields := make([]settingDescriptor, 0, t.NumField())
-	for field := range t.Fields() {
+	for i := 0; i < t.NumField(); i++ {
+		field := t.Field(i)
+		index := append(append([]int(nil), prefix...), i)
+		if field.Anonymous && field.Type.Kind() == reflect.Struct && field.Tag.Get("json") == "" {
+			fields = append(fields, collectSettingDescriptors(field.Type, index)...)
+			continue
+		}
 		key := strings.Split(field.Tag.Get("json"), ",")[0]
 		if key != "" && key != "-" {
+			field.Index = index
 			fields = append(fields, settingDescriptor{key: key, field: field})
 		}
 	}
 	return fields
-}()
+}
+
+// Build schema metadata once; configuration values remain instance-owned.
+var settingsSchema = collectSettingDescriptors(reflect.TypeFor[Config](), nil)
 
 var settingsByKey = func() map[string]reflect.StructField {
 	fields := make(map[string]reflect.StructField, len(settingsSchema))
@@ -160,11 +169,6 @@ func (cfg *Config) SetValue(key, value string) error {
 	switch field.Type.Kind() {
 	case reflect.String:
 		switch key {
-		case "tool_protocol":
-			value = strings.ToLower(strings.TrimSpace(value))
-			if value != "json" && value != "xml" {
-				return fmt.Errorf("tool_protocol must be json or xml")
-			}
 		case "reasoning_effort":
 			var err error
 			value, err = ParseReasoningEffort(value)

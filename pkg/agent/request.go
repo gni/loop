@@ -55,7 +55,6 @@ func sanitizeRequestMessagesWithOptions(inputMsgs []db.Message, preserveReasonin
 		}
 
 		if msg.Role == "assistant" {
-			msg.Content = StripFallbackToolMarkup(msg.Content)
 			if len(msg.ToolCalls) > 0 {
 				normalisedTCs := make([]db.ToolCall, len(msg.ToolCalls))
 				copy(normalisedTCs, msg.ToolCalls)
@@ -130,18 +129,16 @@ func (p *OpenAICompatibleProvider) prepareChatCompletionRequestContext(ctx conte
 	preserveReasoning := p.PreserveReasoningEnabled()
 	validMessages, _ := sanitizeRequestMessagesWithOptions(messages, preserveReasoning)
 
-	proto := toolProtocolForConfig(p.Config)
-	finalTools := proto.PrepareWireTools(tools, p.Config != nil && p.Config.CompactPrompt)
-	wireMessages := proto.PrepareWireMessages(validMessages)
+	finalTools := prepareToolDefinitions(tools, p.Config != nil && p.Config.CompactPrompt)
 	var compactFallback func() []db.Message
 	if historyCompressionEnabled(p.Config) {
 		compactFallback = func() []db.Message {
 			compacted := CompactHistoricalToolOutputs(messages)
 			valid, _ := sanitizeRequestMessagesWithOptions(compacted, preserveReasoning)
-			return proto.PrepareWireMessages(valid)
+			return valid
 		}
 	}
-	cleanMessages, maxCompTokens, err := p.budgetRequestContextWithFallback(ctx, wireMessages, finalTools, compactFallback)
+	cleanMessages, maxCompTokens, err := p.budgetRequestContextWithFallback(ctx, validMessages, finalTools, compactFallback)
 	if err != nil {
 		return ChatCompletionRequest{}, nil, nil, err
 	}

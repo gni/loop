@@ -347,7 +347,6 @@ func (f *FallbackStreamRenderer) WriteReasoning(string)                      {}
 func (f *FallbackStreamRenderer) Flush()                                     {}
 func (f *FallbackStreamRenderer) HasOutput() bool                            { return false }
 func (f *FallbackStreamRenderer) StartToolCall(string, int)                  {}
-func (f *FallbackStreamRenderer) SetToolTarget(string, int)                  {}
 func (f *FallbackStreamRenderer) WriteToolCall(string)                       {}
 func (f *FallbackStreamRenderer) GetToolTitleLineNumber(int) int             { return -1 }
 func (f *FallbackStreamRenderer) DidStreamToolBody(int) bool                 { return false }

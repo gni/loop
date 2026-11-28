@@ -277,12 +277,8 @@ func listProviders(w io.Writer, cfg *config.Config, theme UITheme) {
 		}
 
 		apiKeyDisplay := "none"
-		if item.APIKey != "" {
-			if strings.HasPrefix(item.APIKey, "$") || strings.HasPrefix(item.APIKey, "env:") {
-				apiKeyDisplay = item.APIKey
-			} else {
-				apiKeyDisplay = "configured"
-			}
+		if strings.TrimSpace(item.APIKey) != "" {
+			apiKeyDisplay = interactive.MaskAPIKey(item.APIKey)
 		}
 		timeoutDisplay := ""
 		if item.Timeout > 0 {

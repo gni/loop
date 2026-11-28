@@ -19,11 +19,11 @@ func hoverButtonStyle(theme style.UITheme, accent color.Color) style.Style {
 }
 
 func formatPromptSeparatorLine(showThinking bool, reasoningEffort string, showAutoBadge, autoApprove bool, theme style.UITheme, width int, gitBranch ...string) string {
-	line, _ := formatPromptSeparatorLayout(showThinking, reasoningEffort, showAutoBadge, autoApprove, false, false, "", HoverNone, 0, theme, width, gitBranch...)
+	line, _ := formatPromptSeparatorLayout(showThinking, reasoningEffort, showAutoBadge, autoApprove, false, false, "", HoverNone, false, 0, theme, width, gitBranch...)
 	return line
 }
 
-func formatPromptSeparatorLayout(showThinking bool, reasoningEffort string, showAutoBadge, autoApprove, showCommandsBtn, commandsOpen bool, activeThemeName string, hovered HoverTarget, sepRow int, theme style.UITheme, width int, gitBranch ...string) (string, []Hitbox) {
+func formatPromptSeparatorLayout(showThinking bool, reasoningEffort string, showAutoBadge, autoApprove, showCommandsBtn, commandsOpen bool, activeThemeName string, hovered HoverTarget, expandTooltips bool, sepRow int, theme style.UITheme, width int, gitBranch ...string) (string, []Hitbox) {
 	available := width - 1
 	if available <= 0 {
 		return "", nil
@@ -38,7 +38,8 @@ func formatPromptSeparatorLayout(showThinking bool, reasoningEffort string, show
 	// auto-approve icon ("↯", soft theme secondary accent when auto_approve is on,
 	// dim border color when off so it remains clickable/tappable on desktop and mobile),
 	// and reasoning badge ("∴ low", "∴ med", "∴ high", "∴ max", "∴ off") unless hidden.
-	// When hovered, each badge expands inline like a tooltip.
+	// Clickable buttons always highlight on hover; when expandTooltips is true they
+	// also expand inline into descriptive labels.
 	effort := strings.ToLower(strings.TrimSpace(reasoningEffort))
 	showBadge := effort != "hidden"
 
@@ -58,9 +59,11 @@ func formatPromptSeparatorLayout(showThinking bool, reasoningEffort string, show
 			st = style.NewStyle().Foreground(theme.Primary).Bold(true)
 		}
 		if hovered == HoverCommandsButton {
-			raw = " / commands "
-			padL, padR = 0, 1
 			st = hoverButtonStyle(theme, theme.Primary)
+			if expandTooltips {
+				raw = " / commands "
+				padL, padR = 0, 1
+			}
 		}
 		rightParts = append(rightParts, rightPart{
 			target:   HoverCommandsButton,
@@ -78,9 +81,11 @@ func formatPromptSeparatorLayout(showThinking bool, reasoningEffort string, show
 		themePadL, themePadR := 1, 1
 		themeSt := style.NewStyle().Foreground(theme.Primary)
 		if hovered == HoverThemeButton {
-			themeRaw = " ◐ theme: " + themeLabel + " "
-			themePadL, themePadR = 0, 1
 			themeSt = hoverButtonStyle(theme, theme.Primary)
+			if expandTooltips {
+				themeRaw = " ◐ theme: " + themeLabel + " "
+				themePadL, themePadR = 0, 1
+			}
 		}
 		rightParts = append(rightParts, rightPart{
 			target:   HoverThemeButton,
@@ -97,16 +102,20 @@ func formatPromptSeparatorLayout(showThinking bool, reasoningEffort string, show
 		if autoApprove {
 			st = autoOnStyle
 			if hovered == HoverAutoBadge {
-				raw = " ↯ auto: on "
 				st = hoverButtonStyle(theme, theme.Secondary)
-				padL, padR = 0, 1
+				if expandTooltips {
+					raw = " ↯ auto: on "
+					padL, padR = 0, 1
+				}
 			}
 		} else {
 			st = autoOffStyle
 			if hovered == HoverAutoBadge {
-				raw = " ↯ auto: off "
 				st = hoverButtonStyle(theme, theme.TextMuted)
-				padL, padR = 0, 1
+				if expandTooltips {
+					raw = " ↯ auto: off "
+					padL, padR = 0, 1
+				}
 			}
 		}
 		rightParts = append(rightParts, rightPart{
@@ -120,12 +129,16 @@ func formatPromptSeparatorLayout(showThinking bool, reasoningEffort string, show
 	if showBadge {
 		label := "off"
 		switch effort {
+		case "minimal":
+			label = "min"
 		case "low":
 			label = "low"
 		case "medium", "med":
 			label = "med"
 		case "high":
 			label = "high"
+		case "xhigh":
+			label = "xhigh"
 		case "max":
 			label = "max"
 		}
@@ -145,7 +158,9 @@ func formatPromptSeparatorLayout(showThinking bool, reasoningEffort string, show
 		raw := "∴ " + label
 		styled := iconStyle.Render("∴") + " " + labelStyle.Render(label)
 		if hovered == HoverReasoningBadge {
-			raw = " ∴ reasoning: " + label + " "
+			if expandTooltips {
+				raw = " ∴ reasoning: " + label + " "
+			}
 			styled = hoverButtonStyle(theme, theme.Primary).Render(raw)
 		}
 
@@ -184,7 +199,7 @@ func formatPromptSeparatorLayout(showThinking bool, reasoningEffort string, show
 		}
 		if b != "" {
 			branchDisplay := "⎇ " + b
-			if hovered == HoverGitBranch {
+			if expandTooltips && hovered == HoverGitBranch {
 				branchDisplay = "⎇ branch: " + b
 				branchStyle = style.NewStyle().Foreground(theme.Primary).Bold(true)
 			}

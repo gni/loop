@@ -5,12 +5,11 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/agent/fallback"
 	"loop/pkg/db"
 )
 
 const maxResponseBytes = 16 << 20
-const maxResponseToolCalls = fallback.MaxToolCalls
+const maxResponseToolCalls = 1024
 
 // responseBudget bounds retained output independently of per-event wire limits.
 type responseBudget int

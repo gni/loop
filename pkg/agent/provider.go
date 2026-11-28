@@ -224,42 +224,6 @@ func startStreamWatchdogWithActiveIdle(ctx context.Context, initialTimeout, acti
 	return streamCtx, kick, markActive, &timedOut, stop
 }
 
-func (p *OpenAICompatibleProvider) newStreamTextFilter(ctx context.Context, chunkChan chan<- StreamChunk, chunkType string, dest *strings.Builder) *FallbackToolTextFilter {
-	observer := p.chunkDropObserver(ctx)
-	emit := func(text string) {
-		dest.WriteString(text)
-		emitChunkObserved(ctx, chunkChan, StreamChunk{Type: chunkType, Content: text}, observer)
-	}
-	filter := toolProtocolForConfig(p.Config).NewStreamTextFilter(
-		emit,
-		func(toolName string, idx int) {
-			emitChunkObserved(ctx, chunkChan, StreamChunk{Type: "tool_name", Content: toolName, ToolCallIndex: idx, Fallback: true}, observer)
-		},
-		func(target string, idx int) {
-			emitChunkObserved(ctx, chunkChan, StreamChunk{Type: "tool_target", Content: target, ToolCallIndex: idx, Fallback: true}, observer)
-		},
-		func(chunk string, idx int) {
-			emitChunkObserved(ctx, chunkChan, StreamChunk{Type: "tool_call", Content: chunk, ToolCallIndex: idx, Fallback: true}, observer)
-		},
-	)
-	filter.SetToolEndCallback(func(idx int) {
-		emitChunkObserved(ctx, chunkChan, StreamChunk{Type: "tool_done", ToolCallIndex: idx, Fallback: true}, observer)
-	})
-	return filter
-}
-
-// newReasoningTextFilter strips fallback XML tool tags from reasoning text
-// without emitting live tool chunks. Otherwise tool tags mentioned inside
-// <think>...</think> hijack ToolCallIndex 0 and drop real tool streaming.
-func (p *OpenAICompatibleProvider) newReasoningTextFilter(ctx context.Context, chunkChan chan<- StreamChunk, dest *strings.Builder) *FallbackToolTextFilter {
-	observer := p.chunkDropObserver(ctx)
-	emit := func(text string) {
-		dest.WriteString(text)
-		emitChunkObserved(ctx, chunkChan, StreamChunk{Type: "reasoning", Content: text}, observer)
-	}
-	return toolProtocolForConfig(p.Config).NewStreamTextFilter(emit, nil, nil, nil)
-}
-
 func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	ctx context.Context,
 	messages []db.Message,
@@ -329,7 +293,7 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	// tokens arrive, causing long silent gaps after streaming reasoning.
 	// Allow a bounded 3x idle grace once the stream is active when tools are
 	// attached, without altering short test timeouts (<10s) or nostop mode.
-	if timeoutDuration >= 10*time.Second && len(tools) > 0 && toolProtocolForConfig(p.Config).UsesNativeSchemas() {
+	if timeoutDuration >= 10*time.Second && len(tools) > 0 {
 		activeIdleTimeout = min(timeoutDuration*3, 10*time.Minute)
 	}
 
@@ -396,26 +360,21 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	streamReader := transportllm.NewStreamReader(resp.Body)
 	streamReader.OnActivity = kickTimer
 
-	var textBuilder, rawTextBuilder, cleanReasoningBuilder strings.Builder
+	var textBuilder, cleanReasoningBuilder strings.Builder
 	toolCallsMap := make(map[int]*db.ToolCall)
 	argumentBuffers := make(toolArgumentBuffers)
-	toolProto := toolProtocolForConfig(p.Config)
-	captureRawText := !toolProto.UsesNativeSchemas()
-
-	textFilter := p.newStreamTextFilter(ctx, chunkChan, "text", &textBuilder)
-	reasoningFilter := p.newReasoningTextFilter(ctx, chunkChan, &cleanReasoningBuilder)
+	observer := p.chunkDropObserver(ctx)
 
 	emitText := func(text string) {
 		if text != "" {
-			if captureRawText {
-				rawTextBuilder.WriteString(text)
-			}
-			textFilter.Write(text)
+			textBuilder.WriteString(text)
+			emitChunkObserved(ctx, chunkChan, StreamChunk{Type: "text", Content: text}, observer)
 		}
 	}
 	emitReasoning := func(text string) {
 		if text != "" {
-			reasoningFilter.Write(text)
+			cleanReasoningBuilder.WriteString(text)
+			emitChunkObserved(ctx, chunkChan, StreamChunk{Type: "reasoning", Content: text}, observer)
 		}
 	}
 
@@ -427,14 +386,12 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 
 	buildMessage := func() *db.Message {
 		thinkingFilter.Flush()
-		textFilter.Flush()
-		reasoningFilter.Flush()
 
 		return &db.Message{
 			Role:     "assistant",
 			Provider: p.Config.ActiveProvider, Model: p.Config.Model, StopReason: finishReason,
 			Content:          textBuilder.String(),
-			ReasoningContent: toolProto.CleanReasoning(cleanReasoningBuilder.String()),
+			ReasoningContent: cleanReasoningBuilder.String(),
 			PromptTokens:     promptTokens,
 			CompletionTokens: completionTokens,
 			CacheReadTokens:  cacheReadTokens,
@@ -605,25 +562,12 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	}
 
 	assistantMsg := buildMessage()
-	var nativeCalls []db.ToolCall
 	if len(toolCallsMap) > 0 {
 		argumentBuffers.flush(toolCallsMap)
 		if err := validateProviderCalls(toolCallsMap); err != nil {
 			return assistantMsg, err
 		}
-		nativeCalls = orderedToolCalls(toolCallsMap)
-	}
-	rawSource := assistantMsg.Content
-	if captureRawText {
-		rawSource = rawTextBuilder.String()
-	}
-	parsedCalls, cleanContent, err := toolProto.ParseAssistantToolCalls(rawSource, nativeCalls)
-	if err != nil {
-		return assistantMsg, err
-	}
-	assistantMsg.ToolCalls = parsedCalls
-	if len(parsedCalls) > 0 && captureRawText {
-		assistantMsg.Content = cleanContent
+		assistantMsg.ToolCalls = orderedToolCalls(toolCallsMap)
 	}
 	if !hasUsableAssistantResponse(assistantMsg) {
 		return assistantMsg, fmt.Errorf("model server closed the stream after %s without a usable answer or tool call (HTTP %d, finish reason %q): %w", time.Since(requestStarted).Round(time.Second), resp.StatusCode, finishReason, ErrEmptyResponse)

@@ -94,15 +94,13 @@ func (p *OpenAICompatibleProvider) nativeRequestContext(ctx context.Context, mes
 	base := strings.TrimRight(p.Config.Endpoint, "/")
 	rawMessages := messages
 	messages, _ = sanitizeRequestMessages(rawMessages)
-	toolProto := toolProtocolForConfig(p.Config)
-	tools = toolProto.PrepareWireTools(tools, p.Config.CompactPrompt)
-	messages = toolProto.PrepareWireMessages(messages)
+	tools = prepareToolDefinitions(tools, p.Config.CompactPrompt)
 	var compactFallback func() []db.Message
 	if historyCompressionEnabled(p.Config) {
 		compactFallback = func() []db.Message {
 			compacted := CompactHistoricalToolOutputs(rawMessages)
 			valid, _ := sanitizeRequestMessages(compacted)
-			return toolProto.PrepareWireMessages(valid)
+			return valid
 		}
 	}
 	clean, maxTokens, err := p.budgetRequestContextWithFallback(ctx, messages, tools, compactFallback)
@@ -150,11 +148,7 @@ type nativeStreamState struct {
 	observer           ChunkDropObserver
 	result             *db.Message
 	text               strings.Builder
-	rawText            strings.Builder
 	reasoning          strings.Builder
-	textFilter         *FallbackToolTextFilter
-	reasoningFilter    *FallbackToolTextFilter
-	captureRawText     bool
 	calls              map[int]*db.ToolCall
 	argumentBuffers    toolArgumentBuffers
 	itemIndexes        map[string]int
@@ -198,19 +192,8 @@ func (s *nativeStreamState) emit(kind, delta string) {
 		s.generationStart = time.Now()
 	}
 	if kind == "reasoning" {
-		if s.reasoningFilter != nil {
-			s.reasoningFilter.Write(delta)
-			return
-		}
 		s.reasoning.WriteString(delta)
 	} else {
-		if s.captureRawText {
-			s.rawText.WriteString(delta)
-		}
-		if s.textFilter != nil {
-			s.textFilter.Write(delta)
-			return
-		}
 		s.text.WriteString(delta)
 	}
 	emitChunkObserved(s.streamCtx, s.chunks, StreamChunk{Type: kind, Content: delta}, s.observer)
@@ -335,14 +318,12 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 	result := &db.Message{Role: "assistant", Provider: p.Config.ActiveProvider, Model: p.Config.Model}
 	defer func() { p.requestCounter().observe(result.PromptTokens, estimatedInput) }()
 
-	toolProto := toolProtocolForConfig(p.Config)
 	state := &nativeStreamState{
 		streamCtx:          streamCtx,
 		api:                api,
 		chunks:             chunks,
 		observer:           p.chunkDropObserver(ctx),
 		result:             result,
-		captureRawText:     !toolProto.UsesNativeSchemas(),
 		calls:              make(map[int]*db.ToolCall),
 		argumentBuffers:    make(toolArgumentBuffers),
 		itemIndexes:        make(map[string]int),
@@ -350,16 +331,12 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 		thinkingText:       make(map[int]*strings.Builder),
 		thinkingSignatures: make(map[int]*strings.Builder),
 	}
-	state.textFilter = p.newStreamTextFilter(streamCtx, chunks, "text", &state.text)
-	state.reasoningFilter = p.newReasoningTextFilter(streamCtx, chunks, &state.reasoning)
 
 	finalized := false
 	defer func() {
 		if !finalized {
-			state.textFilter.Flush()
-			state.reasoningFilter.Flush()
 			result.Content = state.text.String()
-			result.ReasoningContent = toolProto.CleanReasoning(state.reasoning.String())
+			result.ReasoningContent = state.reasoning.String()
 		}
 	}()
 
@@ -395,10 +372,8 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 		}
 	}
 
-	state.textFilter.Flush()
-	state.reasoningFilter.Flush()
 	result.Content = state.text.String()
-	result.ReasoningContent = toolProto.CleanReasoning(state.reasoning.String())
+	result.ReasoningContent = state.reasoning.String()
 	result.StopReason = state.finish
 	finalized = true
 
@@ -418,21 +393,8 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 	if err := validateProviderCalls(state.calls); err != nil {
 		return result, err
 	}
-	var nativeCalls []db.ToolCall
 	if len(state.calls) > 0 {
-		nativeCalls = orderedToolCalls(state.calls)
-	}
-	rawSource := result.Content
-	if state.captureRawText {
-		rawSource = state.rawText.String()
-	}
-	parsedCalls, cleanContent, err := toolProto.ParseAssistantToolCalls(rawSource, nativeCalls)
-	if err != nil {
-		return result, err
-	}
-	result.ToolCalls = parsedCalls
-	if len(parsedCalls) > 0 && state.captureRawText {
-		result.Content = cleanContent
+		result.ToolCalls = orderedToolCalls(state.calls)
 	}
 
 	indexes := make([]int, 0, len(state.thinking))

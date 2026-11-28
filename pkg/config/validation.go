@@ -74,9 +74,6 @@ func (cfg *Config) ValidateSettings() error {
 			return err
 		}
 	}
-	if protocol := strings.ToLower(strings.TrimSpace(cfg.ToolProtocol)); protocol != "" && protocol != "json" && protocol != "xml" {
-		return fmt.Errorf("tool_protocol must be json or xml")
-	}
 	return nil
 }
 

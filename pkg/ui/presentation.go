@@ -129,14 +129,16 @@ func DrawStaticPromptSeparatorWithSpinnerLocked(w io.Writer, showThinking bool, 
 	if activeThemeName == "" {
 		activeThemeName = "studio"
 	}
-	hovered := render.HoverNone
+	hovered := ui.HoverTarget
+	expandTooltips := true
 	if ui.Config != nil {
 		showReasoning = ui.Config.ShowReasoningBadge
 		showBranch = ui.Config.ShowGitBranch
 		showAutoBadge = ui.Config.ShowAutoBadge
 		autoApprove = ui.Config.AutoApprove
-		if ui.Config.HoverTooltips {
-			hovered = ui.HoverTarget
+		expandTooltips = ui.Config.HoverTooltips
+		if ui.Config.NativeScroll {
+			hovered = render.HoverNone
 		}
 	}
 	ui.StateMu.Unlock()
@@ -158,7 +160,7 @@ func DrawStaticPromptSeparatorWithSpinnerLocked(w io.Writer, showThinking bool, 
 	if !showReasoning {
 		reasoningEffort = "hidden"
 	}
-	hitboxes := render.DrawStaticPromptSeparatorWithHover(agent.UnwrapWriter(w), showThinking, reasoningEffort, showAutoBadge, autoApprove, slashMenuOpen, activeThemeName, hovered, theme, width, height, pasteLinesOffset, branch)
+	hitboxes := render.DrawStaticPromptSeparatorWithHover(agent.UnwrapWriter(w), showThinking, reasoningEffort, showAutoBadge, autoApprove, slashMenuOpen, activeThemeName, hovered, expandTooltips, theme, width, height, pasteLinesOffset, branch)
 	ui.StateMu.Lock()
 	ui.PromptHitboxes = hitboxes
 	ui.StateMu.Unlock()

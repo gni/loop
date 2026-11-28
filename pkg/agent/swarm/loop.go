@@ -399,7 +399,7 @@ func (ma *MultiAgent) executeLoop(ctx context.Context, w io.Writer, theme style.
 					subagentCompletionTokens = agent.DisplayTokensFromChars(subagentStreamChars)
 					startResponseHeader()
 					sr.Write(chunk.Content)
-				case "tool_name", "tool_target":
+				case "tool_name":
 					subagentStreamChars += len(chunk.Content)
 					subagentCompletionTokens = agent.DisplayTokensFromChars(subagentStreamChars)
 				case "tool_call":

@@ -4,11 +4,14 @@ import (
 	"fmt"
 	"io"
 	"maps"
+	"os"
+	"os/signal"
 	"sort"
 	"strconv"
 	"strings"
 
 	"loop/pkg/config"
+	"loop/pkg/terminal"
 	"loop/pkg/ui/style"
 )
 
@@ -112,20 +115,11 @@ func RunInteractiveProviderConfig(
 						ID:   "prov_key_" + pName,
 						Name: "  api key",
 						Value: func() string {
-							key := cloned.Providers[pName].APIKey
-							if key == "" {
-								return "(not set)"
-							}
-							if strings.HasPrefix(key, "$") || strings.HasPrefix(key, "env:") {
-								return key
-							}
-							if len(key) <= 8 {
-								return "********"
-							}
-							return key[:4] + "..." + key[len(key)-4:] + " (masked)"
+							return MaskAPIKey(cloned.Providers[pName].APIKey)
 						},
 						EditValue:   func() string { return cloned.Providers[pName].APIKey },
 						Secret:      true,
+						SecretMask:  MaskAPIKeyInput,
 						Description: fmt.Sprintf("API key or env reference ($VAR) for '%s'", pName),
 						OnEdit: func(newVal string) error {
 							curr := cloned.Providers[pName]
@@ -191,42 +185,46 @@ func RunInteractiveProviderConfig(
 				Name:        "[ add new provider ]",
 				Value:       func() string { return "" },
 				Description: "Configure a new endpoint provider profile",
-				OnToggle: func() {
-					fmt.Fprint(rlOutput, "\r\n\r\n  === Add New Endpoint Provider ===\r\n")
-					fmt.Fprint(rlOutput, "  Provider name (e.g. brain, ollama, groq): ")
-					pName, err := ReadInputRaw(sr, rlOutput)
+				OnAction: MenuAction(func() error {
+					signals := make(chan os.Signal, 1)
+					terminal.NotifyResize(signals)
+					defer signal.Stop(signals)
+
+					pName, err := ReadMenuField(sr, signals, rlOutput, theme, "Add provider", "Name for this provider profile (e.g. brain, ollama, groq).", "Provider name", "", func(val string) error {
+						val = strings.TrimSpace(val)
+						if val == "" {
+							return fmt.Errorf("provider name cannot be empty")
+						}
+						if _, exists := cloned.Providers[val]; exists {
+							return fmt.Errorf("provider '%s' already exists", val)
+						}
+						return nil
+					})
 					if err != nil {
-						return
+						return err
 					}
 					pName = strings.TrimSpace(pName)
-					if pName == "" {
-						return
-					}
-					if _, exists := cloned.Providers[pName]; exists {
-						fmt.Fprint(rlOutput, "  Provider already exists. Press enter to continue...")
-						_, _ = ReadInputRaw(sr, rlOutput)
-						return
-					}
-					fmt.Fprint(rlOutput, "  Base endpoint URL: ")
-					pURL, err := ReadInputRaw(sr, rlOutput)
+
+					pURL, err := ReadMenuField(sr, signals, rlOutput, theme, "Add provider / "+MenuDisplayText(pName), "Base API endpoint URL for this provider.", "Endpoint URL", "", func(val string) error {
+						if strings.TrimSpace(val) == "" {
+							return fmt.Errorf("endpoint URL cannot be empty")
+						}
+						return nil
+					})
 					if err != nil {
-						return
+						return err
 					}
 					pURL = strings.TrimSpace(pURL)
-					if pURL == "" {
-						return
-					}
-					fmt.Fprint(rlOutput, "  Model identifier (optional): ")
-					pModel, err := ReadInputRaw(sr, rlOutput)
+
+					pModel, err := ReadMenuField(sr, signals, rlOutput, theme, "Add provider / "+MenuDisplayText(pName), "Model identifier to request (optional).", "Model", "", nil)
 					if err != nil {
-						return
+						return err
 					}
 					pModel = strings.TrimSpace(pModel)
 
-					fmt.Fprint(rlOutput, "  API key or $ENV_VAR (optional): ")
-					pKey, err := ReadInputRaw(sr, rlOutput)
+					pKey, err := ReadMenuMaskedField(sr, signals, rlOutput, theme, "Add provider / "+MenuDisplayText(pName), "API key or env reference ($VAR) (optional).", "API key", "", MaskAPIKeyInput, nil)
 					if err != nil {
-						return
+						return err
 					}
 					pKey = strings.TrimSpace(pKey)
 
@@ -241,7 +239,8 @@ func RunInteractiveProviderConfig(
 						Timeout:  cloned.Timeout,
 					}
 					cloned.ActiveProvider = pName
-				},
+					return nil
+				}),
 			})
 
 			return items

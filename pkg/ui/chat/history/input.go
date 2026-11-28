@@ -83,12 +83,12 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 		h.setHoverPointer(clickable)
 		return
 	}
-	if h.a != nil && !h.a.LiveSettings().HoverTooltips {
-		h.setHoverPointer(false)
-		return
-	}
 	state := ui.GetUI()
 	next := state.HitTestChrome(x, y)
+	tooltips := h.a == nil || h.a.LiveSettings().HoverTooltips
+	if !tooltips && !isClickableChromeTarget(next) {
+		next = render.HoverNone
+	}
 	h.setHoverPointer(isClickableChromeTarget(next))
 	changed, prev := state.SetHoverTarget(next)
 	if !changed {

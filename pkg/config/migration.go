@@ -31,6 +31,28 @@ func NormalizeConfigJSON(data []byte) ([]byte, error) {
 		return nil, fmt.Errorf("settings must contain a JSON object")
 	}
 
+	// Support optional grouped config sections ("ui", "inference", "context",
+	// "safety", "tls", "resources") alongside flat keys. Explicit top-level
+	// keys take precedence if both forms are present.
+	for _, section := range []string{"ui", "inference", "context", "safety", "tls", "resources"} {
+		raw, ok := values[section]
+		if !ok {
+			continue
+		}
+		if string(raw) != "null" {
+			var nested map[string]json.RawMessage
+			if err := json.Unmarshal(raw, &nested); err != nil {
+				return nil, fmt.Errorf("%s: %w", section, err)
+			}
+			for k, v := range nested {
+				if _, exists := values[k]; !exists {
+					values[k] = v
+				}
+			}
+		}
+		delete(values, section)
+	}
+
 	for old, alias := range legacyBooleans {
 		raw, ok := values[old]
 		if !ok {
@@ -51,6 +73,8 @@ func NormalizeConfigJSON(data []byte) ([]byte, error) {
 	// Workspace resource permission comes from trust, never from a config file.
 	delete(values, "disable_project_plugins")
 	delete(values, "project_resources")
+	// Legacy XML tool protocol option was removed; native JSON is always used.
+	delete(values, "tool_protocol")
 	if err := expandContextProfile(values); err != nil {
 		return nil, err
 	}

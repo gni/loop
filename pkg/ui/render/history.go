@@ -188,7 +188,7 @@ func PrintSessionHistory(
 				effort := strings.ToLower(strings.TrimSpace(cfg.ReasoningEffort))
 				reasoningVisible = reasoningVisible && effort != "off" && effort != "none"
 			}
-			onlyProgress := len(msg.ToolCalls) > 0 && strings.TrimSpace(agent.StripFallbackToolMarkup(msg.Content)) == "" && !reasoningVisible
+			onlyProgress := len(msg.ToolCalls) > 0 && strings.TrimSpace(msg.Content) == "" && !reasoningVisible
 			for _, tc := range msg.ToolCalls {
 				if tc.Function.Name != "task_state" {
 					onlyProgress = false
@@ -227,7 +227,7 @@ func PrintSessionHistory(
 				}
 			}
 
-			assistantContent := agent.StripFallbackToolMarkup(msg.Content)
+			assistantContent := msg.Content
 			if strings.TrimSpace(assistantContent) != "" {
 				if hasPrintedAnything {
 					fmt.Fprintln(w)

@@ -35,102 +35,10 @@ type streamedDraft struct {
 	edit             bool
 	linePrefix       string
 	lineStart        bool
-	xmlInTag         bool
-	xmlTag           strings.Builder
 	tail             []rune
 	liveTail         []rune
 	liveHead         int
 	pending          strings.Builder
-}
-
-// appendXML decodes XML <edit> body fragments (<old>...</old><new>...</new>)
-// into readable +/- lines without leaking XML tag markup or swallowing literal
-// '<' characters in code (such as "i < n", "<-ch", "<T>", "<div>", or conflict blocks).
-func (d *streamedDraft) appendXML(fragment string) {
-	emitLiteral := func(r rune) {
-		if d.readingBody {
-			if d.lineStart && (r == '\n' || r == '\r') {
-				return
-			}
-			d.appendVisible(r)
-		} else if r != '\n' && r != '\r' && r != ' ' && r != '\t' {
-			d.appendPlain(r)
-		}
-	}
-	flushPendingTag := func() {
-		raw := d.xmlTag.String()
-		d.xmlTag.Reset()
-		d.xmlInTag = false
-		emitLiteral('<')
-		for _, tr := range raw {
-			emitLiteral(tr)
-		}
-	}
-	for _, r := range fragment {
-		if d.xmlInTag {
-			if r == '>' {
-				raw := d.xmlTag.String()
-				d.xmlTag.Reset()
-				d.xmlInTag = false
-				tag := strings.ToLower(strings.TrimSpace(raw))
-				name := tag
-				if fields := strings.Fields(tag); len(fields) > 0 {
-					name = fields[0]
-				}
-				switch name {
-				case "old", "oldtext", "old_text":
-					d.readingBody = true
-					d.linePrefix = "- "
-					d.lineStart = true
-				case "new", "newtext", "new_text":
-					d.readingBody = true
-					d.linePrefix = "+ "
-					d.lineStart = true
-				case "/old", "/new", "/oldtext", "/old_text", "/newtext", "/new_text":
-					if d.readingBody && !d.lineStart {
-						d.appendPlain('\n')
-						d.lineStart = true
-					}
-					d.readingBody = false
-					d.linePrefix = ""
-				case "path", "/path", "instructions", "/instructions", "instruction", "/instruction", "description", "/description":
-					// Structural metadata tags are omitted from the live code excerpt.
-				default:
-					// Not a known edit XML delimiter (for example "<T>" or "<div>" in code).
-					emitLiteral('<')
-					for _, tr := range raw {
-						emitLiteral(tr)
-					}
-					emitLiteral('>')
-				}
-				continue
-			}
-			if r == '<' {
-				flushPendingTag()
-				d.xmlInTag = true
-				continue
-			}
-			if r == '\n' || r == '\r' || d.xmlTag.Len() >= 32 {
-				flushPendingTag()
-				emitLiteral(r)
-				continue
-			}
-			if d.xmlTag.Len() == 0 && r != '/' && !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z')) {
-				d.xmlInTag = false
-				emitLiteral('<')
-				emitLiteral(r)
-				continue
-			}
-			d.xmlTag.WriteRune(r)
-			continue
-		}
-		if r == '<' {
-			d.xmlInTag = true
-			d.xmlTag.Reset()
-			continue
-		}
-		emitLiteral(r)
-	}
 }
 
 func (d *streamedDraft) appendVisible(r rune) {

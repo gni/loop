@@ -15,27 +15,26 @@ func tpl() domaintool.PromptTemplates {
 }
 
 type SystemPromptConfig struct {
-	BaseInstruction   string
-	WorkspaceRoot     string
-	SkillsDir         string
-	CompactPrompt     bool
-	ToolProtocol      string
-	NativeToolSchemas bool
-	GuidedMode        bool
-	SkipObservation   bool
-	SequentialTools   bool
-	ActiveAgents      []string
-	Skills            []tool.Skill
-	AllSkills         []tool.Skill
-	LoadedSkills      []tool.Skill
-	MemoryContext     string
-	ProjectContext    string
-	ActiveTasks       []TaskInfo
-	UserGuidelines    string
-	Tools             []ToolEntry
-	Allowlist         []string
-	Task              string
-	ContextTokens     int
+	Catalog         *domaintool.PromptCatalog
+	BaseInstruction string
+	WorkspaceRoot   string
+	SkillsDir       string
+	CompactPrompt   bool
+	GuidedMode      bool
+	SkipObservation bool
+	SequentialTools bool
+	ActiveAgents    []string
+	Skills          []tool.Skill
+	AllSkills       []tool.Skill
+	LoadedSkills    []tool.Skill
+	MemoryContext   string
+	ProjectContext  string
+	ActiveTasks     []TaskInfo
+	UserGuidelines  string
+	Tools           []ToolEntry
+	Allowlist       []string
+	Task            string
+	ContextTokens   int
 }
 
 type ToolEntry struct {
@@ -81,7 +80,7 @@ func BuildSystemPrompt(cfg SystemPromptConfig) string {
 
 	baseInstruction, userGuidelines := splitInstruction(cfg.BaseInstruction)
 	userGuidelines = tool.FirstNonEmpty(userGuidelines, cfg.UserGuidelines)
-	systemPrompts := domaintool.SystemPromptsSnapshot()
+	systemPrompts := cfg.Catalog.SystemPromptsSnapshot()
 	baseInstruction = tool.FirstNonEmpty(baseInstruction, systemPrompts.DefaultIdentity)
 
 	tools := filterToolEntries(cfg.Tools, cfg.Allowlist)
@@ -111,7 +110,7 @@ func BuildSystemPrompt(cfg SystemPromptConfig) string {
 	}
 
 	var sb strings.Builder
-	t := tpl()
+	t := cfg.Catalog.TemplatesSnapshot()
 
 	sb.WriteString("<role>\n")
 	sb.WriteString(baseInstruction)
@@ -123,18 +122,22 @@ func BuildSystemPrompt(cfg SystemPromptConfig) string {
 	}
 	sb.WriteString(fmt.Sprintf(t.CwdSection, workspaceRoot))
 
-	proto := toolProtocolFor(cfg.ToolProtocol)
-	if cfg.ToolProtocol == "" && !cfg.NativeToolSchemas {
-		proto = defaultXMLToolProtocol
-	}
 	hasActiveAgents := false
+	agentTpl := cfg.Catalog.AgentTemplatesSnapshot()
+	var subagentToolLines strings.Builder
 	for _, name := range cfg.ActiveAgents {
-		if tool.IsAllowedTool("subagent__"+name, cfg.Allowlist) {
-			hasActiveAgents = true
-			break
+		toolName := "subagent__" + name
+		if !tool.IsAllowedTool(toolName, cfg.Allowlist) {
+			continue
+		}
+		hasActiveAgents = true
+		if !toolNames[toolName] {
+			subagentToolLines.WriteString(fmt.Sprintf(t.SubagentLine, name, fmt.Sprintf(agentTpl.SubagentPrompt, name)))
 		}
 	}
-	proto.FormatPromptTools(&sb, tools, toolNames, cfg)
+	if subagentToolLines.Len() > 0 {
+		sb.WriteString(fmt.Sprintf(t.ToolsSection, subagentToolLines.String()))
+	}
 
 	var ruleLines strings.Builder
 	seenRules := make(map[string]bool)
@@ -175,7 +178,7 @@ func BuildSystemPrompt(cfg SystemPromptConfig) string {
 		addRule("Read existing files before edit/overwrite; use edit for targeted changes, write for new or full files.")
 	}
 
-	for _, rule := range FormatCoreRules(workspaceRoot) {
+	for _, rule := range cfg.Catalog.FormatCoreRules(workspaceRoot) {
 		addRule(rule)
 	}
 	if !hasBash {
@@ -183,7 +186,7 @@ func BuildSystemPrompt(cfg SystemPromptConfig) string {
 	}
 	for _, entry := range tools {
 		guidelines := entry.Guidelines
-		if cfg.CompactPrompt && cfg.NativeToolSchemas {
+		if cfg.CompactPrompt {
 			guidelines = domaintool.CompactToolGuidelines(entry.Name, guidelines)
 		}
 		for _, rule := range guidelines {
@@ -317,7 +320,6 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, includeSubagentTools 
 	compact := false
 	instruction := ""
 	contextFiles := true
-	protocolName := "json"
 	skipObservation := false
 	sequentialTools := true
 	a.LLMProviderMu.RLock()
@@ -326,12 +328,10 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, includeSubagentTools 
 		compact = a.Config.CompactPrompt
 		instruction = a.Config.SystemInstruction
 		contextFiles = a.Config.ContextFiles
-		protocolName = toolProtocolForConfig(a.Config).Name()
 		skipObservation = !a.Config.FileObservationGuard
 		sequentialTools = !a.Config.ParallelToolCalls
 	}
 	a.LLMProviderMu.RUnlock()
-	nativeSchemas := toolProtocolFor(protocolName).UsesNativeSchemas()
 
 	projectCtx := ""
 	if contextFiles {
@@ -339,22 +339,21 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, includeSubagentTools 
 	}
 
 	return SystemPromptConfig{
-		Task:              a.knowledgeObjective(),
-		ContextTokens:     a.GetEffectiveContextLimit(0),
-		BaseInstruction:   instruction,
-		WorkspaceRoot:     tool.FirstNonEmpty(a.WorkspaceRoot, "."),
-		SkillsDir:         skillsDir,
-		CompactPrompt:     compact,
-		ToolProtocol:      protocolName,
-		NativeToolSchemas: nativeSchemas,
-		GuidedMode:        a.IsGuidedMode(),
-		SkipObservation:   skipObservation,
-		SequentialTools:   sequentialTools,
-		Skills:            a.GetActiveSkills(),
-		MemoryContext:     a.LoadMemoryContext(),
-		ProjectContext:    projectCtx,
-		Allowlist:         allowlist,
-		Tools:             PromptToolEntries(a.Registry, includeSubagentTools),
+		Catalog:         a.PromptCatalog(),
+		Task:            a.knowledgeObjective(),
+		ContextTokens:   a.GetEffectiveContextLimit(0),
+		BaseInstruction: instruction,
+		WorkspaceRoot:   tool.FirstNonEmpty(a.WorkspaceRoot, "."),
+		SkillsDir:       skillsDir,
+		CompactPrompt:   compact,
+		GuidedMode:      a.IsGuidedMode(),
+		SkipObservation: skipObservation,
+		SequentialTools: sequentialTools,
+		Skills:          a.GetActiveSkills(),
+		MemoryContext:   a.LoadMemoryContext(),
+		ProjectContext:  projectCtx,
+		Allowlist:       allowlist,
+		Tools:           PromptToolEntries(a.Registry, includeSubagentTools),
 	}
 }
 

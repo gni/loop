@@ -77,7 +77,7 @@ func New(a *agent.Agent, reader *interceptor.KeyInterceptorReader, writer *ui.Pr
 		if a != nil {
 			live := a.LiveSettings()
 			terminal.Default().SetMouseEnabled(!live.NativeScroll)
-			terminal.Default().SetMouseMotion(live.HoverTooltips)
+			terminal.Default().SetMouseMotion(!live.NativeScroll)
 		}
 		h.stopMouse = terminal.Default().BeginMouseTracking(reader.W)
 	}

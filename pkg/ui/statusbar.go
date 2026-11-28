@@ -98,12 +98,16 @@ func DrawStatusBarLocked(w io.Writer, theme UITheme) {
 	stateSnapshot := ui.State
 	collapse := ui.CollapseResults
 	showCollapse := true
-	hoverCollapse := false
+	hoverCollapse := ui.HoverTarget == render.HoverCollapseBadge
+	expandTooltips := true
 	if ui.Config != nil {
 		stateSnapshot.HideWorkspace = !ui.Config.ShowWorkspace
 		stateSnapshot.HideSession = !ui.Config.ShowSession
 		showCollapse = ui.Config.ShowCollapseBadge
-		hoverCollapse = ui.Config.HoverTooltips && ui.HoverTarget == render.HoverCollapseBadge
+		expandTooltips = ui.Config.HoverTooltips
+		if ui.Config.NativeScroll {
+			hoverCollapse = false
+		}
 	}
 	lastText := ui.LastStatusBarText
 	ui.StateMu.Unlock()
@@ -118,7 +122,11 @@ func DrawStatusBarLocked(w io.Writer, theme UITheme) {
 	}
 	hoverTag := ""
 	if hoverCollapse {
-		hoverTag = ":H"
+		if expandTooltips {
+			hoverTag = ":HT"
+		} else {
+			hoverTag = ":H"
+		}
 	}
 	deltaKey := newStatusBarText + indicator + hoverTag
 
@@ -136,7 +144,7 @@ func DrawStatusBarLocked(w io.Writer, theme UITheme) {
 
 	// Pinned controls bypass transcript writers, which acquire TerminalMu and
 	// would otherwise capture screen-control bytes as conversation output.
-	hb := render.DrawStatusBarWithHover(agent.UnwrapWriter(w), theme, width, height, scrollBottom, indicator, collapse, hoverCollapse, newStatusBarText)
+	hb := render.DrawStatusBarWithHover(agent.UnwrapWriter(w), theme, width, height, scrollBottom, indicator, collapse, hoverCollapse, expandTooltips, newStatusBarText)
 	ui.StateMu.Lock()
 	ui.StatusHitbox = hb
 	ui.StateMu.Unlock()

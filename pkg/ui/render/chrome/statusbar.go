@@ -434,9 +434,10 @@ func FormatStatusBarLine(state StatusBarState, theme style.UITheme, width int) s
 	return leftPart + strings.Repeat(" ", padding) + rightPart
 }
 
-// FormatStatusBarSeparatorLayout formats the status separator with optional hover expansion
-// and returns the 1-based hitbox for the collapse toggle indicator.
-func FormatStatusBarSeparatorLayout(width, row int, indicator string, collapsed, hovered bool, theme style.UITheme) (string, *Hitbox) {
+// FormatStatusBarSeparatorLayout formats the status separator with hover highlight
+// (and optional inline tooltip expansion when expandTooltips is true) and returns
+// the 1-based hitbox for the collapse toggle indicator.
+func FormatStatusBarSeparatorLayout(width, row int, indicator string, collapsed, hovered, expandTooltips bool, theme style.UITheme) (string, *Hitbox) {
 	available := width - 1
 	if available <= 0 {
 		return "", nil
@@ -455,7 +456,7 @@ func FormatStatusBarSeparatorLayout(width, row int, indicator string, collapsed,
 	}
 	display := indicator
 	padHit := 2
-	if hovered {
+	if hovered && expandTooltips {
 		if collapsed || indicator == "▸" {
 			display = " ▸ output: folded "
 		} else {

@@ -4,9 +4,7 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
-	"loop/pkg/agent/fallback"
 	"loop/pkg/db"
 )
 
@@ -40,76 +38,16 @@ type toolStreamState struct {
 	inString      bool
 	escaped       bool
 	complete      bool
-	rawTarget     bool
-	fromFallback  bool
-	hasTargetAttr bool
-	payloadKnown  bool
 	editDiffShown bool
 	readyNotified bool
 	draft         streamedDraft
 }
 
-func isRawBodyTargetTool(name string) bool {
-	switch name {
-	case "read", "list_directory", "grep", "find_files", "search_tools", "search_symbols",
-		"get_task_status", "stop_task", "load_skill", "load_mcp",
-		"inspect_subagent", "remove_subagent", "read_mcp_resource":
-		return true
-	default:
-		return false
-	}
-}
-
 // Track JSON completion in linear time. Validating the entire accumulated
 // argument string on every token would make large write previews quadratic.
 func (s *toolStreamState) appendArguments(fragment string) {
-	if !s.payloadKnown && !s.rawTarget {
-		if first := strings.TrimSpace(fragment); first != "" {
-			s.payloadKnown = true
-			if s.fromFallback && (s.name == "bash" || s.name == "write") {
-				s.rawTarget = first[0] != '{'
-			} else {
-				s.rawTarget = first[0] != '{' && first[0] != '['
-			}
-		}
-	}
 	s.arguments.WriteString(fragment)
-	if s.rawTarget {
-		switch {
-		case s.name == "write" || s.name == "bash":
-			for _, r := range fragment {
-				s.draft.appendVisible(r)
-			}
-		case s.name == "edit":
-			s.draft.appendXML(fragment)
-		case s.name == "todo":
-			trimmed := strings.TrimSpace(s.arguments.String())
-			if !strings.HasPrefix(trimmed, "<") {
-				for _, r := range fragment {
-					s.draft.appendVisible(r)
-				}
-			}
-		case isRawBodyTargetTool(s.name):
-			if !s.hasTargetAttr {
-				trimmed := strings.TrimSpace(s.arguments.String())
-				if trimmed != "" && !strings.HasPrefix(trimmed, "<") {
-					if idx := strings.IndexAny(trimmed, "\r\n"); idx >= 0 {
-						trimmed = strings.TrimSpace(trimmed[:idx])
-					}
-					if len(trimmed) > streamPathBytes {
-						cut := streamPathBytes
-						for cut > 0 && !utf8.RuneStart(trimmed[cut]) {
-							cut--
-						}
-						trimmed = trimmed[:cut]
-					}
-					s.draft.path = trimmed
-				}
-			}
-		}
-	} else {
-		s.draft.appendJSON(fragment)
-	}
+	s.draft.appendJSON(fragment)
 	for i := 0; i < len(fragment); i++ {
 		c := fragment[i]
 		if s.complete {
@@ -220,7 +158,7 @@ func (s *toolStreamSequencer) Feed(chunk StreamChunk) {
 		return
 	}
 	switch chunk.Type {
-	case "tool_name", "tool_target", "tool_call", "tool_done":
+	case "tool_name", "tool_call":
 	default:
 		return
 	}
@@ -284,26 +222,12 @@ func (s *toolStreamSequencer) feedIndexed(chunk StreamChunk) {
 			s.batch.Observe(index, "", chunk.Content)
 		}
 	}
-	if chunk.Fallback {
-		state.fromFallback = true
-	}
 	if chunk.Type == "tool_name" {
 		state.name = chunk.Content
 		state.draft.toolName = chunk.Content
 		state.draft.edit = chunk.Content == "edit"
-		// Fallback text calls have no JSON completion marker. Seeing the
-		// next opening tag means the previous raw call has ended.
-		if s.active >= 0 && index > s.active && (s.calls[s.active].rawTarget || s.calls[s.active].fromFallback) {
-			s.calls[s.active].complete = true
-		}
-	} else if chunk.Type == "tool_target" {
-		state.rawTarget = true
-		state.hasTargetAttr = true
-		state.draft.path = chunk.Content
 	} else if chunk.Type == "tool_call" {
 		state.appendArguments(chunk.Content)
-	} else if chunk.Type == "tool_done" {
-		state.complete = true
 	}
 	if s.livePreview {
 		s.presentLive(false)
@@ -378,15 +302,7 @@ func (s *toolStreamSequencer) presentLiveCall(index int, state *toolStreamState)
 	// replace that progress row with the full diff once complete.
 	s.onLiveContent(index, state.name, path, delta)
 	if state.name == "edit" && s.editDiffPreview != nil && state.complete && !state.editDiffShown {
-		previewArgs := state.arguments.String()
-		if state.rawTarget || state.fromFallback {
-			attrs := map[string]string{}
-			if state.draft.path != "" {
-				attrs["path"] = state.draft.path
-			}
-			previewArgs = fallback.BuildXMLToolCall("edit", attrs, previewArgs).Function.Arguments
-		}
-		if diff := s.editDiffPreview(state.name, previewArgs); diff != "" {
+		if diff := s.editDiffPreview(state.name, state.arguments.String()); diff != "" {
 			state.editDiffShown = true
 			if presenter, ok := s.renderer.(EditPreviewPresenter); ok {
 				presenter.ShowLiveEditDiff(index, path, diff)
@@ -399,7 +315,7 @@ func (s *toolStreamSequencer) presentLiveCall(index int, state *toolStreamState)
 }
 
 func (s *toolStreamSequencer) notifyReady(index int, state *toolStreamState) {
-	if s.onReady == nil || state == nil || state.readyNotified || !state.complete || state.rawTarget || state.fromFallback || state.name == "" {
+	if s.onReady == nil || state == nil || state.readyNotified || !state.complete || state.name == "" {
 		return
 	}
 	state.readyNotified = true
@@ -407,10 +323,7 @@ func (s *toolStreamSequencer) notifyReady(index int, state *toolStreamState) {
 }
 
 func (s *toolStreamSequencer) render(chunk StreamChunk) {
-	switch chunk.Type {
-	case "tool_target":
-		s.renderer.SetToolTarget(chunk.Content, chunk.ToolCallIndex)
-	case "tool_call":
+	if chunk.Type == "tool_call" {
 		s.renderer.WriteToolCall(chunk.Content)
 	}
 }
@@ -471,7 +384,7 @@ func (s *toolStreamSequencer) Reconcile(calls []db.ToolCall) {
 			identity = false
 			continue
 		}
-		if !state.rawTarget && !state.fromFallback && state.arguments.Len() > 0 && CanonicalizeToolArguments(state.name, state.arguments.String()) != CanonicalizeToolArguments(calls[index].Function.Name, calls[index].Function.Arguments) {
+		if state.arguments.Len() > 0 && CanonicalizeToolArguments(state.name, state.arguments.String()) != CanonicalizeToolArguments(calls[index].Function.Name, calls[index].Function.Arguments) {
 			identity = false
 			continue
 		}

@@ -375,7 +375,6 @@ func (sr *StreamRenderer) flushActiveToolLocked() {
 			}
 		}
 		sr.parser.resetEscapeState()
-		sr.parser.IsRawStream = false
 		sr.parser.ActiveToolName = ""
 		sr.parser.ActiveToolIndex = -1
 	}

@@ -44,7 +44,6 @@ type JSONStreamParser struct {
 	ActiveToolIndex      int
 	StreamWrites         bool
 	BashSyntaxColor      bool
-	IsRawStream          bool
 
 	utf8Pending     [utf8.UTFMax]byte
 	utf8PendingLen  int
@@ -345,29 +344,6 @@ func (p *JSONStreamParser) appendStringChunk(s string, w io.Writer, theme style.
 		}
 	} else if p.IsPath {
 		p.Path += s
-	}
-}
-
-func (p *JSONStreamParser) FeedRaw(chunk string, w io.Writer, theme style.UITheme) {
-	p.EnsureTrackingIndex()
-	p.IsContent = true
-	if p.ActiveToolName == "write" && p.StreamWrites {
-		p.EmitContent(chunk, w, theme)
-		return
-	}
-	p.MarkBodyStreamed()
-	if !p.TitlePrinted && p.CanPrintTitle() {
-		p.PrintStreamTitle(w, theme)
-		p.FlushOutputBuf(w, theme)
-	}
-	for i := 0; i < len(chunk); i++ {
-		switch chunk[i] {
-		case '\n':
-			p.EmitLine(w, theme)
-		case '\r':
-		default:
-			p.LineBuffer.WriteByte(chunk[i])
-		}
 	}
 }
 

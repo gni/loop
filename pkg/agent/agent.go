@@ -16,6 +16,7 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 	"loop/pkg/domain/session"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/resources"
 )
 
@@ -43,6 +44,7 @@ type Agent struct {
 
 	UI            AgentUI
 	Config        *config.Config
+	Prompts       *domaintool.PromptCatalog
 	ConfigControl ConfigurationController
 	ConfigPath    string
 	ActiveSkills  []Skill
@@ -72,10 +74,17 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 	}
 
 	lifetime, cancelLifetime := context.WithCancel(context.Background())
+	promptCatalog := domaintool.DefaultPromptCatalog()
+	if cfg != nil && cfg.PromptsFile != "" {
+		if loaded, err := domaintool.ReadPromptCatalog(cfg.PromptsFile); err == nil {
+			promptCatalog = loaded
+		}
+	}
 	a := &Agent{
 		Lifetime:        lifetime,
 		CancelLifetime:  cancelLifetime,
 		Config:          cfg,
+		Prompts:         promptCatalog,
 		providerState:   providerState{HTTPClient: httpClient},
 		mcpState:        mcpState{MCPClients: make(map[string]*mcpClient), MCPStartErrors: make(map[string]error), mcpPending: make(map[string]config.MCPServerConfig)},
 		backgroundTasks: backgroundTasks{Tasks: make(map[string]*Task), NextTaskID: 1},
@@ -129,6 +138,16 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 
 	a.syncToolAvailability()
 	return a
+}
+
+func (a *Agent) PromptCatalog() *domaintool.PromptCatalog {
+	if a == nil {
+		return nil
+	}
+	a.LLMProviderMu.RLock()
+	catalog := a.Prompts
+	a.LLMProviderMu.RUnlock()
+	return catalog
 }
 
 func (a *Agent) markSystemPromptDirty() {

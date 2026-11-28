@@ -211,7 +211,6 @@ func (ui *AgentUIImpl) SyncLiveConfig(cfg *config.Config) {
 func (ui *AgentUIImpl) SetConfig(cfg *config.Config) {
 	ui.StateMu.Lock()
 	ui.Config = cfg
-	hoverEnabled := true
 	nativeScroll := false
 	pp := ui.PPWriter
 	if cfg != nil {
@@ -224,9 +223,8 @@ func (ui *AgentUIImpl) SetConfig(cfg *config.Config) {
 		ui.State.HideSession = !cfg.ShowSession
 		ui.State.Model = cfg.Model
 		ui.CollapseResults = cfg.CollapseResults
-		hoverEnabled = cfg.HoverTooltips
 		nativeScroll = cfg.NativeScroll
-		if !hoverEnabled || nativeScroll {
+		if nativeScroll {
 			ui.HoverTarget = render.HoverNone
 		}
 	}
@@ -234,7 +232,7 @@ func (ui *AgentUIImpl) SetConfig(cfg *config.Config) {
 	ui.StateMu.Unlock()
 	TerminalMu.Lock()
 	terminal.Default().SetMouseEnabled(!nativeScroll)
-	terminal.Default().SetMouseMotion(hoverEnabled)
+	terminal.Default().SetMouseMotion(!nativeScroll)
 	if pp != nil {
 		pp.setNativeScrollLocked(nativeScroll)
 	}

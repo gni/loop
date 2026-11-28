@@ -111,6 +111,7 @@ func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) er
 		}
 	}()
 	catalogChanged := options.reloadResources || previous == nil || previous.PromptsFile != next.PromptsFile
+	var nextCatalog *domaintool.PromptCatalog
 	if catalogChanged || next.PromptsFile != "" {
 		path := next.PromptsFile
 		if path != "" {
@@ -120,15 +121,20 @@ func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) er
 		} else {
 			path = domaintool.DefaultPromptCatalogPath()
 		}
-		if err := domaintool.LoadPromptCatalog(path); err != nil {
+		loadedCatalog, err := domaintool.ReadPromptCatalog(path)
+		if err != nil {
 			return err
 		}
+		nextCatalog = loadedCatalog
 	}
 	mcpChanged := previous == nil || previous.MCP != next.MCP || !config.MCPServersEqual(previous.MCPServers, next.MCPServers) || tlsSettingsChanged(previous, next)
 	a.LLMProviderMu.Lock()
 	previousClient := a.HTTPClient
 	a.HTTPClient = client
 	a.Config = next
+	if nextCatalog != nil {
+		a.Prompts = nextCatalog
+	}
 	a.ensureGuided().SetEnabled(next.GuidedMode)
 	if a.FileObservations != nil {
 		a.FileObservations.SetDisabled(!next.FileObservationGuard)
