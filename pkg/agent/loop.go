@@ -288,18 +288,20 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			if err := a.persistenceError(); err != nil {
 				return err
 			}
+			hadQueuedInput := false
 			if iter > 1 && a.NextInput != nil {
 				for _, input := range a.NextInput() {
 					if input.Role == "user" && (input.ContextKind == "" || input.ContextKind == "instruction") {
 						run.AddInstruction(ctx, input.Content)
 						input.ContextKind = "instruction"
 						engine.UserSteered()
+						hadQueuedInput = true
 					}
 					sink.Append(input)
 				}
 			}
 			var err error
-			globalPromptTokensEst, effectiveLimit, err = a.prepareAgentStep(ctx, messages, allowlist, sessionID, iter, lastToolTrailingNewlines, engine, sink, timer, writerToUse, theme)
+			globalPromptTokensEst, effectiveLimit, err = a.prepareAgentStep(ctx, messages, allowlist, sessionID, iter, lastToolTrailingNewlines, hadQueuedInput, engine, sink, timer, writerToUse, theme)
 			return err
 		},
 		Infer: func(ctx context.Context, iter int) (*db.Message, error) {

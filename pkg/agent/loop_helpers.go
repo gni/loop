@@ -51,7 +51,7 @@ func (a *Agent) appendTurnInput(messages *[]db.Message, prompt, sessionID string
 	a.DebugLogUserCommand(sessionID, prompt)
 }
 
-func (a *Agent) prepareAgentStep(ctx context.Context, messages *[]db.Message, allowlist []string, sessionID string, iter int, previousTrailingNewlines int, engine *TurnEngine, sink HistorySink, timer *TimingRecorder, w io.Writer, theme style.UITheme) (globalPromptTokensEst, effectiveLimit int, err error) {
+func (a *Agent) prepareAgentStep(ctx context.Context, messages *[]db.Message, allowlist []string, sessionID string, iter int, previousTrailingNewlines int, skipDivider bool, engine *TurnEngine, sink HistorySink, timer *TimingRecorder, w io.Writer, theme style.UITheme) (globalPromptTokensEst, effectiveLimit int, err error) {
 	engine.BeginTurn()
 
 	a.MessagesMu.RLock()
@@ -91,7 +91,7 @@ func (a *Agent) prepareAgentStep(ctx context.Context, messages *[]db.Message, al
 		globalPromptTokensEst, effectiveLimit = a.estimateTurnContext(postRecap, allowlist)
 	}
 
-	if iter > 1 {
+	if iter > 1 && !skipDivider {
 		for lines := previousTrailingNewlines; lines < style.ActivityGapLines+1; lines++ {
 			fmt.Fprint(w, "\n")
 		}

@@ -185,6 +185,7 @@ func executeREPLTurn(
 			ui.UpdateRunningTabTitlePrompt(expanded)
 			live := a.LiveSettings()
 			liveTheme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
+			ppWriter.EnsureActivityGap()
 			renderTurnPromptHeader(ppWriter, a, liveTheme, ui.GetPromptSymbol(nil), expanded, true, kiReader)
 			return []db.Message{msg}
 		}
