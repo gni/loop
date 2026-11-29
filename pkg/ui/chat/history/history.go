@@ -650,7 +650,27 @@ func (h *ChatHistory) repaintTurnsLocked() {
 		}
 		rows := h.buffer.NewHistoryPage()
 		out := &turnReplayWriter{historyPageWriter: historyPageWriter{rows: rows}}
-		ui.PrintSessionHistory(out, messages, theme, cfgSnapshot)
+		var activeIDs map[string]bool
+		if turn == h.active && h.a != nil {
+			var liveResults []db.Message
+			liveResults, activeIDs = h.a.LiveParallelState()
+			if len(liveResults) > 0 {
+				existing := make(map[string]bool, len(messages))
+				for _, m := range messages {
+					if m.Role == "tool" && m.ToolCallID != "" {
+						existing[m.ToolCallID] = true
+					}
+				}
+				merged := append([]db.Message(nil), messages...)
+				for _, liveMsg := range liveResults {
+					if !existing[liveMsg.ToolCallID] {
+						merged = append(merged, liveMsg)
+					}
+				}
+				messages = merged
+			}
+		}
+		ui.PrintSessionHistoryWithActiveCalls(out, messages, theme, cfgSnapshot, activeIDs)
 		if turn == h.active && replay != nil {
 			if messages[len(messages)-1].Role == "user" {
 				fmt.Fprintln(out, style.ActivityDivider(theme))

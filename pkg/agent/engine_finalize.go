@@ -37,6 +37,17 @@ func isBatchNonBlockingTool(name string) bool {
 	}
 }
 
+func (e *TurnEngine) prepareDuplicateToolResult(idx int, tc db.ToolCall, output string, sr StreamRenderer) db.Message {
+	if e.policy.ToolBatch != nil {
+		e.policy.ToolBatch.SetResult(idx, output, nil)
+		e.policy.ToolBatch.Finish(idx, false)
+	}
+	recordRenderedToolResult(sr, idx, tc, output, false)
+	e.agent.emit(Event{Type: "tool_execution_end", SessionID: e.policy.SessionKey, ToolCall: &tc, Output: output, IsError: false})
+	observed := &evidence.Record{Kind: "tool", Target: tc.Function.Name, Outcome: evidence.NotExecuted}
+	return db.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: output, IsError: false, ToolOutcome: evidence.NotExecuted, Evidence: observed, TaskState: e.observeTaskTool(tc, observed, false)}
+}
+
 func (e *TurnEngine) emitDuplicateToolCall(
 	idx int,
 	tc db.ToolCall,
@@ -47,16 +58,28 @@ func (e *TurnEngine) emitDuplicateToolCall(
 	theme style.UITheme,
 	render EngineRenderer,
 ) {
-	if e.policy.ToolBatch != nil {
-		e.policy.ToolBatch.SetResult(idx, output, nil)
-		e.policy.ToolBatch.Finish(idx, false)
-	}
-	recordRenderedToolResult(sr, idx, tc, output, false)
+	msg := e.prepareDuplicateToolResult(idx, tc, output, sr)
 	sr.CompleteToolCall(idx, tc.Function.Name, tc.Function.Arguments, false)
 	render.ToolOutput(w, theme, output, false, tc.Function.Name, tc.Function.Arguments, false)
-	e.agent.emit(Event{Type: "tool_execution_end", SessionID: e.policy.SessionKey, ToolCall: &tc, Output: output, IsError: false})
+	sink.Append(msg)
+}
+
+func (e *TurnEngine) prepareRejectedToolResult(idx int, tc db.ToolCall, output string, dependencySkipped bool, sr StreamRenderer) db.Message {
+	if !dependencySkipped {
+		e.guard.RecordPostExecution(tc.Function.Name, tc.Function.Arguments, output, fmt.Errorf("tool rejected: %s", output))
+		e.recordRejectedState(output)
+		if e.batchFailure == "" && !isBatchNonBlockingTool(tc.Function.Name) {
+			e.batchFailure = tc.Function.Name
+		}
+	}
+	if e.policy.ToolBatch != nil {
+		e.policy.ToolBatch.SetResult(idx, output, fmt.Errorf("tool rejected"))
+		e.policy.ToolBatch.Finish(idx, true)
+	}
+	recordRenderedToolResult(sr, idx, tc, output, true)
+	e.agent.emit(Event{Type: "tool_execution_end", SessionID: e.policy.SessionKey, ToolCall: &tc, Output: output, IsError: true})
 	observed := &evidence.Record{Kind: "tool", Target: tc.Function.Name, Outcome: evidence.NotExecuted}
-	sink.Append(db.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: output, IsError: false, ToolOutcome: evidence.NotExecuted, Evidence: observed, TaskState: e.observeTaskTool(tc, observed, false)})
+	return db.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: output, IsError: true, ToolOutcome: evidence.NotExecuted, Evidence: observed, TaskState: e.observeTaskTool(tc, observed, true)}
 }
 
 func (e *TurnEngine) emitRejectedToolCall(
@@ -72,17 +95,7 @@ func (e *TurnEngine) emitRejectedToolCall(
 	render EngineRenderer,
 	dependencySkipped bool,
 ) {
-	if !dependencySkipped {
-		e.guard.RecordPostExecution(tc.Function.Name, tc.Function.Arguments, output, fmt.Errorf("tool rejected: %s", output))
-		e.recordRejectedState(output)
-		if e.batchFailure == "" && !isBatchNonBlockingTool(tc.Function.Name) {
-			e.batchFailure = tc.Function.Name
-		}
-	}
-	if e.policy.ToolBatch != nil {
-		e.policy.ToolBatch.SetResult(idx, output, fmt.Errorf("tool rejected"))
-		e.policy.ToolBatch.Finish(idx, true)
-	}
+	msg := e.prepareRejectedToolResult(idx, tc, output, dependencySkipped, sr)
 	if (tc.Function.Name == "write" || tc.Function.Name == "edit") && bodyStreamed {
 		if replacer, ok := sr.(WriteResultPresenter); ok {
 			label := "⎿  Not saved (details below)"
@@ -92,31 +105,22 @@ func (e *TurnEngine) emitRejectedToolCall(
 			_ = replacer.TryCompleteWriteResult(idx, label)
 		}
 	}
-	recordRenderedToolResult(sr, idx, tc, output, true)
 	if completeHeader {
 		sr.CompleteToolCall(idx, tc.Function.Name, tc.Function.Arguments, true)
 	}
 	render.ToolOutput(w, theme, output, true, tc.Function.Name, tc.Function.Arguments, bodyStreamed)
-	e.agent.emit(Event{Type: "tool_execution_end", SessionID: e.policy.SessionKey, ToolCall: &tc, Output: output, IsError: true})
-	observed := &evidence.Record{Kind: "tool", Target: tc.Function.Name, Outcome: evidence.NotExecuted}
-	sink.Append(db.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: output, IsError: true, ToolOutcome: evidence.NotExecuted, Evidence: observed, TaskState: e.observeTaskTool(tc, observed, true)})
+	sink.Append(msg)
 }
 
-func (e *TurnEngine) finalizeToolCall(
+func (e *TurnEngine) prepareFinalizedToolResult(
 	idx int,
 	tc db.ToolCall,
 	rawOutput string,
 	toolErr error,
-	approvalRendered bool,
 	preserveEditOutput bool,
-	sink HistorySink,
 	sr StreamRenderer,
-	w io.Writer,
-	theme style.UITheme,
-	render EngineRenderer,
-	afterCall func(tc db.ToolCall, output string, toolErr error),
 	rich tool.ToolResult,
-) {
+) (db.Message, string) {
 	a := e.agent
 	if e.batchFailure == "" && !isBatchNonBlockingTool(tc.Function.Name) && (toolErr != nil || rich.Evidence.HasErrors()) {
 		e.batchFailure = tc.Function.Name
@@ -207,6 +211,49 @@ func (e *TurnEngine) finalizeToolCall(
 
 	recordRenderedToolResult(sr, idx, tc, pruned, toolErr != nil)
 
+	a.stateMu.Lock()
+	if !preserveEditOutput || !IsInspectionTool(tc.Function.Name) || !a.lastToolWasEdit || a.lastToolOutput == "" {
+		a.lastToolOutput = pruned
+		a.lastToolIsError = toolErr != nil
+		a.lastToolWasEdit = tc.Function.Name == "edit"
+	}
+	a.stateMu.Unlock()
+
+	msg := db.Message{
+		Role:          "tool",
+		ToolCallID:    tc.ID,
+		Name:          tc.Function.Name,
+		Content:       pruned,
+		SkillName:     skillName,
+		SpillPath:     spillPath,
+		ContentBlocks: rich.Content,
+		Structured:    structured,
+		Recovery:      recovery,
+		Evidence:      evidence.Clone(rich.Evidence),
+		IsError:       toolErr != nil,
+		TaskState:     e.observeTaskTool(tc, rich.Evidence, toolErr != nil),
+	}
+	return msg, pruned
+}
+
+func (e *TurnEngine) finalizeToolCall(
+	idx int,
+	tc db.ToolCall,
+	rawOutput string,
+	toolErr error,
+	approvalRendered bool,
+	preserveEditOutput bool,
+	sink HistorySink,
+	sr StreamRenderer,
+	w io.Writer,
+	theme style.UITheme,
+	render EngineRenderer,
+	afterCall func(tc db.ToolCall, output string, toolErr error),
+	rich tool.ToolResult,
+) {
+	a := e.agent
+	msg, pruned := e.prepareFinalizedToolResult(idx, tc, rawOutput, toolErr, preserveEditOutput, sr, rich)
+
 	isSubagentCall := strings.HasPrefix(tc.Function.Name, "subagent__")
 	if !isSubagentCall && !approvalRendered {
 		sr.CompleteToolCall(idx, tc.Function.Name, tc.Function.Arguments, toolErr != nil)
@@ -261,15 +308,7 @@ func (e *TurnEngine) finalizeToolCall(
 		}
 	}
 
-	a.stateMu.Lock()
-	if !preserveEditOutput || !IsInspectionTool(tc.Function.Name) || !a.lastToolWasEdit || a.lastToolOutput == "" {
-		a.lastToolOutput = pruned
-		a.lastToolIsError = toolErr != nil
-		a.lastToolWasEdit = tc.Function.Name == "edit"
-	}
-	a.stateMu.Unlock()
-
-	sink.Append(db.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: pruned, SkillName: skillName, SpillPath: spillPath, ContentBlocks: rich.Content, Structured: structured, Recovery: recovery, Evidence: evidence.Clone(rich.Evidence), IsError: toolErr != nil, TaskState: e.observeTaskTool(tc, rich.Evidence, toolErr != nil)})
+	sink.Append(msg)
 	if afterCall != nil {
 		afterCall(tc, pruned, toolErr)
 	}

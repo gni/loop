@@ -372,6 +372,9 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			// results remain paired with their call even when workers finish
 			// out of order. The execution policy is unchanged.
 			toolStream.DeferFollowingCalls()
+			if runConfig.ParallelToolCalls && !runConfig.GuidedMode && runConfig.Nostop.Mode != "eco" && a.OnRepaintActiveTurn != nil && !a.LiveSettings().NativeScroll {
+				toolStream.AllowParallelReadOnlyPreviews()
+			}
 			if presenter, ok := sr.(interface{ SetSequentialToolResults(bool) }); ok {
 				presenter.SetSequentialToolResults(true)
 			}

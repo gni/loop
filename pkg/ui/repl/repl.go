@@ -387,6 +387,16 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 			turnRedrawn = true
 			return true
 		}
+		a.OnRepaintActiveTurn = func() bool {
+			if ui.GetUI().IsInModal() || a.LiveSettings().NativeScroll {
+				return false
+			}
+			_ = kiReader.ApplyPendingCollapse()
+			_ = kiReader.ConsumePendingThemeRefresh()
+			chatHistory.RepaintTurns()
+			turnRedrawn = true
+			return true
+		}
 		ppWriter.BeginScrollEntry()
 		for _, previous := range messages {
 			if previous.Role != "system" {
@@ -399,6 +409,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 		executeREPLTurn(a, mam, ppWriter, &messages, line, allowedTools, theme, currentSessionID, fd, kiReader, attachmentSource, preExpanded, fromQueue)
 		turnRedrawn = chatHistory.RepaintPendingTurn() || turnRedrawn
 		a.OnStreamProgress = nil
+		a.OnRepaintActiveTurn = nil
 		chatHistory.FinishTurn(nil)
 		// Both a deferred Ctrl+O, mid-turn theme switch, and an unsafe live
 		// syntax repaint require one authoritative replay after messages settle.

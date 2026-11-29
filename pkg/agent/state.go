@@ -3,11 +3,14 @@ package agent
 import (
 	"context"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"time"
 
 	"loop/pkg/config"
+	"loop/pkg/db"
+	"loop/pkg/domain/message"
 	"loop/pkg/resources"
 	"loop/pkg/ui/style"
 )
@@ -238,4 +241,68 @@ func (a *Agent) DidStreamLiveBody() bool {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
 	return a.liveBodyStreamed
+}
+
+// SetActiveParallelBatch records the call IDs currently executing concurrently
+// so active-turn repaints can show all running calls collapsed in place while
+// deferring later sequential batches until they begin.
+func (a *Agent) SetActiveParallelBatch(callIDs []string) {
+	if a == nil {
+		return
+	}
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	a.activeParallelCallIDs = make(map[string]bool, len(callIDs))
+	for _, id := range callIDs {
+		if id != "" {
+			a.activeParallelCallIDs[id] = true
+		}
+	}
+	a.liveToolResults = make(map[string]db.Message, len(callIDs))
+}
+
+// SetLiveToolResult publishes a completed parallel tool result for immediate
+// UI rendering under its own header before model-order persistence finishes.
+func (a *Agent) SetLiveToolResult(msg db.Message) {
+	if a == nil || msg.ToolCallID == "" {
+		return
+	}
+	a.stateMu.Lock()
+	if a.liveToolResults == nil {
+		a.liveToolResults = make(map[string]db.Message)
+	}
+	a.liveToolResults[msg.ToolCallID] = message.Clone(msg)
+	a.stateMu.Unlock()
+}
+
+// ClearLiveParallelBatch clears temporary parallel batch presentation state.
+func (a *Agent) ClearLiveParallelBatch() {
+	if a == nil {
+		return
+	}
+	a.stateMu.Lock()
+	a.activeParallelCallIDs = nil
+	a.liveToolResults = nil
+	a.stateMu.Unlock()
+}
+
+// LiveParallelState returns a thread-safe snapshot of in-flight parallel batch
+// call IDs and any results already completed ahead of model-order persistence.
+func (a *Agent) LiveParallelState() (results []db.Message, activeIDs map[string]bool) {
+	if a == nil {
+		return nil, nil
+	}
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	if len(a.liveToolResults) > 0 {
+		results = make([]db.Message, 0, len(a.liveToolResults))
+		for _, msg := range a.liveToolResults {
+			results = append(results, message.Clone(msg))
+		}
+	}
+	if len(a.activeParallelCallIDs) > 0 {
+		activeIDs = make(map[string]bool, len(a.activeParallelCallIDs))
+		maps.Copy(activeIDs, a.activeParallelCallIDs)
+	}
+	return results, activeIDs
 }

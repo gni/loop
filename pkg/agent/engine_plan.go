@@ -18,6 +18,7 @@ type callPlan struct {
 	call              db.ToolCall
 	executor          tool.ToolExecutor
 	output            string
+	pruned            string
 	toolErr           error
 	skipped           bool
 	dependencySkipped bool
@@ -25,6 +26,8 @@ type callPlan struct {
 	started           bool
 	guardHit          bool
 	approvalRendered  bool
+	finalized         bool
+	finalMsg          db.Message
 	rich              tool.ToolResult
 }
 

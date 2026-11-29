@@ -11,15 +11,38 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 	"loop/pkg/domain/task"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/render/syntax"
 	"loop/pkg/ui/style"
 )
 
 type HistoryRenderHooks struct {
-	RenderMarkdown  func(w io.Writer, content string, theme style.UITheme)
-	RenderReasoning func(w io.Writer, content string, theme style.UITheme)
-	RenderError     func(w io.Writer, content string, theme style.UITheme)
+	RenderMarkdown    func(w io.Writer, content string, theme style.UITheme)
+	RenderReasoning   func(w io.Writer, content string, theme style.UITheme)
+	RenderError       func(w io.Writer, content string, theme style.UITheme)
+	ActiveToolCallIDs map[string]bool
+}
+
+// RunningToolStatusLabel returns a compact per-tool running label shown
+// directly beneath a tool call's header while it executes in parallel.
+func RunningToolStatusLabel(toolName string) string {
+	switch domaintool.NormalizeName(toolName) {
+	case "read":
+		return "↳ reading…"
+	case "edit":
+		return "↳ editing…"
+	case "write":
+		return "↳ writing…"
+	case "grep", "find_files", "search_symbols", "search_tools":
+		return "↳ searching…"
+	case "list_directory", "list_subagents", "list_mcp_resources", "list_mcp_resource_templates":
+		return "↳ listing…"
+	case "web_fetch":
+		return "↳ fetching…"
+	default:
+		return "↳ running…"
+	}
 }
 
 func extractBacktickCommandAndOutput(content, prefix string) (string, string, bool) {
@@ -105,10 +128,14 @@ func PrintSessionHistory(
 
 	var lastRole, lastUserPrompt string
 	matches := message.MatchToolResults(messages)
-	responses := make(map[[2]int]bool, len(matches))
+	responseMsgIndex := make(map[[2]int]int, len(matches))
+	renderedToolMsgs := make(map[int]bool, len(matches))
 	displayedResults := make(map[string]int)
-	for _, match := range matches {
-		responses[[2]int{match.AssistantIndex, match.CallIndex}] = true
+	for toolMsgIdx, match := range matches {
+		key := [2]int{match.AssistantIndex, match.CallIndex}
+		if _, exists := responseMsgIndex[key]; !exists {
+			responseMsgIndex[key] = toolMsgIdx
+		}
 	}
 	for i, msg := range messages {
 		if msg.Role != "tool" {
@@ -239,41 +266,92 @@ func PrintSessionHistory(
 				fmt.Fprintln(w)
 			}
 
-			if hasPrintedAnything && strings.TrimSpace(assistantContent) != "" && len(msg.ToolCalls) > 0 && (i+1 >= len(messages) || messages[i+1].Role != "tool") {
-				fmt.Fprintln(w)
+			isActiveTail := isGenerating
+			if isActiveTail {
+				for k := i + 1; k < len(messages); k++ {
+					if messages[k].IsInternalContext() {
+						continue
+					}
+					match, ok := matches[k]
+					if messages[k].Role != "tool" || !ok || match.AssistantIndex != i {
+						isActiveTail = false
+						break
+					}
+				}
 			}
-			printedUnrespondedToolCount := 0
+
+			renderedToolBlockCount := 0
 			for callIndex, tc := range msg.ToolCalls {
+				toolMsgIdx, responded := responseMsgIndex[[2]int{i, callIndex}]
+				if responded {
+					renderedToolMsgs[toolMsgIdx] = true
+					toolMsg := messages[toolMsgIdx]
+					if toolMsg.ToolCallID != "" {
+						displayedResults[toolMsg.ToolCallID] = toolMsgIdx
+					}
+					toolName := tc.Function.Name
+					if toolName == "" {
+						toolName = toolMsg.Name
+					}
+					argsJSON := tc.Function.Arguments
+					lowerContent := strings.ToLower(toolMsg.Content)
+					isError := toolMsg.IsError ||
+						(toolName == "bash" && strings.HasPrefix(toolMsg.Content, "[Command Failed: ")) ||
+						(toolName != "read" && toolName != "grep" && strings.HasPrefix(lowerContent, "error:"))
+					if toolName == "task_state" && !isError && !task.ShowProgressNotice(toolMsg.Content, argsJSON) {
+						continue
+					}
+					if renderedToolBlockCount > 0 || (hasPrintedAnything && strings.TrimSpace(assistantContent) != "") {
+						for range style.ActivityGapLines {
+							fmt.Fprintln(w)
+						}
+					}
+					status := ToolStatusSuccess
+					if isError {
+						status = ToolStatusError
+					}
+					if toolName != "task_state" {
+						renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor)
+					}
+					RenderToolOutputWithOptions(w, toolMsg.Content, isError, collapse, theme, toolName, argsJSON, false, bashSyntaxColor)
+					renderedToolBlockCount++
+					continue
+				}
+
 				if tc.Function.Name == "task_state" {
 					continue
 				}
-				if responses[[2]int{i, callIndex}] {
+				if isActiveTail && len(hooks.ActiveToolCallIDs) > 0 && !hooks.ActiveToolCallIDs[tc.ID] {
 					continue
 				}
 
-				if printedUnrespondedToolCount > 0 {
-					fmt.Fprintln(w)
+				if renderedToolBlockCount > 0 || (hasPrintedAnything && strings.TrimSpace(assistantContent) != "") {
+					for range style.ActivityGapLines {
+						fmt.Fprintln(w)
+					}
 				}
 				renderToolTitleLine(w, tc.Function.Name, tc.Function.Arguments, ToolStatusPending, theme, bashSyntaxColor)
 
-				if len(tc.Function.Arguments) > 0 && IsWriteLikeTool(tc.Function.Name) {
-					RenderToolOutputWithOptions(w, "", false, collapse, theme, tc.Function.Name, tc.Function.Arguments, false, bashSyntaxColor)
-				}
-
-				if i == len(messages)-1 && isGenerating {
-					runningStyle := style.NewStyle().Foreground(theme.Secondary).Italic(true)
-					if collapse {
-						fmt.Fprintln(w, runningStyle.Render("  [running... (collapsed)]"))
-					} else {
-						fmt.Fprintln(w, runningStyle.Render("  [running...]"))
-					}
+				if isActiveTail {
+					runningStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
+					fmt.Fprintln(w, runningStyle.Render(RunningToolStatusLabel(tc.Function.Name)))
 				} else {
+					if len(tc.Function.Arguments) > 0 && IsWriteLikeTool(tc.Function.Name) {
+						RenderToolOutputWithOptions(w, "", false, collapse, theme, tc.Function.Name, tc.Function.Arguments, false, bashSyntaxColor)
+					}
 					fmt.Fprintln(w, style.NewStyle().Foreground(theme.Error).Italic(true).Render("  [operation cancelled]"))
 				}
-				printedUnrespondedToolCount++
+				renderedToolBlockCount++
+			}
+			if renderedToolBlockCount > 0 {
+				lastRole = "tool"
+				continue
 			}
 
 		case "tool":
+			if renderedToolMsgs[i] {
+				continue
+			}
 			var toolName, argsJSON string
 			if match, ok := matches[i]; ok {
 				toolName = match.Call.Function.Name

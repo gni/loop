@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"loop/pkg/agent/tool"
+	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
@@ -228,18 +229,116 @@ func (e *TurnEngine) applyAfterHook(tc db.ToolCall, output string, err error) (s
 	return output, err
 }
 
-func (e *TurnEngine) canRunToolInParallel(tc db.ToolCall) bool {
+func (e *TurnEngine) parallelExecutionAllowed() bool {
 	if e.agent == nil || e.config == nil || e.agent.Registry == nil || !e.config.ParallelToolCalls || e.config.GuidedMode || e.config.Nostop.Mode == "eco" {
 		return false
 	}
-	policy := e.agent.Registry.Policy(tc.Function.Name, tc.Function.Arguments)
-	if !policy.ReadOnly || !policy.Parallel {
-		return false
-	}
-	if e.guided != nil && e.guided.IsEnabled() && policy.RequiresPlan {
+	if e.guided != nil && e.guided.IsEnabled() {
 		return false
 	}
 	return true
+}
+
+func (e *TurnEngine) canRunToolInParallel(tc db.ToolCall) bool {
+	if !e.parallelExecutionAllowed() || e.needsInteractiveApproval(tc) {
+		return false
+	}
+	policy := e.agent.Registry.Policy(tc.Function.Name, tc.Function.Arguments)
+	return policy.ReadOnly && policy.Parallel
+}
+
+// parallelMutationTargets extracts canonical target paths for an edit or write
+// call so disjoint file mutations can run concurrently without conflicting on
+// the same file. Returns ok=false if the call is not a file mutation, requires
+// interactive approval, or cannot be safely resolved to distinct paths.
+func (e *TurnEngine) parallelMutationTargets(tc db.ToolCall) ([]string, bool) {
+	if e.agent == nil || e.needsInteractiveApproval(tc) {
+		return nil, false
+	}
+	name := tool.NormalizeName(tc.Function.Name)
+	var rawPaths []string
+	switch name {
+	case "write":
+		target, _, err := filetool.ParseWriteArguments(tc.Function.Arguments)
+		if err != nil || strings.TrimSpace(target) == "" {
+			return nil, false
+		}
+		rawPaths = []string{target}
+	case "edit":
+		target, edits, err := filetool.ParseEditArguments(tc.Function.Arguments)
+		if err != nil || strings.TrimSpace(target) == "" {
+			return nil, false
+		}
+		rawPaths = append(rawPaths, target)
+		for _, ed := range edits {
+			if strings.TrimSpace(ed.Path) != "" {
+				rawPaths = append(rawPaths, ed.Path)
+			}
+		}
+	default:
+		return nil, false
+	}
+	resolved := make([]string, 0, len(rawPaths))
+	seen := make(map[string]bool, len(rawPaths))
+	for _, raw := range rawPaths {
+		safe, err := e.agent.SafePath(raw)
+		if err != nil || safe == "" {
+			return nil, false
+		}
+		key := normalizeSnapshotPath(safe)
+		if !seen[key] {
+			seen[key] = true
+			resolved = append(resolved, key)
+		}
+	}
+	return resolved, len(resolved) > 0
+}
+
+// parallelBatchEnd returns the exclusive end index for a maximal contiguous
+// parallel batch starting at start. Read-only parallel tools batch together,
+// and disjoint-file edit/write calls batch together, without mixing reads and
+// mutations in the same batch or overlapping on the same file.
+func (e *TurnEngine) parallelBatchEnd(calls []db.ToolCall, start int) int {
+	if start < 0 || start >= len(calls) || !e.parallelExecutionAllowed() {
+		return start + 1
+	}
+	if e.canRunToolInParallel(calls[start]) {
+		end := start + 1
+		for end < len(calls) && e.canRunToolInParallel(calls[end]) {
+			end++
+		}
+		return end
+	}
+	targets, ok := e.parallelMutationTargets(calls[start])
+	if !ok {
+		return start + 1
+	}
+	claimed := make(map[string]bool, len(targets)*2)
+	for _, path := range targets {
+		claimed[path] = true
+	}
+	end := start + 1
+	for end < len(calls) {
+		nextTargets, nextOK := e.parallelMutationTargets(calls[end])
+		if !nextOK {
+			break
+		}
+		conflict := false
+		for _, path := range nextTargets {
+			if claimed[path] {
+				conflict = true
+				break
+			}
+		}
+		if conflict {
+			break
+		}
+		for _, path := range nextTargets {
+			claimed[path] = true
+		}
+		end++
+	}
+	return end
 }
 
 func (e *TurnEngine) ensureToolHeaderRendered(idx int, tc db.ToolCall, assistantContent string, isParallel bool, sr StreamRenderer, w io.Writer, theme style.UITheme, render EngineRenderer) {

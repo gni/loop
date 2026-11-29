@@ -43,19 +43,13 @@ func (e *TurnEngine) ExecuteToolCalls(
 	}
 
 	for i := 0; i < len(calls); {
-		if e.canRunToolInParallel(calls[i]) {
-			j := i + 1
-			for j < len(calls) && e.canRunToolInParallel(calls[j]) {
-				j++
+		if j := e.parallelBatchEnd(calls, i); j-i > 1 {
+			halted, aborted := e.executeToolCallsParallelRange(ctx, assistantMsg, i, j, sink, sr, loader, w, theme, render, afterCall)
+			if halted || aborted {
+				return halted, aborted
 			}
-			if j-i > 1 {
-				halted, aborted := e.executeToolCallsParallelRange(ctx, assistantMsg, i, j, sink, sr, loader, w, theme, render, afterCall)
-				if halted || aborted {
-					return halted, aborted
-				}
-				i = j
-				continue
-			}
+			i = j
+			continue
 		}
 
 		halted, aborted := e.ExecuteToolCallAt(ctx, i, calls[i], calls[i:], assistantMsg.Content, sink, sr, loader, w, theme, render, afterCall)
@@ -80,6 +74,10 @@ func (e *TurnEngine) ExecuteToolCallAt(
 	render EngineRenderer,
 	afterCall func(db.ToolCall, string, error),
 ) (halted bool, aborted bool) {
+	if e.agent != nil && e.policy.AgentName == "" && tc.ID != "" {
+		e.agent.SetActiveParallelBatch([]string{tc.ID})
+		defer e.agent.ClearLiveParallelBatch()
+	}
 	plan, halted, aborted := e.prepareToolCallPlan(ctx, idx, tc, remaining, assistantContent, false, false, sink, sr, loader, w, theme, render)
 	if halted || aborted {
 		return halted, aborted
@@ -178,9 +176,36 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 	// Parallel workers never stream live stdout directly to the terminal; clear
 	// the shared flag once on the foreground goroutine before spawning workers.
 	a.SetLiveBodyStreamed(false)
-	// Tool execution remains parallel, but the renderer consumes each result
-	// as soon as the next call in model order completes. We never wait for
-	// the entire worker pool before presenting the first completed read.
+	if loader != nil {
+		loader.ShowDots()
+	}
+
+	liveRepaint := e.policy.AgentName == "" && a.OnRepaintActiveTurn != nil && !a.LiveSettings().NativeScroll
+	repaintBatch := func() {
+		if !liveRepaint {
+			return
+		}
+		if a.OnRepaintActiveTurn() {
+			if view, ok := sr.(TrackedRowInvalidator); ok {
+				view.InvalidateTrackedRows()
+			}
+		}
+	}
+	if liveRepaint {
+		batchIDs := make([]string, 0, len(plans))
+		for i := range plans {
+			if plans[i].call.ID != "" {
+				batchIDs = append(batchIDs, plans[i].call.ID)
+			}
+		}
+		a.SetActiveParallelBatch(batchIDs)
+		defer a.ClearLiveParallelBatch()
+	}
+
+	// Tool execution runs concurrently across all calls in the batch. In
+	// interactive paged mode, every call appears collapsed right away and its
+	// result expands directly under its own header the moment that worker ends,
+	// while conversation history still persists results in strict model order.
 	ready := make(chan int, len(plans))
 
 	for i := range plans {
@@ -243,6 +268,12 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 		}(i, plan)
 	}
 
+	// Render all parallel calls immediately in their collapsed running state
+	// once workers have launched, without waiting for the first call to finish.
+	if liveRepaint && ctx.Err() == nil {
+		repaintBatch()
+	}
+
 	go func() {
 		wg.Wait()
 		close(ready)
@@ -267,6 +298,45 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 			continue
 		}
 		completed[idx] = true
+
+		if liveRepaint {
+			if ctx.Err() == nil {
+				plan := &plans[idx]
+				callIndex := startIndex + idx
+				var msg db.Message
+				var pruned string
+				if plan.duplicateOf != "" {
+					msg = e.prepareDuplicateToolResult(callIndex, plan.call, plan.output, sr)
+					pruned = plan.output
+				} else if plan.skipped {
+					msg = e.prepareRejectedToolResult(callIndex, plan.call, plan.output, plan.dependencySkipped, sr)
+					pruned = plan.output
+				} else {
+					msg, pruned = e.prepareFinalizedToolResult(callIndex, plan.call, plan.output, plan.toolErr, false, sr, plan.rich)
+				}
+				plan.finalMsg = msg
+				plan.pruned = pruned
+				plan.finalized = true
+				a.SetLiveToolResult(msg)
+				repaintBatch()
+				if plan.guardHit && e.consecutiveGuardRejections >= e.guard.maxConsecutiveCalls {
+					shouldHalt = true
+				}
+			}
+			for next < len(plans) && completed[next] {
+				if ctx.Err() != nil {
+					break
+				}
+				plan := &plans[next]
+				sink.Append(plan.finalMsg)
+				if afterCall != nil && plan.duplicateOf == "" && !plan.skipped {
+					afterCall(plan.call, plan.pruned, plan.toolErr)
+				}
+				next++
+			}
+			continue
+		}
+
 		for next < len(plans) && completed[next] {
 			if ctx.Err() != nil {
 				// Drain worker completions before returning; do not render results
@@ -302,6 +372,13 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 		retainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 		defer cancel()
 		for i := next; i < len(plans); i++ {
+			if plans[i].finalized {
+				sink.Append(plans[i].finalMsg)
+				if afterCall != nil && plans[i].duplicateOf == "" && !plans[i].skipped {
+					afterCall(plans[i].call, plans[i].pruned, plans[i].toolErr)
+				}
+				continue
+			}
 			reason := "cancelled before execution"
 			if plans[i].started {
 				reason = "cancelled during execution"
@@ -309,12 +386,22 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 			e.recordInterruptedCall(retainCtx, sink, assistantMsg.ToolCalls[startIndex+i], reason, plans[i].rich)
 		}
 		e.RecordInterruption(sink, assistantMsg.ToolCalls[endIndex:], "cancelled before execution")
+		if liveRepaint {
+			a.ClearLiveParallelBatch()
+			repaintBatch()
+		}
 		return true, false
 	}
 
 	if shouldHalt {
 		e.RecordInterruption(sink, assistantMsg.ToolCalls[endIndex:], "loop protection halted execution")
-		e.emitHaltNotice(sink, w, theme)
+		if liveRepaint {
+			a.ClearLiveParallelBatch()
+			e.emitHaltNotice(sink, w, theme)
+			repaintBatch()
+		} else {
+			e.emitHaltNotice(sink, w, theme)
+		}
 		return true, false
 	}
 	return false, false

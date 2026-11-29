@@ -13,6 +13,10 @@ import (
 )
 
 func PrintSessionHistory(w io.Writer, messages []db.Message, theme UITheme, cfg *config.Config) {
+	PrintSessionHistoryWithActiveCalls(w, messages, theme, cfg, nil)
+}
+
+func PrintSessionHistoryWithActiveCalls(w io.Writer, messages []db.Message, theme UITheme, cfg *config.Config, activeToolCallIDs map[string]bool) {
 	ui := getUI()
 	isGen := false
 	collapse := false
@@ -23,8 +27,9 @@ func PrintSessionHistory(w io.Writer, messages []db.Message, theme UITheme, cfg 
 		ui.StateMu.Unlock()
 	}
 	hooks := render.HistoryRenderHooks{
-		RenderMarkdown:  render.RenderMarkdownContent,
-		RenderReasoning: render.RenderReasoningMarkdownContent,
+		RenderMarkdown:    render.RenderMarkdownContent,
+		RenderReasoning:   render.RenderReasoningMarkdownContent,
+		ActiveToolCallIDs: activeToolCallIDs,
 	}
 	if cfg != nil && !cfg.MarkdownRender {
 		hooks.RenderMarkdown = render.RenderRawMarkdownContent

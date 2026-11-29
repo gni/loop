@@ -47,8 +47,11 @@ type streamPresentationState struct {
 	// OnStreamProgress runs on the foreground stream consumer after a chunk
 	// has been rendered. It may request a safe redraw of the active turn.
 	OnStreamProgress func() bool
-	TurnStartTime    time.Time
-	CurrentLoader    TurnLoader
+	// OnRepaintActiveTurn repaints the active turn on demand (e.g. as parallel
+	// tool calls start collapsed and resolve one by one under their own headers).
+	OnRepaintActiveTurn func() bool
+	TurnStartTime       time.Time
+	CurrentLoader       TurnLoader
 }
 
 func (a *Agent) setCurrentLoader(loader TurnLoader) {
@@ -109,6 +112,8 @@ type turnRuntimeState struct {
 	lastTurnDropped         int64
 	emittedMemoryErrors     map[string]bool
 	stagedAttachments       []StagedAttachment
+	liveToolResults         map[string]db.Message
+	activeParallelCallIDs   map[string]bool
 	ForceSystemPromptUpdate bool
 }
 

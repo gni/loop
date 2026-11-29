@@ -144,7 +144,25 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 		fmt.Fprintln(cwBuf)
 	}
 	if len(activeMessages) > 0 {
-		PrintSessionHistory(cwBuf, activeMessages, activeTheme, cfgSnapshot)
+		var activeIDs map[string]bool
+		if a != nil {
+			var liveResults []db.Message
+			liveResults, activeIDs = a.LiveParallelState()
+			if len(liveResults) > 0 {
+				existing := make(map[string]bool, len(activeMessages))
+				for _, m := range activeMessages {
+					if m.Role == "tool" && m.ToolCallID != "" {
+						existing[m.ToolCallID] = true
+					}
+				}
+				for _, liveMsg := range liveResults {
+					if !existing[liveMsg.ToolCallID] {
+						activeMessages = append(activeMessages, liveMsg)
+					}
+				}
+			}
+		}
+		PrintSessionHistoryWithActiveCalls(cwBuf, activeMessages, activeTheme, cfgSnapshot, activeIDs)
 	}
 
 	a.CurrentStreamMu.Lock()

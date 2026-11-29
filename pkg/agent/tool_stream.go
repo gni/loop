@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"loop/pkg/agent/tool"
 	"loop/pkg/db"
 )
 
@@ -12,21 +13,22 @@ import (
 // Later calls wait until the current call has complete JSON arguments, so
 // interleaved provider deltas cannot mix different files in one preview.
 type toolStreamSequencer struct {
-	retainedBytes   int
-	renderer        StreamRenderer
-	enabled         bool
-	active          int
-	deferFollowing  bool
-	livePreview     bool
-	calls           map[int]*toolStreamState
-	sourceIndexes   map[int]int
-	unnamed         map[int][]StreamChunk
-	unnamedDraft    map[int]*toolStreamState
-	batch           *ToolBatch
-	onProgress      func(index int, name, preview string, size int)
-	onLiveContent   func(index int, name, path, delta string)
-	editDiffPreview func(toolName, arguments string) string
-	onReady         func(index int, name, arguments string)
+	retainedBytes       int
+	renderer            StreamRenderer
+	enabled             bool
+	active              int
+	deferFollowing      bool
+	previewReadOnlyMany bool
+	livePreview         bool
+	calls               map[int]*toolStreamState
+	sourceIndexes       map[int]int
+	unnamed             map[int][]StreamChunk
+	unnamedDraft        map[int]*toolStreamState
+	batch               *ToolBatch
+	onProgress          func(index int, name, preview string, size int)
+	onLiveContent       func(index int, name, path, delta string)
+	editDiffPreview     func(toolName, arguments string) string
+	onReady             func(index int, name, arguments string)
 }
 
 type toolStreamState struct {
@@ -131,6 +133,12 @@ func (s *toolStreamSequencer) SetBatch(batch *ToolBatch) { s.batch = batch }
 // beyond the terminal's redrawable region.
 func (s *toolStreamSequencer) DeferFollowingCalls() {
 	s.deferFollowing = true
+}
+
+// AllowParallelReadOnlyPreviews lets consecutive completed read-only tool
+// headers appear as they stream in when the UI supports in-place batch repaints.
+func (s *toolStreamSequencer) AllowParallelReadOnlyPreviews() {
+	s.previewReadOnlyMany = true
 }
 
 // PreviewOnly sends all argument deltas to a mutable chat preview. The execution
@@ -277,14 +285,29 @@ func (s *toolStreamSequencer) presentLive(force bool) {
 				editCanAdvance = true
 			}
 		}
-		if s.deferFollowing && state.name != "write" && (state.name != "edit" || !editCanAdvance) {
+		readOnlyCanAdvance := s.previewReadOnlyMany && isReadOnlyParallelPreviewTool(state.name)
+		if s.deferFollowing && state.name != "write" && (state.name != "edit" || !editCanAdvance) && !readOnlyCanAdvance {
 			return
 		}
 		next := s.calls[s.active+1]
 		if next == nil || next.name == "" {
 			return
 		}
+		if readOnlyCanAdvance && !isReadOnlyParallelPreviewTool(next.name) {
+			return
+		}
 		s.active++
+	}
+}
+
+func isReadOnlyParallelPreviewTool(name string) bool {
+	switch tool.NormalizeName(name) {
+	case "read", "grep", "find_files", "list_directory", "search_symbols", "web_fetch",
+		"get_task_status", "list_subagents", "inspect_subagent", "search_tools",
+		"list_mcp_resources", "list_mcp_resource_templates":
+		return true
+	default:
+		return false
 	}
 }
 

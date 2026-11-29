@@ -166,6 +166,8 @@ func BuildSystemPrompt(cfg SystemPromptConfig) string {
 
 	if cfg.SequentialTools && len(tools) > 0 {
 		addRule("Tool calls execute sequentially; await results before dependent actions.")
+	} else if len(tools) > 0 && !cfg.GuidedMode {
+		addRule("Batch independent read-only inspections or edits to distinct files in a single turn when helpful.")
 	}
 	if canSpawnSubagents {
 		addRule("Delegate only bounded multi-step work; handle single reads or commands directly.")

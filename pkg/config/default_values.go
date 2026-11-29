@@ -97,6 +97,7 @@ func DefaultConfig() *Config {
 		},
 		SafetyConfig: SafetyConfig{
 			DirectCommands:           false,
+			ParallelToolCalls:        true,
 			FileObservationGuard:     true,
 			MaxToolOutputBytes:       limits.DefaultRetainedOutputBytes,
 			RepeatReminderThresholds: []int{3, 5},
