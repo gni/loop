@@ -17,7 +17,7 @@ import (
 
 // Progress calls have no heading, but rejected and unpreviewed results still
 // need a semantic replay entry before their output is recorded.
-func recordRenderedToolResult(sr StreamRenderer, index int, call db.ToolCall, output string, failed bool) {
+func recordRenderedToolResult(sr StreamRenderer, index int, call db.ToolCall, output string, failed bool, stats *evidence.LineChanges) {
 	if call.Function.Name == "task_state" {
 		if tracker, ok := sr.(ProgressCallTracker); ok {
 			tracker.TrackProgressCall(index)
@@ -25,6 +25,11 @@ func recordRenderedToolResult(sr StreamRenderer, index int, call db.ToolCall, ou
 	}
 	if recorder, ok := sr.(ToolResultRecorder); ok {
 		recorder.RecordToolResult(index, call.Function.Arguments, output, failed)
+	}
+	if stats != nil {
+		if statsRecorder, ok := sr.(ToolResultLineChangesRecorder); ok {
+			statsRecorder.RecordToolLineChanges(index, stats)
+		}
 	}
 }
 
@@ -42,7 +47,7 @@ func (e *TurnEngine) prepareDuplicateToolResult(idx int, tc db.ToolCall, output 
 		e.policy.ToolBatch.SetResult(idx, output, nil)
 		e.policy.ToolBatch.Finish(idx, false)
 	}
-	recordRenderedToolResult(sr, idx, tc, output, false)
+	recordRenderedToolResult(sr, idx, tc, output, false, nil)
 	e.agent.emit(Event{Type: "tool_execution_end", SessionID: e.policy.SessionKey, ToolCall: &tc, Output: output, IsError: false})
 	observed := &evidence.Record{Kind: "tool", Target: tc.Function.Name, Outcome: evidence.NotExecuted}
 	return db.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: output, IsError: false, ToolOutcome: evidence.NotExecuted, Evidence: observed, TaskState: e.observeTaskTool(tc, observed, false)}
@@ -76,7 +81,7 @@ func (e *TurnEngine) prepareRejectedToolResult(idx int, tc db.ToolCall, output s
 		e.policy.ToolBatch.SetResult(idx, output, fmt.Errorf("tool rejected"))
 		e.policy.ToolBatch.Finish(idx, true)
 	}
-	recordRenderedToolResult(sr, idx, tc, output, true)
+	recordRenderedToolResult(sr, idx, tc, output, true, nil)
 	e.agent.emit(Event{Type: "tool_execution_end", SessionID: e.policy.SessionKey, ToolCall: &tc, Output: output, IsError: true})
 	observed := &evidence.Record{Kind: "tool", Target: tc.Function.Name, Outcome: evidence.NotExecuted}
 	return db.Message{Role: "tool", ToolCallID: tc.ID, Name: tc.Function.Name, Content: output, IsError: true, ToolOutcome: evidence.NotExecuted, Evidence: observed, TaskState: e.observeTaskTool(tc, observed, true)}
@@ -209,7 +214,7 @@ func (e *TurnEngine) prepareFinalizedToolResult(
 		e.policy.ToolBatch.Finish(idx, toolErr != nil)
 	}
 
-	recordRenderedToolResult(sr, idx, tc, pruned, toolErr != nil)
+	recordRenderedToolResult(sr, idx, tc, pruned, toolErr != nil, rich.Evidence.LineChanges)
 
 	a.stateMu.Lock()
 	if !preserveEditOutput || !IsInspectionTool(tc.Function.Name) || !a.lastToolWasEdit || a.lastToolOutput == "" {
@@ -259,6 +264,10 @@ func (e *TurnEngine) finalizeToolCall(
 		sr.CompleteToolCall(idx, tc.Function.Name, tc.Function.Arguments, toolErr != nil)
 	}
 	if !isSubagentCall {
+		var lineChanges *evidence.LineChanges
+		if msg.Evidence != nil {
+			lineChanges = msg.Evidence.LineChanges
+		}
 		livePreviewed := sr.DidStreamToolBody(idx)
 		bodyStreamed := livePreviewed || (preserveEditOutput && a.DidStreamLiveBody())
 		// The proposed edit was streamed as +/- lines. Render the verified
@@ -276,7 +285,7 @@ func (e *TurnEngine) finalizeToolCall(
 				}
 			} else {
 				var rendered bytes.Buffer
-				render.ToolOutput(&rendered, theme, pruned, false, tc.Function.Name, tc.Function.Arguments, tc.Function.Name == "write")
+				renderToolOutput(render, &rendered, theme, pruned, false, tc.Function.Name, tc.Function.Arguments, tc.Function.Name == "write", lineChanges)
 				editDiffAlreadyShown := true
 				if tc.Function.Name == "edit" {
 					if ep, ok := sr.(EditPreviewPresenter); ok {
@@ -304,7 +313,7 @@ func (e *TurnEngine) finalizeToolCall(
 			}
 		}
 		if !resultHandled {
-			render.ToolOutput(w, theme, pruned, toolErr != nil, tc.Function.Name, tc.Function.Arguments, bodyStreamed)
+			renderToolOutput(render, w, theme, pruned, toolErr != nil, tc.Function.Name, tc.Function.Arguments, bodyStreamed, lineChanges)
 		}
 	}
 

@@ -12,6 +12,7 @@ import (
 	"loop/pkg/agent"
 	"loop/pkg/config"
 	"loop/pkg/db"
+	"loop/pkg/domain/evidence"
 	"loop/pkg/lifecycle"
 	"loop/pkg/terminal"
 	"loop/pkg/ui/render"
@@ -559,6 +560,10 @@ func (ui *AgentUIImpl) RenderToolHeader(w io.Writer, theme style.UITheme, toolNa
 
 func (ui *AgentUIImpl) RenderToolOutput(w io.Writer, output string, isError bool, collapseResults bool, theme style.UITheme, toolName string, toolArgs string, bodyWasStreamed bool) {
 	render.RenderToolOutputWithOptions(w, output, isError, collapseResults, theme, toolName, toolArgs, bodyWasStreamed, ui.bashSyntaxColorEnabled())
+}
+
+func (ui *AgentUIImpl) RenderToolOutputWithStats(w io.Writer, output string, isError bool, collapseResults bool, theme style.UITheme, toolName string, toolArgs string, bodyWasStreamed bool, lineChanges *evidence.LineChanges) {
+	render.RenderToolOutputWithStats(w, output, isError, collapseResults, theme, toolName, toolArgs, bodyWasStreamed, ui.bashSyntaxColorEnabled(), lineChanges)
 }
 
 func (ui *AgentUIImpl) SetCursorHidden(hidden bool) {

@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"loop/pkg/agent/tool"
+	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/message"
@@ -21,7 +22,11 @@ var (
 )
 
 func parseEditDiffLineChanges(diffBody string) *evidence.LineChanges {
-	if strings.HasPrefix(diffBody, "Diff exceeds display limits.") || strings.Contains(diffBody, "Diff display truncated.") {
+	if strings.HasPrefix(diffBody, "Diff exceeds display limits.") ||
+		strings.Contains(diffBody, "Diff display truncated.") ||
+		strings.Contains(diffBody, "[Showing ") ||
+		strings.Contains(diffBody, "[Output truncated") ||
+		strings.Contains(diffBody, "[Truncated]") {
 		return nil
 	}
 	var stats evidence.LineChanges
@@ -58,11 +63,15 @@ func parseEditDiffLineChanges(diffBody string) *evidence.LineChanges {
 	return &stats
 }
 
-func formatEditSuccessMessage(stats *evidence.LineChanges) string {
-	if stats == nil {
-		return "Edit successful."
+func formatEditSuccessMessage(path string, stats *evidence.LineChanges) string {
+	prefix := "Edit ok"
+	if trimmed := strings.TrimSpace(path); trimmed != "" {
+		prefix = trimmed + " ok"
 	}
-	return fmt.Sprintf("Edit successful. (lines modified: %d, added: %d, deleted: %d)", stats.Modified, stats.Added, stats.Deleted)
+	if stats == nil {
+		return prefix
+	}
+	return fmt.Sprintf("%s (lines modified: %d, added: %d, deleted: %d)", prefix, stats.Modified, stats.Added, stats.Deleted)
 }
 
 func inferenceMessages(ctx context.Context, messages []db.Message) []db.Message {
@@ -106,7 +115,11 @@ func compactRuntimeMessages(messages []db.Message) []db.Message {
 					if stats == nil {
 						stats = parseEditDiffLineChanges(body)
 					}
-					msg.Content = formatEditSuccessMessage(stats)
+					path := filetool.ExtractFilePath(call.Function.Arguments)
+					if path == "" {
+						path = observed.Target
+					}
+					msg.Content = formatEditSuccessMessage(path, stats)
 					if hasNotice {
 						msg.Content += "\n\n[" + notice
 					}

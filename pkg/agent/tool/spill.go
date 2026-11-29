@@ -98,11 +98,22 @@ func spillAndPruneOutput(ctx context.Context, workspace, sessionID, callID, name
 			}
 		}
 	}
-	return outputPreview(text, locator, budget, lineCount, bounds), path, true
+	return outputPreview(text, locator, budget, lineCount, bounds, !isEditDiffOutput(name, text)), path, true
 }
 
-func outputPreview(output, locator string, budget, lineCount int, bounds limits.Limits) string {
-	if len(output) > budget {
+func isEditDiffOutput(name, text string) bool {
+	if NormalizeName(name) != "edit" {
+		return false
+	}
+	lower := strings.ToLower(strings.TrimSpace(text))
+	if strings.HasPrefix(lower, "error") || strings.Contains(text, "\n\nRecovery [") || strings.Contains(text, "\n\nerror [edit]:") {
+		return false
+	}
+	return true
+}
+
+func outputPreview(output, locator string, budget, lineCount int, bounds limits.Limits, extractCritical bool) string {
+	if extractCritical && len(output) > budget {
 		if diagnostics := criticalOutputLines(output, budget/3); diagnostics != "" {
 			return diagnostics + "\n" + basicOutputPreview(output, locator, budget-len(diagnostics)-1, lineCount, bounds)
 		}

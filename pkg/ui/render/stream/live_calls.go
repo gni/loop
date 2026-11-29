@@ -7,6 +7,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
+	"loop/pkg/domain/evidence"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/render/syntax"
@@ -39,6 +40,7 @@ type liveCallView struct {
 	result           string
 	output           string
 	arguments        string
+	lineChanges      *evidence.LineChanges
 	resultRecorded   bool
 	completed        bool
 	failed           bool
@@ -873,5 +875,19 @@ func (sr *StreamRenderer) RecordToolResult(index int, arguments, output string, 
 		view.failed = failed
 		view.completed = true
 		view.resultRecorded = true
+	}
+}
+
+// RecordToolLineChanges retains authoritative full-edit line counts for replay
+// even when the displayed diff was truncated or spilled.
+func (sr *StreamRenderer) RecordToolLineChanges(index int, stats *evidence.LineChanges) {
+	if stats == nil {
+		return
+	}
+	sr.mu.Lock()
+	defer sr.mu.Unlock()
+	if view := sr.liveCallViews[index]; view != nil {
+		copied := *stats
+		view.lineChanges = &copied
 	}
 }

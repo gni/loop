@@ -23,7 +23,23 @@ type diffPart struct {
 	lines []string
 }
 
+const (
+	myersMaxExactD      = 1024
+	myersMaxAnchorDepth = 16
+)
+
 func computeMyersDiff(ctx context.Context, a, b []string) ([]diffPart, error) {
+	parts, err := computeDiffRecursive(ctx, a, b, 0)
+	if err != nil {
+		return nil, err
+	}
+	return mergeDiffParts(parts), nil
+}
+
+func computeDiffRecursive(ctx context.Context, a, b []string, depth int) ([]diffPart, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if len(a) == 0 && len(b) == 0 {
 		return nil, nil
 	}
@@ -70,121 +86,256 @@ func computeMyersDiff(ctx context.Context, a, b []string) ([]diffPart, error) {
 		parts = append(parts, diffPart{op: diffInsert, lines: midB})
 	case m == 0:
 		parts = append(parts, diffPart{op: diffDelete, lines: midA})
-	case n+m > 2000:
-		parts = append(parts, diffPart{op: diffDelete, lines: midA}, diffPart{op: diffInsert, lines: midB})
 	default:
-		maxD := n + m
-		offset := maxD
-		v := make([]int, 2*maxD+1)
-		trace := make([][]int, 0, maxD+1)
-
-		dFound := -1
-		for d := 0; d <= maxD; d++ {
-			if err := ctx.Err(); err != nil {
+		midParts, found, err := computeMyersBounded(ctx, midA, midB, myersMaxExactD)
+		if err != nil {
+			return nil, err
+		}
+		if found {
+			parts = append(parts, midParts...)
+		} else if depth < myersMaxAnchorDepth {
+			anchored, err := computeAnchoredDiff(ctx, midA, midB, depth+1)
+			if err != nil {
 				return nil, err
 			}
-			// Cap the trace at about 8 MiB on a 64-bit build. Large rewrites
-			// fall back to a bounded display of the replaced region.
-			if (d+1)*len(v) > 1<<20 {
-				break
-			}
-			vCopy := make([]int, len(v))
-			copy(vCopy, v)
-			trace = append(trace, vCopy)
-
-			for k := -d; k <= d; k += 2 {
-				var x int
-				if k == -d || (k != d && v[k-1+offset] < v[k+1+offset]) {
-					x = v[k+1+offset]
-				} else {
-					x = v[k-1+offset] + 1
-				}
-				y := x - k
-				for x < n && y < m && midA[x] == midB[y] {
-					x++
-					y++
-				}
-				v[k+offset] = x
-				if x >= n && y >= m {
-					dFound = d
-					break
-				}
-			}
-			if dFound != -1 {
-				break
-			}
-		}
-
-		if dFound == -1 {
-			parts = append(parts, diffPart{op: diffDelete, lines: midA}, diffPart{op: diffInsert, lines: midB})
+			parts = append(parts, anchored...)
 		} else {
-			x, y := n, m
-			var revParts []diffPart
-			addRevLine := func(op diffOp, line string) {
-				if len(revParts) > 0 && revParts[len(revParts)-1].op == op {
-					revParts[len(revParts)-1].lines = append(revParts[len(revParts)-1].lines, line)
-				} else {
-					revParts = append(revParts, diffPart{op: op, lines: []string{line}})
-				}
-			}
-
-			for d := dFound; d > 0; d-- {
-				vSnap := trace[d]
-				k := x - y
-				var prevK int
-				if k == -d || (k != d && vSnap[k-1+offset] < vSnap[k+1+offset]) {
-					prevK = k + 1
-				} else {
-					prevK = k - 1
-				}
-				prevX := vSnap[prevK+offset]
-				prevY := prevX - prevK
-
-				for x > prevX && y > prevY && midA[x-1] == midB[y-1] {
-					addRevLine(diffEqual, midA[x-1])
-					x--
-					y--
-				}
-				if x == prevX {
-					addRevLine(diffInsert, midB[y-1])
-					y--
-				} else {
-					addRevLine(diffDelete, midA[x-1])
-					x--
-				}
-			}
-			for x > 0 && y > 0 && midA[x-1] == midB[y-1] {
-				addRevLine(diffEqual, midA[x-1])
-				x--
-				y--
-			}
-
-			for i := len(revParts) - 1; i >= 0; i-- {
-				lines := revParts[i].lines
-				for l, r := 0, len(lines)-1; l < r; l, r = l+1, r-1 {
-					lines[l], lines[r] = lines[r], lines[l]
-				}
-				parts = append(parts, revParts[i])
-			}
+			parts = append(parts, diffPart{op: diffDelete, lines: midA}, diffPart{op: diffInsert, lines: midB})
 		}
 	}
 
 	if suffixLen > 0 {
 		parts = append(parts, diffPart{op: diffEqual, lines: a[len(a)-suffixLen:]})
 	}
+	return parts, nil
+}
 
+// computeMyersBounded finds an exact shortest edit script whenever the edit
+// distance d <= maxD, regardless of how large len(midA)+len(midB) is.
+// Each trace row d stores only the active diagonal window [-d, +d] (2*d+1 ints),
+// keeping worst-case trace memory at O(maxD^2) (~8 MiB for maxD=1024) instead
+// of O(maxD*(n+m)).
+func computeMyersBounded(ctx context.Context, midA, midB []string, maxD int) ([]diffPart, bool, error) {
+	n := len(midA)
+	m := len(midB)
+	dLimit := min(n+m, maxD)
+	offset := dLimit + 1
+	v := make([]int, 2*dLimit+3)
+	trace := make([][]int, 0, min(dLimit+1, 64))
+
+	dFound := -1
+	for d := 0; d <= dLimit; d++ {
+		if err := ctx.Err(); err != nil {
+			return nil, false, err
+		}
+		vCopy := make([]int, 2*d+1)
+		copy(vCopy, v[offset-d:offset+d+1])
+		trace = append(trace, vCopy)
+
+		for k := -d; k <= d; k += 2 {
+			var x int
+			if k == -d || (k != d && v[k-1+offset] < v[k+1+offset]) {
+				x = v[k+1+offset]
+			} else {
+				x = v[k-1+offset] + 1
+			}
+			y := x - k
+			steps := 0
+			for x < n && y < m && midA[x] == midB[y] {
+				x++
+				y++
+				steps++
+				if steps%4096 == 0 {
+					if err := ctx.Err(); err != nil {
+						return nil, false, err
+					}
+				}
+			}
+			v[k+offset] = x
+			if x >= n && y >= m {
+				dFound = d
+				break
+			}
+		}
+		if dFound != -1 {
+			break
+		}
+	}
+
+	if dFound == -1 {
+		return nil, false, nil
+	}
+
+	x, y := n, m
+	var revParts []diffPart
+	addRevLine := func(op diffOp, line string) {
+		if len(revParts) > 0 && revParts[len(revParts)-1].op == op {
+			revParts[len(revParts)-1].lines = append(revParts[len(revParts)-1].lines, line)
+		} else {
+			revParts = append(revParts, diffPart{op: op, lines: []string{line}})
+		}
+	}
+
+	for d := dFound; d > 0; d-- {
+		vSnap := trace[d]
+		k := x - y
+		var prevK int
+		if k == -d || (k != d && vSnap[k-1+d] < vSnap[k+1+d]) {
+			prevK = k + 1
+		} else {
+			prevK = k - 1
+		}
+		prevX := vSnap[prevK+d]
+		prevY := prevX - prevK
+
+		for x > prevX && y > prevY && midA[x-1] == midB[y-1] {
+			addRevLine(diffEqual, midA[x-1])
+			x--
+			y--
+		}
+		if x == prevX {
+			addRevLine(diffInsert, midB[y-1])
+			y--
+		} else {
+			addRevLine(diffDelete, midA[x-1])
+			x--
+		}
+	}
+	for x > 0 && y > 0 && midA[x-1] == midB[y-1] {
+		addRevLine(diffEqual, midA[x-1])
+		x--
+		y--
+	}
+
+	parts := make([]diffPart, 0, len(revParts))
+	for i := len(revParts) - 1; i >= 0; i-- {
+		lines := revParts[i].lines
+		for l, r := 0, len(lines)-1; l < r; l, r = l+1, r-1 {
+			lines[l], lines[r] = lines[r], lines[l]
+		}
+		parts = append(parts, revParts[i])
+	}
+	return parts, true, nil
+}
+
+type lineAnchor struct {
+	aIdx int
+	bIdx int
+}
+
+// uniqueLineAnchors finds lines appearing once in both a and b and returns a
+// longest increasing subsequence of matching (aIdx, bIdx) positions so huge
+// multi-hunk edits preserve unchanged middle sections.
+func uniqueLineAnchors(a, b []string) []lineAnchor {
+	countA := make(map[string]int, len(a))
+	posA := make(map[string]int, len(a))
+	for i, line := range a {
+		countA[line]++
+		posA[line] = i
+	}
+	countB := make(map[string]int, len(b))
+	for _, line := range b {
+		countB[line]++
+	}
+	var pairs []lineAnchor
+	for j, line := range b {
+		if countB[line] == 1 && countA[line] == 1 {
+			pairs = append(pairs, lineAnchor{aIdx: posA[line], bIdx: j})
+		}
+	}
+	if len(pairs) == 0 {
+		return nil
+	}
+	tails := make([]int, 0, len(pairs))
+	tailIdx := make([]int, 0, len(pairs))
+	prev := make([]int, len(pairs))
+	for i, p := range pairs {
+		lo, hi := 0, len(tails)
+		for lo < hi {
+			mid := lo + (hi-lo)/2
+			if tails[mid] < p.aIdx {
+				lo = mid + 1
+			} else {
+				hi = mid
+			}
+		}
+		if lo > 0 {
+			prev[i] = tailIdx[lo-1]
+		} else {
+			prev[i] = -1
+		}
+		if lo == len(tails) {
+			tails = append(tails, p.aIdx)
+			tailIdx = append(tailIdx, i)
+		} else {
+			tails[lo] = p.aIdx
+			tailIdx[lo] = i
+		}
+	}
+	lis := make([]lineAnchor, len(tails))
+	for k, cur := len(tails)-1, tailIdx[len(tails)-1]; k >= 0; k-- {
+		lis[k] = pairs[cur]
+		cur = prev[cur]
+	}
+	return lis
+}
+
+func computeAnchoredDiff(ctx context.Context, midA, midB []string, depth int) ([]diffPart, error) {
+	anchors := uniqueLineAnchors(midA, midB)
+	if len(anchors) == 0 {
+		return []diffPart{{op: diffDelete, lines: midA}, {op: diffInsert, lines: midB}}, nil
+	}
+	var parts []diffPart
+	aPos, bPos := 0, 0
+	for i, anc := range anchors {
+		if i%1024 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		if anc.aIdx > aPos || anc.bIdx > bPos {
+			sub, err := computeDiffRecursive(ctx, midA[aPos:anc.aIdx], midB[bPos:anc.bIdx], depth)
+			if err != nil {
+				return nil, err
+			}
+			parts = append(parts, sub...)
+		}
+		parts = append(parts, diffPart{op: diffEqual, lines: midA[anc.aIdx : anc.aIdx+1]})
+		aPos = anc.aIdx + 1
+		bPos = anc.bIdx + 1
+	}
+	if aPos < len(midA) || bPos < len(midB) {
+		sub, err := computeDiffRecursive(ctx, midA[aPos:], midB[bPos:], depth)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, sub...)
+	}
+	return parts, nil
+}
+
+func mergeDiffParts(parts []diffPart) []diffPart {
 	var merged []diffPart
+	owned := false
 	for _, p := range parts {
 		if len(p.lines) == 0 {
 			continue
 		}
 		if len(merged) > 0 && merged[len(merged)-1].op == p.op {
-			merged[len(merged)-1].lines = append(append([]string(nil), merged[len(merged)-1].lines...), p.lines...)
+			last := &merged[len(merged)-1]
+			if !owned {
+				cloned := make([]string, len(last.lines), len(last.lines)+len(p.lines))
+				copy(cloned, last.lines)
+				last.lines = cloned
+				owned = true
+			}
+			last.lines = append(last.lines, p.lines...)
 		} else {
 			merged = append(merged, p)
+			owned = false
 		}
 	}
-	return merged, nil
+	return merged
 }
 
 func diffLines(content string, limit int) []string {

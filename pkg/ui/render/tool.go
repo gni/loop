@@ -11,6 +11,7 @@ import (
 	"strings"
 
 	filetool "loop/pkg/agent/tool/file"
+	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/task"
 	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/render/markdown"
@@ -141,6 +142,10 @@ func RenderToolOutput(w io.Writer, output string, isError bool, collapse bool, t
 }
 
 func RenderToolOutputWithOptions(w io.Writer, output string, isError bool, collapse bool, theme style.UITheme, toolName string, argsJSON string, bodyWasStreamed bool, bashSyntaxColor bool) {
+	RenderToolOutputWithStats(w, output, isError, collapse, theme, toolName, argsJSON, bodyWasStreamed, bashSyntaxColor, nil)
+}
+
+func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collapse bool, theme style.UITheme, toolName string, argsJSON string, bodyWasStreamed bool, bashSyntaxColor bool, lineChanges *evidence.LineChanges) {
 	toolName = domaintool.NormalizeName(toolName)
 	if !isError {
 		if toolName == "task_state" {
@@ -295,7 +300,7 @@ func RenderToolOutputWithOptions(w io.Writer, output string, isError bool, colla
 		}
 	}
 	if !isError && IsEditLikeTool(toolName) {
-		renderEditSummary(w, theme, toolName, argsJSON, output)
+		renderEditSummary(w, theme, toolName, argsJSON, output, lineChanges)
 	}
 }
 
@@ -444,7 +449,7 @@ func FormatDiffStats(added, deleted int, theme style.UITheme) string {
 	)
 }
 
-func renderEditSummary(w io.Writer, theme style.UITheme, toolName string, argsJSON string, output string) {
+func renderEditSummary(w io.Writer, theme style.UITheme, toolName string, argsJSON string, output string, lineChanges *evidence.LineChanges) {
 	toolName = domaintool.NormalizeName(toolName)
 	target := ExtractToolTarget(toolName, argsJSON)
 	if target == "" {
@@ -452,7 +457,13 @@ func renderEditSummary(w io.Writer, theme style.UITheme, toolName string, argsJS
 	}
 
 	absPath := resolveAbsTargetPath(target)
-	added, deleted := CountDiffLines(output)
+	var added, deleted int
+	if lineChanges != nil {
+		added = lineChanges.Modified + lineChanges.Added
+		deleted = lineChanges.Modified + lineChanges.Deleted
+	} else {
+		added, deleted = CountDiffLines(output)
+	}
 	statsDesc := FormatDiffStats(added, deleted, theme)
 
 	branchStyle := style.NewStyle().Foreground(theme.Border).Render("⎿  ")

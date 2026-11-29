@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/task"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/render/markdown"
@@ -42,6 +43,7 @@ type liveReplayCall struct {
 	name, path, content, result string
 	editDiff                    string
 	arguments, output           string
+	lineChanges                 *evidence.LineChanges
 	bytes, index                int
 	completed, failed           bool
 	resultRecorded              bool
@@ -55,12 +57,18 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 	events := append([]liveReplayEvent(nil), sr.liveReplayEvents...)
 	calls := make(map[int]liveReplayCall, len(sr.liveCallViews))
 	for i, v := range sr.liveCallViews {
+		var statsCopy *evidence.LineChanges
+		if v.lineChanges != nil {
+			copied := *v.lineChanges
+			statsCopy = &copied
+		}
 		calls[i] = liveReplayCall{
 			name: v.name, path: v.path, content: v.fullContent.String(),
 			editDiff: v.editDiff,
 			result:   v.result, bytes: v.receivedBytes, index: i,
 			completed: v.completed, failed: v.failed,
-			arguments: v.arguments, output: v.output, resultRecorded: v.resultRecorded,
+			arguments: v.arguments, output: v.output, lineChanges: statsCopy,
+			resultRecorded: v.resultRecorded,
 		}
 	}
 	inThinking := sr.inThinking
@@ -179,7 +187,7 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 				fmt.Fprintln(w, render.FormatToolTitleForWidth(render.RenderToolSymbol(call.name, status, theme), call.name, path, theme, viewportWidth))
 			}
 			if call.resultRecorded {
-				render.RenderToolOutputWithOptions(w, call.output, call.failed, collapsed, theme, call.name, call.arguments, false, bashSyntaxColor)
+				render.RenderToolOutputWithStats(w, call.output, call.failed, collapsed, theme, call.name, call.arguments, false, bashSyntaxColor, call.lineChanges)
 				continue
 			}
 			if call.name == "bash" {

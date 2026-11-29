@@ -2,6 +2,7 @@ package agent
 
 import (
 	"io"
+	"loop/pkg/domain/evidence"
 	"loop/pkg/ui/style"
 	"strings"
 )
@@ -65,6 +66,12 @@ type ReplaySafety interface{ SafeToReplay() bool }
 type TrackedRowInvalidator interface{ InvalidateTrackedRows() }
 type ToolResultRecorder interface {
 	RecordToolResult(int, string, string, bool)
+}
+type ToolResultLineChangesRecorder interface {
+	RecordToolLineChanges(int, *evidence.LineChanges)
+}
+type ToolOutputStatsPresenter interface {
+	RenderToolOutputWithStats(w io.Writer, output string, isError bool, collapseResults bool, theme style.UITheme, toolName string, toolArgs string, bodyWasStreamed bool, lineChanges *evidence.LineChanges)
 }
 type ProgressCallTracker interface{ TrackProgressCall(int) }
 

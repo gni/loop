@@ -9,6 +9,7 @@ import (
 	"loop/pkg/agent"
 	"loop/pkg/config"
 	"loop/pkg/db"
+	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/message"
 	"loop/pkg/domain/task"
 	domaintool "loop/pkg/domain/tool"
@@ -336,7 +337,7 @@ func PrintSessionHistory(
 					if toolName != "task_state" {
 						renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor, collapse)
 					}
-					RenderToolOutputWithOptions(w, toolMsg.Content, isError, collapse, theme, toolName, argsJSON, false, bashSyntaxColor)
+					RenderToolOutputWithStats(w, toolMsg.Content, isError, collapse, theme, toolName, argsJSON, false, bashSyntaxColor, messageLineChanges(toolMsg))
 					renderedToolBlockCount++
 					continue
 				}
@@ -411,7 +412,7 @@ func PrintSessionHistory(
 			if toolName != "task_state" {
 				renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor, collapse)
 			}
-			RenderToolOutputWithOptions(w, msg.Content, isError, collapse, theme, toolName, argsJSON, false, bashSyntaxColor)
+			RenderToolOutputWithStats(w, msg.Content, isError, collapse, theme, toolName, argsJSON, false, bashSyntaxColor, messageLineChanges(msg))
 
 		case "error":
 			if lastRole != "" {
@@ -421,6 +422,13 @@ func PrintSessionHistory(
 		}
 		lastRole = msg.Role
 	}
+}
+
+func messageLineChanges(msg db.Message) *evidence.LineChanges {
+	if msg.Evidence == nil {
+		return nil
+	}
+	return msg.Evidence.LineChanges
 }
 
 func renderManualShellHistoryOutput(w io.Writer, cmdStr, output string, theme style.UITheme) {
