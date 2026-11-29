@@ -64,14 +64,17 @@ func parseEditDiffLineChanges(diffBody string) *evidence.LineChanges {
 }
 
 func formatEditSuccessMessage(path string, stats *evidence.LineChanges) string {
-	prefix := "Edit ok"
-	if trimmed := strings.TrimSpace(path); trimmed != "" {
-		prefix = trimmed + " ok"
-	}
+	trimmed := strings.TrimSpace(path)
 	if stats == nil {
-		return prefix
+		if trimmed != "" {
+			return trimmed + " ok"
+		}
+		return "ok"
 	}
-	return fmt.Sprintf("%s (lines modified: %d, added: %d, deleted: %d)", prefix, stats.Modified, stats.Added, stats.Deleted)
+	if trimmed != "" {
+		return fmt.Sprintf("%s (~%d +%d -%d)", trimmed, stats.Modified, stats.Added, stats.Deleted)
+	}
+	return fmt.Sprintf("ok (~%d +%d -%d)", stats.Modified, stats.Added, stats.Deleted)
 }
 
 func inferenceMessages(ctx context.Context, messages []db.Message) []db.Message {
