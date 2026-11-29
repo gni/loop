@@ -77,17 +77,43 @@ func (shell *manualShell) execute(
 	}
 	target, isPureCd, directoryErr := directoryCommand(cmdStr)
 
-	bashSyntaxColor := a.LiveSettings().BashSyntaxColor
+	liveSettings := a.LiveSettings()
+	bashSyntaxColor := liveSettings.BashSyntaxColor
+	collapseResults := liveSettings.CollapseResults
 	promptStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
 	ppWriter.BeginScrollEntry()
-	if bashSyntaxColor && strings.HasPrefix(strings.TrimLeft(line, " \t"), "!") {
+	if strings.HasPrefix(strings.TrimLeft(line, " \t"), "!") {
 		cleaned := strings.ReplaceAll(strings.ReplaceAll(cmdStr, "\r\n", "\n"), "\r", "\n")
-		highlighted := render.HighlightBashCommandLines(strings.Split(cleaned, "\n"), theme)
-		for idx, styled := range highlighted {
-			if idx == 0 {
-				fmt.Fprintf(ppWriter, "%s%s\n", promptStyle.Render(promptPrefix+"!"), styled)
-			} else {
-				fmt.Fprintf(ppWriter, "   %s\n", styled)
+		rawLines := strings.Split(cleaned, "\n")
+		hiddenCmdLines := 0
+		if collapseResults && len(rawLines) > 1 {
+			hiddenCmdLines = len(rawLines) - 1
+			rawLines = rawLines[:1]
+		}
+		cmdSuffix := ""
+		if hiddenCmdLines > 0 {
+			unit := "lines"
+			if hiddenCmdLines == 1 {
+				unit = "line"
+			}
+			cmdSuffix = style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render(fmt.Sprintf(" (+%d %s)", hiddenCmdLines, unit))
+		}
+		if bashSyntaxColor {
+			highlighted := render.HighlightBashCommandLines(rawLines, theme)
+			for idx, styled := range highlighted {
+				if idx == 0 {
+					fmt.Fprintf(ppWriter, "%s%s%s\n", promptStyle.Render(promptPrefix+"!"), styled, cmdSuffix)
+				} else {
+					fmt.Fprintf(ppWriter, "   %s\n", styled)
+				}
+			}
+		} else {
+			for idx, raw := range rawLines {
+				if idx == 0 {
+					fmt.Fprintf(ppWriter, "%s%s%s\n", promptStyle.Render(promptPrefix+"!"), raw, cmdSuffix)
+				} else {
+					fmt.Fprintf(ppWriter, "   %s\n", raw)
+				}
 			}
 		}
 	} else {
@@ -153,7 +179,10 @@ func (shell *manualShell) execute(
 			return
 		}
 		if restore != nil {
-			defer restore()
+			defer func() {
+				ui.GetUI().WaitModalClosed()
+				restore()
+			}()
 		}
 	}
 
@@ -168,13 +197,17 @@ func (shell *manualShell) execute(
 	}
 	stdout := &process.Buffer{Limit: maxManualCommandCaptureBytes, TailBytes: 64 << 10}
 	stderr := &process.Buffer{Limit: maxManualCommandCaptureBytes, TailBytes: 64 << 10}
-	cw := interceptor.CRNLWriter{W: ppWriter}
-	var console io.Writer = cw
-	if bashSyntaxColor {
-		console = render.NewShellOutputWriter(cw, cmdStr, theme)
+	var outWriter io.Writer = stdout
+	var errWriter io.Writer = stderr
+	if !collapseResults {
+		cw := interceptor.CRNLWriter{W: ppWriter}
+		var console io.Writer = cw
+		if bashSyntaxColor {
+			console = render.NewShellOutputWriter(cw, cmdStr, theme)
+		}
+		outWriter = io.MultiWriter(stdout, process.BestEffortWriter{Writer: interceptor.NewSafeShellOutputWriter(console)})
+		errWriter = io.MultiWriter(stderr, process.BestEffortWriter{Writer: interceptor.NewSafeShellOutputWriter(console)})
 	}
-	outWriter := io.MultiWriter(stdout, process.BestEffortWriter{Writer: interceptor.NewSafeShellOutputWriter(console)})
-	errWriter := io.MultiWriter(stderr, process.BestEffortWriter{Writer: interceptor.NewSafeShellOutputWriter(console)})
 	stopIndicator := startManualCommandIndicator(theme, a.LiveSettings().ShowMicroseconds)
 	wait, err := process.StartCapture(cmd, outWriter, errWriter)
 	if err == nil {
@@ -205,6 +238,12 @@ func (shell *manualShell) execute(
 	}
 	if combined == "" {
 		combined = "(command completed with no output)"
+	}
+	if collapseResults && err == nil {
+		trimmedOut := strings.TrimRight(combined, "\r\n")
+		if trimmedOut != "" {
+			render.RenderCollapsedNotice(ppWriter, len(strings.Split(trimmedOut, "\n")), theme)
+		}
 	}
 
 	msg := manualCommandMessage(a, cmdStr, combined, currentSessionID)

@@ -35,6 +35,10 @@ func RenderToolHeader(w io.Writer, theme style.UITheme, toolName string, argsJSO
 }
 
 func RenderToolHeaderStyled(w io.Writer, theme style.UITheme, toolName string, argsJSON string, bashSyntaxColor bool) {
+	RenderToolHeaderWithOptions(w, theme, toolName, argsJSON, bashSyntaxColor, false)
+}
+
+func RenderToolHeaderWithOptions(w io.Writer, theme style.UITheme, toolName string, argsJSON string, bashSyntaxColor, collapse bool) {
 	toolName = domaintool.NormalizeName(toolName)
 	symbol := RenderToolSymbol(toolName, ToolStatusPending, theme)
 	pathVal := ExtractToolTarget(toolName, argsJSON)
@@ -42,7 +46,7 @@ func RenderToolHeaderStyled(w io.Writer, theme style.UITheme, toolName string, a
 		pathVal = strings.TrimSpace(argsJSON)
 	}
 	if toolName == "bash" || IsCommandLikeTool(toolName) {
-		fmt.Fprintln(w, FormatBashCommandLineStyled(symbol, pathVal, theme, bashSyntaxColor))
+		fmt.Fprintln(w, FormatBashCommandLineWithOptions(symbol, pathVal, theme, bashSyntaxColor, collapse))
 		return
 	}
 	fmt.Fprintln(w, FormatToolTitleForWidth(symbol, toolName, pathVal, theme, markdown.RenderWidth(w)))

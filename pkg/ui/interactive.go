@@ -32,8 +32,10 @@ func init() {
 		ui := getUI()
 		if ui != nil {
 			ui.StateMu.Lock()
-			ui.InInteractiveMenu = in
-			if !in {
+			if in {
+				ui.InInteractiveMenu = true
+			} else if !ui.activeModalOwned {
+				ui.InInteractiveMenu = false
 				ui.LastStatusBarText = ""
 			}
 			ui.StateMu.Unlock()

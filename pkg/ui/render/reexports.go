@@ -28,6 +28,7 @@ const (
 	HoverReasoningBadge = chrome.HoverReasoningBadge
 	HoverGitBranch      = chrome.HoverGitBranch
 	HoverCollapseBadge  = chrome.HoverCollapseBadge
+	HoverQueueBadge     = chrome.HoverQueueBadge
 )
 
 var (
@@ -39,6 +40,7 @@ var (
 	FormatPromptSeparatorWithAuto      = chrome.FormatPromptSeparatorWithAuto
 	FormatStaticStatsContent           = chrome.FormatStaticStatsContent
 	FormatStatusBarLine                = chrome.FormatStatusBarLine
+	FormatStatusBarLineLayout          = chrome.FormatStatusBarLineLayout
 	LayoutPrompt                       = chrome.LayoutPrompt
 	MovePromptVertical                 = chrome.MovePromptVertical
 	FilterSlashCommands                = chrome.FilterSlashCommands

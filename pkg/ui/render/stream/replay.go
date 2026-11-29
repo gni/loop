@@ -164,11 +164,11 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 				if command == "" && call.arguments != "" {
 					command = render.ExtractToolTarget(call.name, call.arguments)
 				}
-				fmt.Fprint(w, render.FormatBashCommandLineStyled(render.RenderToolSymbol(call.name, status, theme), command, theme, bashSyntaxColor))
+				fmt.Fprint(w, render.FormatBashCommandLineWithOptions(render.RenderToolSymbol(call.name, status, theme), command, theme, bashSyntaxColor, collapsed))
 				norm := strings.ReplaceAll(strings.ReplaceAll(command, "\r\n", "\n"), "\r", "\n")
 				hasContent := strings.TrimSpace(norm) != ""
 				hasTrailingNL := hasContent && strings.HasSuffix(norm, "\n")
-				if !last || ev.index != activeCall || call.completed || hasTrailingNL {
+				if collapsed || !last || ev.index != activeCall || call.completed || hasTrailingNL {
 					fmt.Fprintln(w)
 				} else if hasContent {
 					if nl := strings.LastIndexByte(norm, '\n'); nl >= 0 && strings.TrimSpace(norm[nl+1:]) == "" {

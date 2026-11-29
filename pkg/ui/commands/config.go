@@ -170,6 +170,58 @@ func configAppearanceChanged(before, after config.Config) bool {
 		before.ShowMicroseconds != after.ShowMicroseconds
 }
 
+// ApplyActiveTurnConfigSet applies a "/config [set] <key> <value>" command
+// during an active turn if the target key is a live UI/toggle setting.
+// When structural is true, the key requires an idle turn and was not applied.
+func ApplyActiveTurnConfigSet(a *agent.Agent, parts []string) (applied bool, structural bool, notice string) {
+	if a == nil || len(parts) < 2 {
+		return false, false, ""
+	}
+	cmdName := strings.ToLower(parts[0])
+	index := 1
+	if cmdName == "/config" && len(parts) > 1 && parts[1] == "set" {
+		index = 2
+	}
+	if len(parts) < index+2 {
+		return false, false, ""
+	}
+	next, err := a.Configuration()
+	if err != nil || next == nil {
+		return false, false, ""
+	}
+	key, value := parts[index], strings.Join(parts[index+1:], " ")
+	var errBuf strings.Builder
+	canonical, _, _ := config.CanonicalSetting(key, value)
+	if canonical == "context_window_limit" && strings.EqualFold(value, "auto") {
+		return false, true, ""
+	}
+	if !setConfigValue(next, key, value, &errBuf) {
+		msg := strings.TrimSpace(errBuf.String())
+		if msg == "" {
+			msg = fmt.Sprintf("invalid config setting: %s", key)
+		}
+		return false, false, msg
+	}
+	didApply, hasStructural, applyErr := a.ApplyLiveConfigFields(next)
+	if applyErr != nil {
+		return false, false, applyErr.Error()
+	}
+	if hasStructural {
+		return false, true, ""
+	}
+	if !didApply {
+		return true, false, fmt.Sprintf("%s already set to %s", key, value)
+	}
+	ui.SetCollapseStatus(a.LiveSettings().CollapseResults)
+	if history := ui.GetUI().GetChatHistory(); history != nil {
+		history.SetPageSize(next.HistoryPageSize)
+	}
+	if saveErr := a.SaveConfig(); saveErr != nil {
+		return true, false, fmt.Sprintf("applied %s = %s (could not save)", key, value)
+	}
+	return true, false, fmt.Sprintf("applied %s = %s", key, value)
+}
+
 func configUpdateNotice(saved bool, path string) string {
 	if !saved {
 		return "config applied in memory, but could not save to " + path

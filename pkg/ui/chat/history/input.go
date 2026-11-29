@@ -7,6 +7,7 @@ import (
 	"loop/pkg/agent"
 	"loop/pkg/terminal"
 	"loop/pkg/ui"
+	"loop/pkg/ui/interceptor"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/style"
 )
@@ -47,7 +48,7 @@ func isPromptHoverTarget(t render.HoverTarget) bool {
 
 func isClickableChromeTarget(t render.HoverTarget) bool {
 	switch t {
-	case render.HoverCommandsButton, render.HoverThemeButton, render.HoverAutoBadge, render.HoverReasoningBadge, render.HoverCollapseBadge:
+	case render.HoverCommandsButton, render.HoverThemeButton, render.HoverAutoBadge, render.HoverReasoningBadge, render.HoverCollapseBadge, render.HoverQueueBadge:
 		return true
 	default:
 		return false
@@ -75,8 +76,11 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 			if isPromptHoverTarget(prev) {
 				ui.DrawStaticPromptSeparatorLocked(h.reader.W, live.ShowThinking, live.ReasoningEffort, theme)
 			}
-			if prev == render.HoverCollapseBadge {
+			if prev == render.HoverCollapseBadge || prev == render.HoverQueueBadge {
 				ui.DrawStatusBarLocked(h.reader.W, theme)
+			}
+			if prev == render.HoverQueueBadge {
+				ui.DrawConsoleStaticControlsLocked(h.reader.W, h.a, h.reader, true)
 			}
 			ui.TerminalMu.Unlock()
 		}
@@ -104,8 +108,11 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 	if isPromptHoverTarget(prev) || isPromptHoverTarget(next) {
 		ui.DrawStaticPromptSeparatorLocked(h.reader.W, live.ShowThinking, live.ReasoningEffort, theme)
 	}
-	if prev == render.HoverCollapseBadge || next == render.HoverCollapseBadge {
+	if prev == render.HoverCollapseBadge || next == render.HoverCollapseBadge || prev == render.HoverQueueBadge || next == render.HoverQueueBadge {
 		ui.DrawStatusBarLocked(h.reader.W, theme)
+	}
+	if prev == render.HoverQueueBadge || next == render.HoverQueueBadge {
+		ui.DrawConsoleStaticControlsLocked(h.reader.W, h.a, h.reader, true)
 	}
 }
 
@@ -120,12 +127,9 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 		h.reader.HandleCtrlY()
 		return true, nil
 	case render.HoverAutoBadge:
-		cfg, err := h.a.Configuration()
-		if err != nil || cfg == nil {
-			return false, nil
-		}
-		cfg.AutoApprove = !cfg.AutoApprove
-		if err := h.a.UpdateConfig(cfg); !agent.ConfigApplied(err) {
+		if err := h.a.UpdateLiveSettings(func(next *agent.LiveSettings) {
+			next.AutoApprove = !next.AutoApprove
+		}); err != nil {
 			return false, nil
 		}
 		_ = h.a.SaveConfig()
@@ -184,6 +188,18 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 			h.paintLocked()
 		}
 		ui.TerminalMu.Unlock()
+		return true, nil
+	case render.HoverQueueBadge:
+		if h.reader.QueueLen() == 0 {
+			return true, nil
+		}
+		if h.reader.IsAtMainPrompt.Load() && !h.reader.ActiveTurn.Load() {
+			h.reader.SetPendingLineReplace("/queue")
+			return true, append([]byte(string(interceptor.PromptReplaceLineKey)), '\r')
+		}
+		if h.reader.OnOpenQueueModal != nil {
+			h.reader.OnOpenQueueModal()
+		}
 		return true, nil
 	default:
 		return false, nil

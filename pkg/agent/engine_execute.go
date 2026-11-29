@@ -98,7 +98,7 @@ func (e *TurnEngine) ExecuteToolCallAt(
 			plan.rich.Evidence = &evidence.Record{Kind: "tool", Target: tc.Function.Name, Outcome: evidence.NotExecuted}
 		} else {
 			if loader != nil {
-				if tc.Function.Name == "bash" {
+				if tc.Function.Name == "bash" && !e.agent.LiveSettings().CollapseResults {
 					loader.PauseDots()
 				} else {
 					loader.ShowDots()

@@ -39,6 +39,20 @@ func configureREPLCallbacks(kiReader *interceptor.KeyInterceptorReader, _ *style
 		}
 		ui.DrawStatusBar(kiReader.W, resolveTheme())
 	}
+	kiReader.OnOpenQueueModal = func() {
+		openActiveTurnQueueModal(kiReader, func(notice string) {
+			if notice == "" {
+				return
+			}
+			ui.GetUI().SetPromptHint(notice, 2*time.Second, func() {
+				if kiReader.InputContext != nil && kiReader.InputContext.Err() != nil {
+					return
+				}
+				kiReader.RedrawTypeAhead()
+			})
+			kiReader.RedrawTypeAhead()
+		})
+	}
 	kiReader.OnRedrawTypeAhead = func() {
 		if ui.GetUI().IsInModal() {
 			return
@@ -49,6 +63,9 @@ func configureREPLCallbacks(kiReader *interceptor.KeyInterceptorReader, _ *style
 			return
 		}
 		ui.DrawConsoleStaticControlsLocked(kiReader.W, kiReader.Agent, kiReader, true)
+		if seq := ui.GetUI().ResetCursorBlinkSeqLocked(); seq != "" {
+			_, _ = io.WriteString(agent.UnwrapWriter(kiReader.W), seq)
+		}
 	}
 	kiReader.OnClearPromptHint = func() { ui.GetUI().ClearPromptHint() }
 	kiReader.OnRedrawScreen = func() { ui.RedrawScreen(kiReader.W, kiReader.Agent, kiReader) }
@@ -62,6 +79,9 @@ func configureREPLCallbacks(kiReader *interceptor.KeyInterceptorReader, _ *style
 			return
 		}
 		ui.DrawConsoleStaticControlsLocked(targetWriter, kiReader.Agent, kiReader, true)
+		if seq := ui.GetUI().ResetCursorBlinkSeqLocked(); seq != "" {
+			_, _ = io.WriteString(agent.UnwrapWriter(targetWriter), seq)
+		}
 	}
 	kiReader.OnRedrawPromptSeparator = func() {
 		live := kiReader.Agent.LiveSettings()
@@ -248,20 +268,25 @@ func dispatchREPLSlashCommand(a *agent.Agent, line string, messages *[]db.Messag
 				return line, true, false, false
 			}
 		}
-		// Suspend mouse tracking while canonical slash commands run so wheel
-		// scrolling never echoes raw SGR mouse sequences into canonical stdin.
-		ui.TerminalMu.Lock()
-		resumeMouse := terminal.Default().SuspendMouseTracking()
-		ui.TerminalMu.Unlock()
-		defer func() {
+		isAsyncSlash := len(parts) > 0 && (strings.EqualFold(parts[0], "/compress") || strings.EqualFold(parts[0], "/compact"))
+		if !isAsyncSlash {
+			// Suspend mouse tracking while canonical slash commands run so wheel
+			// scrolling never echoes raw SGR mouse sequences into canonical stdin.
 			ui.TerminalMu.Lock()
-			resumeMouse()
+			resumeMouse := terminal.Default().SuspendMouseTracking()
 			ui.TerminalMu.Unlock()
-		}()
+			defer func() {
+				ui.TerminalMu.Lock()
+				resumeMouse()
+				ui.TerminalMu.Unlock()
+			}()
+		}
 
 		ppWriter.BeginScrollEntry()
 		handled, quit := commands.HandleSlashCommand(a, line, messages, allowedTools, theme, ppWriter, currentSessionID, hist, mam, kiReader)
-		kiReader.Drain()
+		if !isAsyncSlash {
+			kiReader.Drain()
+		}
 		if handled {
 			return line, false, true, quit
 		}

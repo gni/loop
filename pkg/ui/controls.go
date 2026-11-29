@@ -103,6 +103,7 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 
 	state.StateMu.Lock()
 	oldOffset := state.PasteLinesOffset
+	queueHovered := state.HoverTarget == render.HoverQueueBadge && !live.NativeScroll
 	savedStats := state.LastStatsText
 	if state.ActivityStatsText != "" {
 		savedStats = state.ActivityStatsText
@@ -123,12 +124,21 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 
 	render.DrawConsoleControls(w, render.ConsoleControls{
 		Width: termW, Height: height, Theme: activeTheme,
-		PromptPrefix: promptPrefix, QueueLength: qLen,
+		PromptPrefix: promptPrefix, QueueLength: qLen, QueueHovered: queueHovered,
 		InputLine: inputLine, InputPosition: posOffset, MaxInputRows: maxInputRows,
 		SetCursor: func(row, col int) {
 			if impl, ok := a.UI.(*AgentUIImpl); ok && impl.PPWriter != nil {
 				impl.PPWriter.SetPromptPositionLocked(row, col)
 			}
+		},
+		SetQueueHitbox: func(hb *render.Hitbox) {
+			state.StateMu.Lock()
+			if live.NativeScroll {
+				state.QueueHitbox = nil
+			} else {
+				state.QueueHitbox = hb
+			}
+			state.StateMu.Unlock()
 		},
 		DrawPrompt: drawPrompt, InApproval: inApproval, NativeScroll: live.NativeScroll,
 		ManagedViewport: managedViewport, NativePrintLine: nativePrintLine,
@@ -216,6 +226,17 @@ func ResetPromptAfterSubmit(w io.Writer, a *agent.Agent, ppWriter *PromptPreserv
 
 	state.StateMu.Lock()
 	qLen := state.State.QueuedPromptsCount
+	if qLen > 0 && !live.NativeScroll && height >= 3 {
+		tag := fmt.Sprintf("[queue: %d]", qLen)
+		state.QueueHitbox = &render.Hitbox{
+			Target:   render.HoverQueueBadge,
+			Row:      height - 2,
+			StartCol: 1,
+			EndCol:   min(termW, style.CellWidth(tag)),
+		}
+	} else {
+		state.QueueHitbox = nil
+	}
 	state.StateMu.Unlock()
 	promptStr, fullPrefix := style.FormatPromptWithQueue(theme, promptPrefix, qLen)
 	fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s", height-2, promptStr)
@@ -223,6 +244,9 @@ func ResetPromptAfterSubmit(w io.Writer, a *agent.Agent, ppWriter *PromptPreserv
 		ppWriter.SetPromptPositionLocked(height-2, 1+style.CellWidth(fullPrefix))
 	}
 	DrawStatusBarLocked(wrappedFrame, theme)
+	if seq := state.ResetCursorBlinkSeqLocked(); seq != "" {
+		frame.WriteString(seq)
+	}
 	frame.WriteString(terminal.EndSyncOutput)
 	_, _ = w.Write(frame.Bytes())
 	return height

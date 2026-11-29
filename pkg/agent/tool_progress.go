@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"loop/pkg/agent/tool"
@@ -15,15 +16,24 @@ import (
 // section. The foreground renderer can replay an unfinished line without losing
 // bytes arriving from the child process during the screen rebuild.
 type toolProgressWriter struct {
-	mu      sync.Mutex
-	writer  io.Writer
-	content toolProgressBuffer
+	mu               sync.Mutex
+	a                *Agent
+	writer           io.Writer
+	content          toolProgressBuffer
+	streamedToScreen atomic.Bool
 }
 
 func (w *toolProgressWriter) Write(p []byte) (int, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.a != nil && w.a.LiveSettings().CollapseResults {
+		w.content.append(p)
+		return len(p), nil
+	}
 	n, err := w.writer.Write(p)
+	if n > 0 {
+		w.streamedToScreen.Store(true)
+	}
 	w.content.append(p[:n])
 	return n, err
 }
@@ -38,7 +48,7 @@ func (e *TurnEngine) executeToolWithProgress(executor tool.ToolExecutor, tc db.T
 		return tool.ExecutePreparedResult(ctx, executor, tc.Function.Arguments)
 	}
 
-	live := &toolProgressWriter{writer: a.CurrentWriter()}
+	live := &toolProgressWriter{a: a, writer: a.CurrentWriter()}
 	defer live.content.close()
 	if tc.Function.Name == "bash" {
 		if presenter, ok := sr.(interface {
@@ -59,6 +69,7 @@ func (e *TurnEngine) executeToolWithProgress(executor tool.ToolExecutor, tc db.T
 		if previousReplay != nil {
 			previousReplay(w, collapsed, currentTheme)
 		}
+		live.streamedToScreen.Store(!collapsed)
 		snapshot := live.content.snapshot()
 		defer snapshot.Close()
 		if snapshot.size == 0 {
@@ -113,6 +124,7 @@ func (e *TurnEngine) executeToolWithProgress(executor tool.ToolExecutor, tc db.T
 	for {
 		select {
 		case result := <-done:
+			a.SetLiveBodyStreamed(live.streamedToScreen.Load())
 			return result.rich, result.err
 		case <-refresh.C:
 			live.mu.Lock()

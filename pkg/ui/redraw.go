@@ -71,6 +71,10 @@ func RestoreAfterModal(w io.Writer, a *agent.Agent, kiReader *keyInterceptorRead
 		dest = os.Stderr
 	}
 	DrawConsoleStaticControlsLocked(dest, a, kiReader, true)
+	_, _ = io.WriteString(agent.UnwrapWriter(dest), terminal.SteadyCursor)
+	if seq := uiImpl.ResetCursorBlinkSeqLocked(); seq != "" {
+		_, _ = io.WriteString(agent.UnwrapWriter(dest), seq)
+	}
 }
 
 func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader, notice string) {

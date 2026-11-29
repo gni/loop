@@ -211,6 +211,9 @@ func (a *Agent) GetLiveWriter() io.Writer {
 	if w != nil {
 		return w
 	}
+	if a.LiveSettings().CollapseResults {
+		return nil
+	}
 	return a.CurrentWriter()
 }
 

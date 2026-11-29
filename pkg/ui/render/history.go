@@ -78,11 +78,11 @@ func printPromptDivider(w io.Writer, borderStyle style.Style) {
 	fmt.Fprintln(w, borderStyle.Render(prefix+strings.Repeat("─", dashesCount)))
 }
 
-func renderToolTitleLine(w io.Writer, toolName, argsJSON string, status ToolRenderStatus, theme style.UITheme, bashSyntaxColor bool) {
+func renderToolTitleLine(w io.Writer, toolName, argsJSON string, status ToolRenderStatus, theme style.UITheme, bashSyntaxColor, collapse bool) {
 	symbol := RenderToolSymbol(toolName, status, theme)
 	path := ExtractToolTarget(toolName, argsJSON)
 	if toolName == "bash" || IsCommandLikeTool(toolName) {
-		fmt.Fprintln(w, FormatBashCommandLineStyled(symbol, path, theme, bashSyntaxColor))
+		fmt.Fprintln(w, FormatBashCommandLineWithOptions(symbol, path, theme, bashSyntaxColor, collapse))
 	} else {
 		fmt.Fprintln(w, FormatToolTitleForWidth(symbol, toolName, path, theme, markdown.RenderWidth(w)))
 	}
@@ -171,20 +171,43 @@ func PrintSessionHistory(
 				if lastRole != "" {
 					fmt.Fprintln(w)
 				}
+				rawCmdLines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(cmdStr, "\r\n", "\n"), "\r", "\n"), "\n")
+				hiddenCmdLines := 0
+				if collapse && len(rawCmdLines) > 1 {
+					hiddenCmdLines = len(rawCmdLines) - 1
+					rawCmdLines = rawCmdLines[:1]
+				}
+				cmdSuffix := ""
+				if hiddenCmdLines > 0 {
+					unit := "lines"
+					if hiddenCmdLines == 1 {
+						unit = "line"
+					}
+					cmdSuffix = style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render(fmt.Sprintf(" (+%d %s)", hiddenCmdLines, unit))
+				}
 				if bashSyntaxColor {
-					cmdLines := syntax.HighlightBashCommandLines(strings.Split(strings.ReplaceAll(strings.ReplaceAll(cmdStr, "\r\n", "\n"), "\r", "\n"), "\n"), theme)
+					cmdLines := syntax.HighlightBashCommandLines(rawCmdLines, theme)
 					for idx, styled := range cmdLines {
 						if idx == 0 {
-							fmt.Fprintf(w, "%s%s\n", promptStyle.Render("▹ !"), styled)
+							fmt.Fprintf(w, "%s%s%s\n", promptStyle.Render("▹ !"), styled, cmdSuffix)
 						} else {
 							fmt.Fprintf(w, "   %s\n", styled)
 						}
 					}
 				} else {
-					fmt.Fprintf(w, "%s%s\n", promptStyle.Render("▹ !"), textStyle.Render(cmdStr))
+					for idx, raw := range rawCmdLines {
+						if idx == 0 {
+							fmt.Fprintf(w, "%s%s%s\n", promptStyle.Render("▹ !"), textStyle.Render(raw), cmdSuffix)
+						} else {
+							fmt.Fprintf(w, "   %s\n", textStyle.Render(raw))
+						}
+					}
 				}
 				if output != "" {
-					if bashSyntaxColor {
+					trimmedOut := strings.TrimRight(output, "\r\n")
+					if collapse && trimmedOut != "" {
+						RenderCollapsedNotice(w, len(strings.Split(trimmedOut, "\n")), theme)
+					} else if bashSyntaxColor {
 						renderManualShellHistoryOutput(w, cmdStr, output, theme)
 					} else {
 						fmt.Fprint(w, output)
@@ -311,7 +334,7 @@ func PrintSessionHistory(
 						status = ToolStatusError
 					}
 					if toolName != "task_state" {
-						renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor)
+						renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor, collapse)
 					}
 					RenderToolOutputWithOptions(w, toolMsg.Content, isError, collapse, theme, toolName, argsJSON, false, bashSyntaxColor)
 					renderedToolBlockCount++
@@ -330,7 +353,7 @@ func PrintSessionHistory(
 						fmt.Fprintln(w)
 					}
 				}
-				renderToolTitleLine(w, tc.Function.Name, tc.Function.Arguments, ToolStatusPending, theme, bashSyntaxColor)
+				renderToolTitleLine(w, tc.Function.Name, tc.Function.Arguments, ToolStatusPending, theme, bashSyntaxColor, collapse)
 
 				if isActiveTail {
 					runningStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
@@ -386,7 +409,7 @@ func PrintSessionHistory(
 				}
 			}
 			if toolName != "task_state" {
-				renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor)
+				renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor, collapse)
 			}
 			RenderToolOutputWithOptions(w, msg.Content, isError, collapse, theme, toolName, argsJSON, false, bashSyntaxColor)
 

@@ -17,6 +17,7 @@ type ConsoleControls struct {
 	Theme           style.UITheme
 	PromptPrefix    string
 	QueueLength     int
+	QueueHovered    bool
 	InputLine       string
 	InputPosition   int
 	MaxInputRows    int
@@ -29,6 +30,7 @@ type ConsoleControls struct {
 	Hint            string
 	SetPasteOffset  func(int)
 	SetCursor       func(row, column int)
+	SetQueueHitbox  func(*Hitbox)
 	OnScroll        func(int)
 	DrawFooter      func(io.Writer)
 	PaintViewport   func(io.Writer)
@@ -40,6 +42,14 @@ func DrawConsoleControls(w io.Writer, options ConsoleControls) {
 	}
 	termW, height := max(1, options.Width), options.Height
 	promptStr, prefix := style.FormatPromptWithQueue(options.Theme, options.PromptPrefix, options.QueueLength)
+	queueBadgeCells := 0
+	if options.QueueLength > 0 {
+		tag := fmt.Sprintf("[queue: %d]", options.QueueLength)
+		queueBadgeCells = style.CellWidth(tag)
+		if options.QueueHovered {
+			promptStr = hoverButtonStyle(options.Theme, options.Theme.Highlight).Render(tag) + " " + options.Theme.PromptStyle().Render(options.PromptPrefix)
+		}
+	}
 	prefixLen := style.CellWidth(prefix)
 	promptColumns := max(1, termW-prefixLen-1)
 	layout := LayoutPrompt(options.InputLine, options.InputPosition, promptColumns)
@@ -153,6 +163,18 @@ func DrawConsoleControls(w io.Writer, options ConsoleControls) {
 	start := max(0, layout.CursorRow-rows+1)
 	start = min(start, max(0, len(layout.Rows)-rows))
 	top := max(1, height-2-offset)
+	if options.SetQueueHitbox != nil {
+		if queueBadgeCells > 0 && start == 0 && top >= 1 && top <= height {
+			options.SetQueueHitbox(&Hitbox{
+				Target:   HoverQueueBadge,
+				Row:      top,
+				StartCol: 1,
+				EndCol:   min(termW, queueBadgeCells),
+			})
+		} else {
+			options.SetQueueHitbox(nil)
+		}
+	}
 	maxPromptRow := max(top, min(height, height-2))
 	indent := strings.Repeat(" ", min(prefixLen, max(0, termW-1)))
 	for i := 0; i < rows; i++ {

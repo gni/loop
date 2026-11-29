@@ -419,6 +419,17 @@ func (sr *StreamRenderer) writeLiveBashLocked(view *liveCallView, delta string) 
 		if end >= 0 {
 			fragment = delta[:end]
 		}
+		if sr.liveCollapse && view.bashLineIndex > 0 {
+			// When collapsed, keep multiline bash commands folded onto their
+			// first line; full command text remains in view.fullContent for
+			// expansion and completion updates the (+N lines) suffix in place.
+			if end < 0 {
+				return
+			}
+			view.bashLineIndex++
+			delta = delta[end+1:]
+			continue
+		}
 		if view.bashLineIndex == 0 && !view.bashLineStarted && !view.codeLineOverflow &&
 			strings.TrimSpace(view.codeLine.String()) == "" && strings.TrimSpace(fragment) == "" {
 			if end >= 0 {

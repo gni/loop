@@ -99,20 +99,28 @@ func DrawStatusBarLocked(w io.Writer, theme UITheme) {
 	collapse := ui.CollapseResults
 	showCollapse := true
 	hoverCollapse := ui.HoverTarget == render.HoverCollapseBadge
+	hoverQueue := ui.HoverTarget == render.HoverQueueBadge
 	expandTooltips := true
+	nativeScroll := false
 	if ui.Config != nil {
 		stateSnapshot.HideWorkspace = !ui.Config.ShowWorkspace
 		stateSnapshot.HideSession = !ui.Config.ShowSession
 		showCollapse = ui.Config.ShowCollapseBadge
 		expandTooltips = ui.Config.HoverTooltips
-		if ui.Config.NativeScroll {
+		nativeScroll = ui.Config.NativeScroll
+		if nativeScroll {
 			hoverCollapse = false
+			hoverQueue = false
 		}
 	}
 	lastText := ui.LastStatusBarText
 	ui.StateMu.Unlock()
 
-	newStatusBarText := render.FormatStatusBarLine(stateSnapshot, theme, width)
+	queueRow := height
+	if nativeScroll {
+		queueRow = 0
+	}
+	newStatusBarText, queueHB := render.FormatStatusBarLineLayout(stateSnapshot, theme, width, queueRow, hoverQueue)
 	indicator := ""
 	if showCollapse {
 		indicator = "▾"
@@ -128,9 +136,15 @@ func DrawStatusBarLocked(w io.Writer, theme UITheme) {
 			hoverTag = ":H"
 		}
 	}
+	if hoverQueue {
+		hoverTag += ":QH"
+	}
 	deltaKey := newStatusBarText + indicator + hoverTag
 
 	if deltaKey == lastText {
+		ui.StateMu.Lock()
+		ui.StatusQueueHitbox = queueHB
+		ui.StateMu.Unlock()
 		return
 	}
 
@@ -147,5 +161,6 @@ func DrawStatusBarLocked(w io.Writer, theme UITheme) {
 	hb := render.DrawStatusBarWithHover(agent.UnwrapWriter(w), theme, width, height, scrollBottom, indicator, collapse, hoverCollapse, expandTooltips, newStatusBarText)
 	ui.StateMu.Lock()
 	ui.StatusHitbox = hb
+	ui.StatusQueueHitbox = queueHB
 	ui.StateMu.Unlock()
 }

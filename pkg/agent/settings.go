@@ -2,6 +2,7 @@ package agent
 
 import (
 	"fmt"
+	"reflect"
 
 	"loop/pkg/config"
 )
@@ -58,6 +59,7 @@ type LiveSettings struct {
 	CollapseResults bool
 	ShowThinking    bool
 	GuidedMode      bool
+	AutoApprove     bool
 	ReasoningEffort string
 	Theme           string
 	SyntaxTheme     string
@@ -158,6 +160,7 @@ func (a *Agent) UpdateLiveSettings(change func(*LiveSettings)) error {
 		CollapseResults: cfg.CollapseResults,
 		ShowThinking:    cfg.ShowThinking,
 		GuidedMode:      cfg.GuidedMode,
+		AutoApprove:     cfg.AutoApprove,
 		ReasoningEffort: cfg.ReasoningEffort,
 		Theme:           cfg.Theme,
 		SyntaxTheme:     cfg.SyntaxTheme,
@@ -173,7 +176,8 @@ func (a *Agent) UpdateLiveSettings(change func(*LiveSettings)) error {
 	}
 	prevGuided := cfg.GuidedMode
 	cfg.CollapseResults, cfg.ShowThinking = next.CollapseResults, next.ShowThinking
-	cfg.GuidedMode, cfg.ReasoningEffort = next.GuidedMode, next.ReasoningEffort
+	cfg.GuidedMode, cfg.AutoApprove = next.GuidedMode, next.AutoApprove
+	cfg.ReasoningEffort = next.ReasoningEffort
 	cfg.Theme, cfg.SyntaxTheme = next.Theme, next.SyntaxTheme
 	if next.GuidedMode {
 		cfg.AutoApprove, cfg.ParallelToolCalls = false, false
@@ -189,4 +193,95 @@ func (a *Agent) UpdateLiveSettings(change func(*LiveSettings)) error {
 		syncer.SyncLiveConfig(cfg)
 	}
 	return nil
+}
+
+// ApplyLiveConfigFields applies presentation and toggle settings from next
+// while a foreground turn or compression is active, without acquiring the
+// session's idle execution lock. It reports whether any live setting changed
+// and whether next also contains structural/execution changes (such as model,
+// provider, MCP, or native_scroll) that require an idle UpdateConfig.
+func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStructural bool, err error) {
+	if a == nil || next == nil {
+		return false, false, fmt.Errorf("configuration update is unavailable")
+	}
+	normalizedNext, err := config.Clone(next)
+	if err != nil {
+		return false, false, err
+	}
+	if normalizedNext.ReasoningEffort != "" {
+		effort, parseErr := config.ParseReasoningEffort(normalizedNext.ReasoningEffort)
+		if parseErr != nil {
+			return false, false, parseErr
+		}
+		normalizedNext.ReasoningEffort = effort
+	}
+	normalizedNext.NormalizeSafety()
+
+	a.LLMProviderMu.Lock()
+	if a.Config == nil {
+		a.LLMProviderMu.Unlock()
+		return false, false, fmt.Errorf("configuration is unavailable")
+	}
+	if a.Lifetime != nil && a.Lifetime.Err() != nil {
+		err = a.Lifetime.Err()
+		a.LLMProviderMu.Unlock()
+		return false, false, err
+	}
+	cur, err := config.Clone(a.Config)
+	if err != nil {
+		a.LLMProviderMu.Unlock()
+		return false, false, err
+	}
+	prev := a.Config
+	prevGuided := cur.GuidedMode
+
+	cur.CollapseResults = normalizedNext.CollapseResults
+	cur.ShowThinking = normalizedNext.ShowThinking
+	cur.GuidedMode = normalizedNext.GuidedMode
+	cur.AutoApprove = normalizedNext.AutoApprove
+	cur.ParallelToolCalls = normalizedNext.ParallelToolCalls
+	cur.ReasoningEffort = normalizedNext.ReasoningEffort
+	cur.Theme = normalizedNext.Theme
+	cur.SyntaxTheme = normalizedNext.SyntaxTheme
+	cur.BashSyntaxColor = normalizedNext.BashSyntaxColor
+	cur.MarkdownRender = normalizedNext.MarkdownRender
+	cur.ShowTokens = normalizedNext.ShowTokens
+	cur.ShowWorkspace = normalizedNext.ShowWorkspace
+	cur.ShowSession = normalizedNext.ShowSession
+	cur.ShowReasoningBadge = normalizedNext.ShowReasoningBadge
+	cur.ShowCollapseBadge = normalizedNext.ShowCollapseBadge
+	cur.ShowGitBranch = normalizedNext.ShowGitBranch
+	cur.ShowStickyQuestion = normalizedNext.ShowStickyQuestion
+	cur.ShowAutoBadge = normalizedNext.ShowAutoBadge
+	cur.HoverTooltips = normalizedNext.HoverTooltips
+	cur.ShowMicroseconds = normalizedNext.ShowMicroseconds
+	cur.StreamWrites = normalizedNext.StreamWrites
+	cur.Logo = normalizedNext.Logo
+	cur.ReducedMotion = normalizedNext.ReducedMotion
+	cur.LogoBrightness = normalizedNext.LogoBrightness
+	cur.PromptMaxLines = normalizedNext.PromptMaxLines
+	cur.HistoryPageSize = normalizedNext.HistoryPageSize
+	cur.AskUserMode = normalizedNext.AskUserMode
+	cur.DirectCommands = normalizedNext.DirectCommands
+	cur.FileObservationGuard = normalizedNext.FileObservationGuard
+	cur.NormalizeSafety()
+
+	hasStructural = !reflect.DeepEqual(cur, normalizedNext)
+	applied = !reflect.DeepEqual(prev, cur)
+	var uiSink AgentUI
+	if applied {
+		a.Config = cur
+		a.ensureGuided().SetEnabled(cur.GuidedMode)
+		if cur.GuidedMode != prevGuided {
+			a.markSystemPromptDirty()
+		}
+		uiSink = a.UI
+	}
+	a.LLMProviderMu.Unlock()
+	if applied {
+		if syncer, ok := uiSink.(interface{ SyncLiveConfig(*config.Config) }); ok {
+			syncer.SyncLiveConfig(cur)
+		}
+	}
+	return applied, hasStructural, nil
 }

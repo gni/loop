@@ -18,6 +18,12 @@ const (
 	ShowCursor = "\x1b[?25h"
 	// HideCursor hides the text cursor.
 	HideCursor = "\x1b[?25l"
+	// SteadyCursor disables the terminal's built-in hardware blink while
+	// preserving the user's cursor shape so Loop's single peaceful blink clock
+	// never fights out-of-phase with terminal blink.
+	SteadyCursor = "\x1b[?12l"
+	// ResetCursorStyle restores the terminal's default cursor style on exit.
+	ResetCursorStyle = "\x1b[0 q"
 
 	// DisableBracketedPaste disables bracketed paste mode.
 	DisableBracketedPaste = "\x1b[?2004l"
@@ -71,6 +77,7 @@ const (
 		DisableBracketedPaste +
 		ResetScrollRegion +
 		ResetAttributes +
+		ResetCursorStyle +
 		ExitAlternateScreen
 )
 

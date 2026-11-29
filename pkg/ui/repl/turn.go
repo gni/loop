@@ -88,7 +88,10 @@ func executeREPLTurn(
 
 		restore, restoreErr := ui.SetNonCanonical(fd)
 		if restoreErr == nil && restore != nil {
-			defer restore()
+			defer func() {
+				ui.GetUI().WaitModalClosed()
+				restore()
+			}()
 		}
 
 		wasCancelled := false
@@ -208,6 +211,7 @@ func executeREPLTurn(
 		a.RunAgentLoop(ctx, ppWriter, messages, line, allowedTools, theme, false, currentSessionID)
 	}
 
+	ui.GetUI().WaitModalClosed()
 	if err == nil && restore != nil {
 		restore()
 	}

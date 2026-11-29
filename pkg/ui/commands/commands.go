@@ -13,6 +13,7 @@ import (
 	"loop/pkg/diagnostics"
 	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui"
+	"loop/pkg/ui/interactive"
 	"loop/pkg/ui/interceptor"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/style"
@@ -291,6 +292,44 @@ func HandleSlashCommand(
 			fmt.Fprintln(w, "prompt queue is empty. (type and press Enter during generation to queue prompts)")
 			return true, false
 		}
+		if len(parts) == 1 {
+			input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
+			deleted, err := interactive.RunQueueManager(
+				*theme,
+				input,
+				output,
+				func() []interactive.QueueItem {
+					raw := kiReader.GetQueuedPrompts()
+					items := make([]interactive.QueueItem, len(raw))
+					for i, p := range raw {
+						items[i] = interactive.QueueItem{ID: p.ID, Text: p.Text}
+					}
+					return items
+				},
+				func(id uint64) bool {
+					ok := kiReader.RemoveQueuedPromptByID(id)
+					if ok {
+						kiReader.NotifyQueueChanged()
+					}
+					return ok
+				},
+				func() int {
+					n := kiReader.ClearQueue()
+					if n > 0 {
+						kiReader.NotifyQueueChanged()
+					}
+					return n
+				},
+			)
+			cleanup()
+			if err == nil {
+				ui.RestoreAfterModal(w, a, kiReader)
+				if deleted > 0 {
+					fmt.Fprintf(w, "removed %d queued prompt(s).\n", deleted)
+				}
+				return true, false
+			}
+		}
 		fmt.Fprintf(w, "prompt queue (%d item(s)):\n", len(prompts))
 		for i, p := range prompts {
 			fmt.Fprintf(w, "  %d. %s\n", i+1, p.Text)
@@ -347,7 +386,7 @@ func HandleSlashCommand(
 		handleSessionCommand(a, parts, messages, currentSessionID, theme, w, kiReader, calcHistoryTokens)
 		return true, false
 	case "/compress", "/compact":
-		handleCompressCommand(a, parts, messages, currentSessionID, theme, w, calcHistoryTokens)
+		handleCompressCommand(a, parts, messages, currentSessionID, theme, w, kiReader, calcHistoryTokens)
 		return true, false
 	case "/context", "/ctx":
 		handleContextCommand(a, parts, messages, theme, w, kiReader, calcHistoryTokens)

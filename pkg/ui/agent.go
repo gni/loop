@@ -29,6 +29,7 @@ type ChatHistoryController interface {
 	SetNoticeLocked(notice string)
 	SetPageSize(size int)
 	RedrawLocked() bool
+	RepaintTurns()
 	SyncNativeScreenLocked(transcript []byte)
 	ResizeLocked(width, height int)
 	PaintIfNeededLocked()
@@ -53,6 +54,8 @@ type AgentUIImpl struct {
 	ActiveInputReader    io.Reader
 	InApprovalPrompt     bool
 	InInteractiveMenu    bool
+	activeModalOwned     bool
+	modalClosed          chan struct{}
 	SessionReloaded      bool
 	State                StatusBarState
 	LastH                int
@@ -68,9 +71,15 @@ type AgentUIImpl struct {
 	HoverTarget          render.HoverTarget
 	SlashMenuOpen        bool
 	PromptHitboxes       []render.Hitbox
+	QueueHitbox          *render.Hitbox
 	StatusHitbox         *render.Hitbox
+	StatusQueueHitbox    *render.Hitbox
 	LastCtrlD            time.Time
 	CtrlDTimer           *time.Timer
+	cursorHiddenByApp    bool
+	blinkHidden          bool
+	blinkAnchor          time.Time
+	blinkResetCh         chan struct{}
 
 	StateMu sync.Mutex
 }
@@ -204,6 +213,9 @@ func (ui *AgentUIImpl) SyncLiveConfig(cfg *config.Config) {
 			ui.ActiveThemeName = canon
 		}
 		ui.CollapseResults = cfg.CollapseResults
+		ui.State.ShowTokens = cfg.ShowTokens
+		ui.State.HideWorkspace = !cfg.ShowWorkspace
+		ui.State.HideSession = !cfg.ShowSession
 	}
 	ui.LastStatusBarText = ""
 	ui.StateMu.Unlock()
@@ -265,8 +277,14 @@ func (ui *AgentUIImpl) HitTestChrome(x, y int) render.HoverTarget {
 	if hit := render.HitTest(ui.PromptHitboxes, x, y); hit != render.HoverNone {
 		return hit
 	}
+	if ui.QueueHitbox != nil && ui.QueueHitbox.Row == y && x >= ui.QueueHitbox.StartCol && x <= ui.QueueHitbox.EndCol {
+		return ui.QueueHitbox.Target
+	}
 	if ui.StatusHitbox != nil && ui.StatusHitbox.Row == y && x >= ui.StatusHitbox.StartCol && x <= ui.StatusHitbox.EndCol {
 		return ui.StatusHitbox.Target
+	}
+	if ui.StatusQueueHitbox != nil && ui.StatusQueueHitbox.Row == y && x >= ui.StatusQueueHitbox.StartCol && x <= ui.StatusQueueHitbox.EndCol {
+		return ui.StatusQueueHitbox.Target
 	}
 	return render.HoverNone
 }
@@ -280,7 +298,7 @@ func (ui *AgentUIImpl) SetHoverTarget(next render.HoverTarget) (changed bool, pr
 		return false, prev
 	}
 	ui.HoverTarget = next
-	if prev == render.HoverCollapseBadge || next == render.HoverCollapseBadge {
+	if prev == render.HoverCollapseBadge || next == render.HoverCollapseBadge || prev == render.HoverQueueBadge || next == render.HoverQueueBadge {
 		ui.LastStatusBarText = ""
 	}
 	return true, prev
@@ -509,10 +527,12 @@ func (ui *AgentUIImpl) DrawActivityStatsLine(w io.Writer, theme style.UITheme, t
 }
 
 func (ui *AgentUIImpl) AskForApproval(w io.Writer, theme style.UITheme, allowSession bool) (bool, bool) {
+	ui.WaitModalClosed()
 	return AskForApproval(w, theme, allowSession)
 }
 
 func (ui *AgentUIImpl) AskForScopedApproval(w io.Writer, theme style.UITheme, scopeLabel string, allowSession bool) agent.ApprovalScope {
+	ui.WaitModalClosed()
 	return AskForScopedApproval(w, theme, scopeLabel, allowSession)
 }
 
@@ -525,7 +545,10 @@ func (ui *AgentUIImpl) AskForSubagentCancellation(w io.Writer, theme style.UIThe
 }
 
 func (ui *AgentUIImpl) RenderToolHeader(w io.Writer, theme style.UITheme, toolName string, toolArgs string) {
-	render.RenderToolHeaderStyled(w, theme, toolName, toolArgs, ui.bashSyntaxColorEnabled())
+	ui.StateMu.Lock()
+	collapse := ui.CollapseResults
+	ui.StateMu.Unlock()
+	render.RenderToolHeaderWithOptions(w, theme, toolName, toolArgs, ui.bashSyntaxColorEnabled(), collapse)
 }
 
 func (ui *AgentUIImpl) RenderToolOutput(w io.Writer, output string, isError bool, collapseResults bool, theme style.UITheme, toolName string, toolArgs string, bodyWasStreamed bool) {
@@ -590,7 +613,63 @@ func (ui *AgentUIImpl) IsInModal() bool {
 	}
 	ui.StateMu.Lock()
 	defer ui.StateMu.Unlock()
-	return ui.InApprovalPrompt || ui.InInteractiveMenu
+	return ui.InApprovalPrompt || ui.InInteractiveMenu || ui.activeModalOwned
+}
+
+// TryBeginActiveModal claims exclusive interactive modal ownership while an
+// active turn or command is running. Returns false if another modal is open.
+func (ui *AgentUIImpl) TryBeginActiveModal() bool {
+	if terminal.Default().InAltScreen() {
+		return false
+	}
+	ui.StateMu.Lock()
+	defer ui.StateMu.Unlock()
+	if ui.InApprovalPrompt || ui.InInteractiveMenu || ui.activeModalOwned {
+		return false
+	}
+	ui.activeModalOwned = true
+	ui.InInteractiveMenu = true
+	ui.modalClosed = make(chan struct{})
+	return true
+}
+
+// ReleaseActiveModalUI clears modal-blocking flags so the modal goroutine can
+// repaint the main screen before EndActiveModal wakes waiting foreground turns.
+func (ui *AgentUIImpl) ReleaseActiveModalUI() {
+	ui.StateMu.Lock()
+	ui.activeModalOwned = false
+	ui.InInteractiveMenu = false
+	ui.LastStatusBarText = ""
+	ui.StateMu.Unlock()
+}
+
+// EndActiveModal releases modal ownership acquired via TryBeginActiveModal and
+// wakes any foreground turn waiting to restore terminal state.
+func (ui *AgentUIImpl) EndActiveModal() {
+	ui.StateMu.Lock()
+	ui.activeModalOwned = false
+	ui.InInteractiveMenu = false
+	ui.LastStatusBarText = ""
+	ch := ui.modalClosed
+	ui.modalClosed = nil
+	ui.StateMu.Unlock()
+	if ch != nil {
+		close(ch)
+	}
+}
+
+// WaitModalClosed blocks until any active-turn modal opened via
+// TryBeginActiveModal finishes closing and cleaning up terminal state.
+func (ui *AgentUIImpl) WaitModalClosed() {
+	for {
+		ui.StateMu.Lock()
+		ch := ui.modalClosed
+		ui.StateMu.Unlock()
+		if ch == nil {
+			return
+		}
+		<-ch
+	}
 }
 
 // IsTurnActive reports whether a foreground generation turn is currently active.

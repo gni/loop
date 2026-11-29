@@ -9,6 +9,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/term"
+
 	"loop/pkg/agent"
 	"loop/pkg/db"
 	"loop/pkg/ui"
@@ -331,6 +333,7 @@ func handleCompressCommand(
 	currentSessionID *string,
 	theme *style.UITheme,
 	w io.Writer,
+	kiReader *interceptor.KeyInterceptorReader,
 	calcHistoryTokens func() (int, int, bool),
 ) {
 	sessionID := ""
@@ -341,11 +344,90 @@ func handleCompressCommand(
 	if len(parts) > 1 {
 		focusInstructions = strings.TrimSpace(strings.Join(parts[1:], " "))
 	}
-	ctx := a.Lifetime
-	if ctx == nil {
-		ctx = a.Context()
+	parent := a.Lifetime
+	if kiReader != nil && kiReader.InputContext != nil {
+		parent = kiReader.InputContext
 	}
-	if err := a.CompressHistory(ctx, messages, sessionID, *theme, w, focusInstructions); err != nil {
+	if parent == nil {
+		parent = a.Context()
+	}
+	ctx, cancel := context.WithCancel(parent)
+	ui.GetUI().SetActiveCancel(cancel)
+	if kiReader != nil {
+		kiReader.ActiveTurn.Store(true)
+	}
+	var restoreTerm func()
+	if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) {
+		if restore, err := ui.SetNonCanonical(fd); err == nil && restore != nil {
+			restoreTerm = restore
+		}
+	}
+	ui.TerminalMu.Lock()
+	ui.DrawConsoleStaticControlsLocked(os.Stderr, a, kiReader, true)
+	ui.TerminalMu.Unlock()
+
+	start := time.Now()
+	stopSpinner := make(chan struct{})
+	spinnerDone := make(chan struct{})
+	go func() {
+		defer close(spinnerDone)
+		ticker := time.NewTicker(style.ActivitySpinnerInterval)
+		defer ticker.Stop()
+		frame := 0
+		for {
+			select {
+			case <-stopSpinner:
+				return
+			case <-ticker.C:
+				live := a.LiveSettings()
+				activeTheme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
+				elapsed := style.FormatElapsedDuration(time.Since(start), live.ShowMicroseconds)
+				label := style.NewStyle().Foreground(activeTheme.Border).Render(fmt.Sprintf("compressing (%s) · Esc to cancel", elapsed))
+				ui.DrawStaticStatsLine(os.Stderr, activeTheme, style.ActivitySpinnerFrame(activeTheme, frame), label)
+				frame++
+			}
+		}
+	}()
+
+	err := a.CompressHistory(ctx, messages, sessionID, *theme, w, focusInstructions)
+
+	close(stopSpinner)
+	<-spinnerDone
+	wasCancelled := ctx.Err() != nil
+	cancel()
+	ui.GetUI().WaitModalClosed()
+	if restoreTerm != nil {
+		restoreTerm()
+	}
+	ui.GetUI().SetActiveCancel(nil)
+	if kiReader != nil {
+		if wasCancelled {
+			kiReader.ResetTypeAhead()
+			cleared := kiReader.ClearQueue()
+			kiReader.NotifyQueueChanged()
+			if cleared > 0 {
+				qStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
+				fmt.Fprintf(w, "\n%s\n", qStyle.Render(fmt.Sprintf("[queue cleared: %d item(s)]", cleared)))
+			}
+			kiReader.Drain()
+		}
+		kiReader.ActiveTurn.Store(false)
+	}
+
+	live := a.LiveSettings()
+	*theme = style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
+	ui.DrawStaticStatsLine(os.Stderr, *theme, "", "")
+	if kiReader != nil && (kiReader.ApplyPendingCollapse() || kiReader.ConsumePendingThemeRefresh()) {
+		live = a.LiveSettings()
+		*theme = style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
+		ui.RedrawScreen(w, a, kiReader)
+	}
+
+	if wasCancelled {
+		fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render("[compression cancelled]"))
+		return
+	}
+	if err != nil {
 		fmt.Fprintf(w, "cannot compact session: %v\n", err)
 		return
 	}
@@ -356,7 +438,6 @@ func handleCompressCommand(
 	}
 	pTok, cTok, estimated := calcHistoryTokens()
 	statusLimit := a.GetStatusContextLimit(pTok)
-	live := a.LiveSettings()
 	ui.UpdateStatus(live.Model, pTok, cTok, 0, statusLimit, false, 0, getActiveTasks(a), live.ShowTokens, estimated)
 	ui.DrawStatusBar(os.Stderr, *theme)
 }

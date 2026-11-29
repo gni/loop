@@ -11,6 +11,7 @@ const (
 	HoverReasoningBadge
 	HoverGitBranch
 	HoverCollapseBadge
+	HoverQueueBadge
 )
 
 // Hitbox defines a 1-based terminal row and inclusive [StartCol, EndCol] column range.

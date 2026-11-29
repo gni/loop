@@ -189,8 +189,15 @@ func (sr *StreamRenderer) CompleteToolCall(index int, toolName string, toolArgs 
 		}
 		if safeTarget := safeLiveLabel(target); safeTarget != "" {
 			view.path = safeTarget
-			if view.titleLine >= 0 && toolName != "bash" {
-				if ReplaceTrackedStreamLine(sr.w, view.titleLine, render.FormatToolTitleForWidth(render.RenderToolSymbol(toolName, status, sr.theme), toolName, safeTarget, sr.theme, width)) {
+			if view.titleLine >= 0 {
+				if toolName == "bash" {
+					formatted := render.FormatBashCommandLineWithOptions(render.RenderToolSymbol(toolName, status, sr.theme), target, sr.theme, sr.bashSyntaxColor, sr.liveCollapse)
+					if !strings.Contains(formatted, "\n") {
+						if ReplaceTrackedStreamLine(sr.w, view.titleLine, formatted) {
+							view.lastRenderedPath = safeTarget
+						}
+					}
+				} else if ReplaceTrackedStreamLine(sr.w, view.titleLine, render.FormatToolTitleForWidth(render.RenderToolSymbol(toolName, status, sr.theme), toolName, safeTarget, sr.theme, width)) {
 					view.lastRenderedPath = safeTarget
 				}
 			}
@@ -216,7 +223,7 @@ func (sr *StreamRenderer) CompleteToolCall(index int, toolName string, toolArgs 
 	}
 	symbol := render.RenderToolSymbol(toolName, status, sr.theme)
 	if toolName == "bash" || render.IsCommandLikeTool(toolName) {
-		ReplaceTrackedStreamLine(sr.w, sr.parser.ToolTitleLineNumbers[index], render.FormatBashCommandLineStyled(symbol, target, sr.theme, sr.bashSyntaxColor))
+		ReplaceTrackedStreamLine(sr.w, sr.parser.ToolTitleLineNumbers[index], render.FormatBashCommandLineWithOptions(symbol, target, sr.theme, sr.bashSyntaxColor, sr.liveCollapse))
 		return
 	}
 	ReplaceTrackedStreamLine(sr.w, sr.parser.ToolTitleLineNumbers[index], render.FormatToolTitleForWidth(symbol, toolName, target, sr.theme, width))

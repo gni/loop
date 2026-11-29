@@ -347,7 +347,9 @@ func (a *Agent) CompressHistoryWithOutcome(
 	}
 	if err != nil {
 		compressionErr = err
-		fmt.Fprintf(w, "%s Failed to compress conversation context: %v\n", a.formatNotice("WARNING:", "error", theme), err)
+		if ctx.Err() == nil {
+			fmt.Fprintf(w, "%s Failed to compress conversation context: %v\n", a.formatNotice("WARNING:", "error", theme), err)
+		}
 		return
 	}
 

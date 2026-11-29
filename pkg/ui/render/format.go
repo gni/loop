@@ -183,6 +183,10 @@ func FormatBashCommandLine(symbol string, command string, theme style.UITheme) s
 }
 
 func FormatBashCommandLineStyled(symbol string, command string, theme style.UITheme, syntaxColor bool) string {
+	return FormatBashCommandLineWithOptions(symbol, command, theme, syntaxColor, false)
+}
+
+func FormatBashCommandLineWithOptions(symbol string, command string, theme style.UITheme, syntaxColor, collapse bool) string {
 	prompt := symbol
 	if strings.TrimSpace(prompt) == "" {
 		prompt = style.NewStyle().Foreground(theme.Primary).Render("$")
@@ -218,6 +222,12 @@ func FormatBashCommandLineStyled(symbol string, command string, theme style.UITh
 		}, line)
 	}
 
+	hiddenLines := 0
+	if collapse && len(cleanedLines) > 1 {
+		hiddenLines = len(cleanedLines) - 1
+		cleanedLines = cleanedLines[:1]
+	}
+
 	var styledLines []string
 	if syntaxColor {
 		styledLines = syntax.HighlightBashCommandLines(cleanedLines, theme)
@@ -226,6 +236,15 @@ func FormatBashCommandLineStyled(symbol string, command string, theme style.UITh
 		for idx, cleaned := range cleanedLines {
 			styledLines[idx] = cmdStyle.Render(cleaned)
 		}
+	}
+
+	if hiddenLines > 0 {
+		unit := "lines"
+		if hiddenLines == 1 {
+			unit = "line"
+		}
+		suffix := style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render(fmt.Sprintf(" (+%d %s)", hiddenLines, unit))
+		return fmt.Sprintf("%s %s%s", prompt, styledLines[0], suffix)
 	}
 
 	formatted := make([]string, len(styledLines))

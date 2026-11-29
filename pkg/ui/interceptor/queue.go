@@ -7,13 +7,14 @@ import (
 )
 
 type PromptInput struct {
+	ID         uint64
 	Text       string
 	Pastes     []string
 	CodeBlocks map[string]string
 }
 
 func clonePromptInput(in PromptInput) PromptInput {
-	out := PromptInput{Text: in.Text}
+	out := PromptInput{ID: in.ID, Text: in.Text}
 	if len(in.Pastes) > 0 {
 		out.Pastes = append([]string(nil), in.Pastes...)
 	}
@@ -52,7 +53,10 @@ func (ki *KeyInterceptorReader) EnqueuePromptInput(input PromptInput) int {
 	}
 	ki.PromptQueueMu.Lock()
 	defer ki.PromptQueueMu.Unlock()
-	ki.PromptQueue = append(ki.PromptQueue, clonePromptInput(input))
+	ki.nextQueueID++
+	cloned := clonePromptInput(input)
+	cloned.ID = ki.nextQueueID
+	ki.PromptQueue = append(ki.PromptQueue, cloned)
 	return len(ki.PromptQueue)
 }
 
@@ -92,6 +96,29 @@ func (ki *KeyInterceptorReader) ClearQueue() int {
 	n := len(ki.PromptQueue)
 	ki.PromptQueue = nil
 	return n
+}
+
+// RemoveQueuedPromptByID removes the queued prompt matching id, returning true
+// if found. Keying by monotonic ID avoids removing the wrong item when a
+// background turn dequeues the head while the queue modal is open.
+func (ki *KeyInterceptorReader) RemoveQueuedPromptByID(id uint64) bool {
+	if id == 0 {
+		return false
+	}
+	ki.PromptQueueMu.Lock()
+	defer ki.PromptQueueMu.Unlock()
+	for i, item := range ki.PromptQueue {
+		if item.ID == id {
+			copy(ki.PromptQueue[i:], ki.PromptQueue[i+1:])
+			ki.PromptQueue[len(ki.PromptQueue)-1] = PromptInput{}
+			ki.PromptQueue = ki.PromptQueue[:len(ki.PromptQueue)-1]
+			if len(ki.PromptQueue) == 0 {
+				ki.PromptQueue = nil
+			}
+			return true
+		}
+	}
+	return false
 }
 
 // UndoQueuedPrompt removes the newest waiting prompt. The running turn and

@@ -223,14 +223,19 @@ func formatStatusBarLeftForBudget(state StatusBarState, theme style.UITheme, _ i
 	return candidates[len(candidates)-1]
 }
 
-func buildStatusBarBadges(state StatusBarState, theme style.UITheme, compact bool) []string {
-	var badges []string
+func buildStatusBarBadges(state StatusBarState, theme style.UITheme, compact, hoverQueue bool) (badges []string, queueBadgeWidth int) {
 	if state.QueuedPromptsCount > 0 {
 		tag := fmt.Sprintf("[☰ queue:%d]", state.QueuedPromptsCount)
 		if compact {
 			tag = fmt.Sprintf("[☰ %d]", state.QueuedPromptsCount)
 		}
-		badges = append(badges, style.NewStyle().Foreground(theme.Highlight).Bold(true).Render(tag))
+		queueStyle := style.NewStyle().Foreground(theme.Highlight).Bold(true)
+		if hoverQueue {
+			queueStyle = hoverButtonStyle(theme, theme.Highlight)
+		}
+		rendered := queueStyle.Render(tag)
+		queueBadgeWidth = style.CellWidth(rendered)
+		badges = append(badges, rendered)
 	}
 
 	if state.PlanTotal > 0 && state.PlanCompleted < state.PlanTotal {
@@ -248,69 +253,73 @@ func buildStatusBarBadges(state StatusBarState, theme style.UITheme, compact boo
 		}
 		badges = append(badges, style.NewStyle().Foreground(theme.Secondary).Bold(true).Render(tag))
 	}
-	return badges
+	return badges, queueBadgeWidth
 }
 
-func fitStatusBarBadges(state StatusBarState, theme style.UITheme, width, maxCells int) string {
+func fitStatusBarBadges(state StatusBarState, theme style.UITheme, width, maxCells int, hoverQueue bool) (string, int) {
 	if maxCells <= 0 {
-		return ""
+		return "", 0
 	}
 	if width >= 60 {
-		if full := buildStatusBarBadges(state, theme, false); len(full) > 0 {
+		if full, qWidth := buildStatusBarBadges(state, theme, false, hoverQueue); len(full) > 0 {
 			part := strings.Join(full, " ") + " "
 			if style.CellWidth(part) <= maxCells {
-				return part
+				return part, qWidth
 			}
 		}
 	}
-	compact := buildStatusBarBadges(state, theme, true)
+	compact, qWidth := buildStatusBarBadges(state, theme, true, hoverQueue)
 	if len(compact) == 0 {
-		return ""
+		return "", 0
 	}
 	part := strings.Join(compact, " ") + " "
 	if style.CellWidth(part) <= maxCells {
-		return part
+		return part, qWidth
 	}
 	var fitted []string
 	used := 0
-	for _, b := range compact {
+	fittedQWidth := 0
+	for i, b := range compact {
 		add := style.CellWidth(b) + 1
 		if used+add > maxCells {
 			continue
+		}
+		if i == 0 && qWidth > 0 {
+			fittedQWidth = qWidth
 		}
 		fitted = append(fitted, b)
 		used += add
 	}
 	if len(fitted) == 0 {
-		return ""
+		return "", 0
 	}
-	return strings.Join(fitted, " ") + " "
+	return strings.Join(fitted, " ") + " ", fittedQWidth
 }
 
-func formatStatusBarRightWithBudget(state StatusBarState, theme style.UITheme, width, maxCells int) string {
+func formatStatusBarRightWithBudget(state StatusBarState, theme style.UITheme, width, maxCells int, hoverQueue bool) (string, int) {
 	if maxCells <= 0 {
-		return ""
+		return "", 0
 	}
 	modelStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
 
-	badgePart := fitStatusBarBadges(state, theme, width, maxCells)
+	badgePart, queueWidth := fitStatusBarBadges(state, theme, width, maxCells, hoverQueue)
 	badgeWidth := style.CellWidth(badgePart)
 
 	cleanModel := strings.TrimSpace(style.SanitizeTerminalText(state.Model))
 	if width < 48 || cleanModel == "" {
-		return badgePart
+		return badgePart, queueWidth
 	}
 
 	remForModel := maxCells - badgeWidth - 1 // trailing " "
 	if remForModel < 4 {
-		return badgePart
+		return badgePart, queueWidth
 	}
 	modelCap := min(remForModel, max(12, width/3))
 	if width < 70 {
 		modelCap = min(remForModel, 16)
 	}
 	truncatedModel := style.TruncateCells(cleanModel, modelCap)
-	return badgePart + modelStyle.Render(truncatedModel) + " "
+	return badgePart + modelStyle.Render(truncatedModel) + " ", queueWidth
 }
 
 func formatWorkspaceSessionPrefix(state StatusBarState, theme style.UITheme, width int, hasTrailingMetrics bool) string {
@@ -365,8 +374,15 @@ func formatWorkspaceSessionPrefix(state StatusBarState, theme style.UITheme, wid
 
 // FormatStatusBarLine combines left and right status segments responsively across terminal widths.
 func FormatStatusBarLine(state StatusBarState, theme style.UITheme, width int) string {
+	line, _ := FormatStatusBarLineLayout(state, theme, width, 0, false)
+	return line
+}
+
+// FormatStatusBarLineLayout renders the status bar line and returns the 1-based
+// hitbox for the queue badge when present.
+func FormatStatusBarLineLayout(state StatusBarState, theme style.UITheme, width, row int, hoverQueue bool) (string, *Hitbox) {
 	if width <= 1 {
-		return ""
+		return "", nil
 	}
 	available := width - 1
 	prefixPart := formatWorkspaceSessionPrefix(state, theme, width, state.ShowTokens)
@@ -374,12 +390,12 @@ func FormatStatusBarLine(state StatusBarState, theme style.UITheme, width int) s
 
 	badgeReserve := 0
 	if width >= 60 {
-		if full := buildStatusBarBadges(state, theme, false); len(full) > 0 {
+		if full, _ := buildStatusBarBadges(state, theme, false, hoverQueue); len(full) > 0 {
 			badgeReserve = style.CellWidth(strings.Join(full, " ")+" ") + 1
 		}
 	}
 	if badgeReserve == 0 {
-		if compact := buildStatusBarBadges(state, theme, true); len(compact) > 0 {
+		if compact, _ := buildStatusBarBadges(state, theme, true, hoverQueue); len(compact) > 0 {
 			badgeReserve = style.CellWidth(strings.Join(compact, " ")+" ") + 1
 		}
 	}
@@ -394,7 +410,7 @@ func FormatStatusBarLine(state StatusBarState, theme style.UITheme, width int) s
 	reserveRight := badgeReserve + modelReserve
 	metricsBudget := available - prefixLen - reserveRight
 	if metricsBudget < 18 && badgeReserve > 0 {
-		if compact := buildStatusBarBadges(state, theme, true); len(compact) > 0 {
+		if compact, _ := buildStatusBarBadges(state, theme, true, hoverQueue); len(compact) > 0 {
 			badgeReserve = style.CellWidth(strings.Join(compact, " ")+" ") + 1
 			reserveRight = badgeReserve + modelReserve
 			metricsBudget = available - prefixLen - reserveRight
@@ -419,19 +435,30 @@ func FormatStatusBarLine(state StatusBarState, theme style.UITheme, width int) s
 
 	leftLen := style.CellWidth(leftPart)
 	if leftLen > available {
-		return style.TruncateCells(leftPart, available)
+		return style.TruncateCells(leftPart, available), nil
 	}
 
 	remRight := available - leftLen - 1
-	rightPart := formatStatusBarRightWithBudget(state, theme, width, remRight)
+	rightPart, queueWidth := formatStatusBarRightWithBudget(state, theme, width, remRight, hoverQueue)
 	rightLen := style.CellWidth(rightPart)
 	if leftLen+rightLen > available {
 		rightPart = ""
 		rightLen = 0
+		queueWidth = 0
 	}
 
 	padding := max(0, available-leftLen-rightLen)
-	return leftPart + strings.Repeat(" ", padding) + rightPart
+	var queueHB *Hitbox
+	if row > 0 && queueWidth > 0 {
+		startCol := leftLen + padding + 1
+		queueHB = &Hitbox{
+			Target:   HoverQueueBadge,
+			Row:      row,
+			StartCol: startCol,
+			EndCol:   min(available, startCol+queueWidth-1),
+		}
+	}
+	return leftPart + strings.Repeat(" ", padding) + rightPart, queueHB
 }
 
 // FormatStatusBarSeparatorLayout formats the status separator with hover highlight

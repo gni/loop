@@ -67,6 +67,7 @@ type KeyInterceptorReader struct {
 	PastedLiterals           []string // Clipboard text or previews in the current prompt.
 	PromptQueue              []PromptInput
 	PromptQueueMu            sync.Mutex
+	nextQueueID              uint64
 	PasteCounter             int
 
 	OnClearPromptHint       func()
@@ -79,6 +80,7 @@ type KeyInterceptorReader struct {
 	OnClearCancelFunc       func()
 	OnChatHistoryInput      func([]byte) []byte
 	OnQueueChanged          func()
+	OnOpenQueueModal        func()
 	OnUserInput             func()
 
 	ActiveTurn             atomic.Bool   // A foreground turn is still streaming.

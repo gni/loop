@@ -448,13 +448,13 @@ func startREPLRawInputDispatcher(rawChan <-chan byte, kiReader *interceptor.KeyI
 				buf, pastes, blocks := kiReader.TakeTypeAheadWithBlocks()
 				typed := string(buf)
 
-				// Queue controls act immediately while generation continues.
-				// Clipboard text remains literal, including pasted slash examples.
+				// Queue controls and live settings commands act immediately
+				// while generation or compression continues. Clipboard text
+				// remains literal, including pasted slash examples.
 				source, pasted := interceptor.PastedInputSource(typed, pastes)
 				parts := strings.Fields(source)
-				if !pasted && len(parts) == 2 && (parts[0] == "/queue" || parts[0] == "/queues") {
-					if notice, handled := kiReader.ControlQueue(parts[1]); handled {
-						showQueueNotice(notice)
+				if !pasted && len(parts) > 0 && strings.HasPrefix(parts[0], "/") {
+					if handleActiveTurnSlashCommand(kiReader, parts, cancelFunc, abortOperation, showQueueNotice) {
 						continue
 					}
 				}
