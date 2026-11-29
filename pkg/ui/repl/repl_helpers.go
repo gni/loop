@@ -29,6 +29,9 @@ func configureREPLCallbacks(kiReader *interceptor.KeyInterceptorReader, _ *style
 		ui.GetUI().StateMu.Lock()
 		ui.GetUI().State.QueuedPromptsCount = kiReader.QueueLen()
 		ui.GetUI().StateMu.Unlock()
+		if history := ui.GetUI().GetChatHistory(); history != nil {
+			history.RefreshQueueMenu()
+		}
 		if !ui.GetUI().IsInModal() {
 			ui.TerminalMu.Lock()
 			if !ui.GetUI().IsInModal() {
@@ -40,6 +43,11 @@ func configureREPLCallbacks(kiReader *interceptor.KeyInterceptorReader, _ *style
 		ui.DrawStatusBar(kiReader.W, resolveTheme())
 	}
 	kiReader.OnOpenQueueModal = func() {
+		if history := ui.GetUI().GetChatHistory(); history != nil && !kiReader.Agent.LiveSettings().NativeScroll {
+			if history.ToggleQueueMenu() {
+				return
+			}
+		}
 		openActiveTurnQueueModal(kiReader, func(notice string) {
 			if notice == "" {
 				return

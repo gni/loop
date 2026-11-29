@@ -42,6 +42,13 @@ type ChatHistory struct {
 	slashExtraCache                                 []render.SlashCommandItem
 	slashExtraFetched                               time.Time
 	slashExtraLoaded                                bool
+	queueMenuOpen                                   bool
+	queueMenuOpenAtomic                             atomic.Bool
+	queueSelected, queueScroll                      int
+	queueHover                                      render.QueueMenuHover
+	queueMenuHeaderRow                              int
+	queueMenuStartRow, queueMenuEndRow              int
+	queueMenuLayout                                 render.QueueMenuLayout
 	initialLoading, initialOutput                   bool
 	initialFilling                                  bool
 	initialRows                                     int
@@ -415,9 +422,11 @@ func (h *ChatHistory) paintNativeOverlayToLocked(dest io.Writer) {
 	hint := ""
 	if h.shouldRenderSlashMenuLocked() {
 		hint = h.slashMenuHintLocked(width, theme)
+	} else if h.shouldRenderQueueMenuLocked() {
+		hint = h.queueMenuHintLocked(width, theme)
 	}
 
-	hasOverlay := h.logoVisible || h.shouldRenderSlashMenuLocked()
+	hasOverlay := h.logoVisible || h.shouldRenderSlashMenuLocked() || h.shouldRenderQueueMenuLocked()
 	if hasOverlay || len(h.drawn) > 0 {
 		prev := h.drawn
 		if prev == nil {
@@ -517,6 +526,8 @@ func (h *ChatHistory) paintToLocked(dest io.Writer) {
 	}
 	if hint == "" && h.shouldRenderSlashMenuLocked() {
 		hint = h.slashMenuHintLocked(width, theme)
+	} else if hint == "" && h.shouldRenderQueueMenuLocked() {
+		hint = h.queueMenuHintLocked(width, theme)
 	}
 	if err := errors.Join(h.historyErr, h.buffer.Err()); err != nil {
 		hint = style.TruncateCells("history: "+err.Error(), max(1, width-1))

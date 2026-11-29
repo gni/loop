@@ -161,6 +161,7 @@ func (h *ChatHistory) ResetSession(id string, initial []db.Message) error {
 	h.slashSelected = 0
 	h.slashScroll = 0
 	h.setSlashMenuOpenLocked(false)
+	h.setQueueMenuOpenLocked(false)
 	h.drawn, h.drawnHint = nil, ""
 	h.logoFrame = 0
 	h.logoVisible = false

@@ -67,7 +67,11 @@ func (h *ChatHistory) setHoverPointer(clickable bool) {
 }
 
 func (h *ChatHistory) handleHoverMotion(x, y int) {
-	if inside, clickable := h.handleSlashMenuHover(x, y); inside {
+	overlayInside, overlayClickable := h.handleSlashMenuHover(x, y)
+	if !overlayInside {
+		overlayInside, overlayClickable = h.handleQueueMenuHover(x, y)
+	}
+	if overlayInside {
 		state := ui.GetUI()
 		if changed, prev := state.SetHoverTarget(render.HoverNone); changed && h.a != nil && h.reader != nil && h.reader.W != nil {
 			live := h.a.LiveSettings()
@@ -84,7 +88,7 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 			}
 			ui.TerminalMu.Unlock()
 		}
-		h.setHoverPointer(clickable)
+		h.setHoverPointer(overlayClickable)
 		return
 	}
 	state := ui.GetUI()
@@ -193,6 +197,10 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 		if h.reader.QueueLen() == 0 {
 			return true, nil
 		}
+		if !h.isNativeScroll() {
+			h.ToggleQueueMenu()
+			return true, nil
+		}
 		if h.reader.IsAtMainPrompt.Load() && !h.reader.ActiveTurn.Load() {
 			h.reader.SetPendingLineReplace("/queue")
 			return true, append([]byte(string(interceptor.PromptReplaceLineKey)), '\r')
@@ -275,12 +283,15 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 					if handled, emit := h.handleSlashMenuClick(mx, my); handled {
 						return emit
 					}
+					if h.handleQueueMenuClick(mx, my) {
+						return nil
+					}
 				case 64:
-					if h.handleSlashMenuWheel(-1, mx, my) {
+					if h.handleSlashMenuWheel(-1, mx, my) || h.handleQueueMenuWheel(-1, mx, my) {
 						return nil
 					}
 				case 65:
-					if h.handleSlashMenuWheel(1, mx, my) {
+					if h.handleSlashMenuWheel(1, mx, my) || h.handleQueueMenuWheel(1, mx, my) {
 						return nil
 					}
 				}
@@ -311,12 +322,15 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 					if handled, emit := h.handleSlashMenuClick(mx, my); handled {
 						return emit
 					}
+					if h.handleQueueMenuClick(mx, my) {
+						return nil
+					}
 				case 64:
-					if h.handleSlashMenuWheel(-1, mx, my) {
+					if h.handleSlashMenuWheel(-1, mx, my) || h.handleQueueMenuWheel(-1, mx, my) {
 						return nil
 					}
 				case 65:
-					if h.handleSlashMenuWheel(1, mx, my) {
+					if h.handleSlashMenuWheel(1, mx, my) || h.handleQueueMenuWheel(1, mx, my) {
 						return nil
 					}
 				}
@@ -347,6 +361,11 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 			if handled, emit := h.handleSlashMenuEscape(); handled {
 				return emit
 			}
+		}
+	}
+	if !approval && !mouse && h.queueMenuOpenAtomic.Load() {
+		if h.handleQueueMenuKey(action) {
+			return nil
 		}
 	}
 	ui.TerminalMu.Lock()

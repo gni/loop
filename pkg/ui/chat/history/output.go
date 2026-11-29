@@ -49,7 +49,7 @@ func (w *historyOutput) Write(data []byte) (int, error) {
 	if h.captureOnly {
 		return len(data), nil
 	}
-	if h.browsing {
+	if h.browsing || h.queueMenuOpen {
 		h.needsPaint = true
 		h.queuePaintLocked()
 		return len(data), nil

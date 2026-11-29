@@ -13,11 +13,16 @@ var WrapSyncFrame = terminal.WrapSyncFrame
 
 // Chrome types and helpers.
 type (
-	ConsoleControls  = chrome.ConsoleControls
-	HoverTarget      = chrome.HoverTarget
-	Hitbox           = chrome.Hitbox
-	SlashCommandItem = chrome.SlashCommandItem
-	StatusBarState   = chrome.StatusBarState
+	ConsoleControls    = chrome.ConsoleControls
+	HoverTarget        = chrome.HoverTarget
+	Hitbox             = chrome.Hitbox
+	QueueMenuHover     = chrome.QueueMenuHover
+	QueueMenuHoverKind = chrome.QueueMenuHoverKind
+	QueueMenuItem      = chrome.QueueMenuItem
+	QueueMenuLayout    = chrome.QueueMenuLayout
+	QueueMenuRowHit    = chrome.QueueMenuRowHit
+	SlashCommandItem   = chrome.SlashCommandItem
+	StatusBarState     = chrome.StatusBarState
 )
 
 const (
@@ -29,6 +34,12 @@ const (
 	HoverGitBranch      = chrome.HoverGitBranch
 	HoverCollapseBadge  = chrome.HoverCollapseBadge
 	HoverQueueBadge     = chrome.HoverQueueBadge
+
+	QueueMenuHoverNone   = chrome.QueueMenuHoverNone
+	QueueMenuHoverClose  = chrome.QueueMenuHoverClose
+	QueueMenuHoverClear  = chrome.QueueMenuHoverClear
+	QueueMenuHoverRow    = chrome.QueueMenuHoverRow
+	QueueMenuHoverDelete = chrome.QueueMenuHoverDelete
 )
 
 var (
@@ -45,6 +56,7 @@ var (
 	MovePromptVertical                 = chrome.MovePromptVertical
 	FilterSlashCommands                = chrome.FilterSlashCommands
 	RenderSlashMenuRows                = chrome.RenderSlashMenuRows
+	RenderQueueMenuRows                = chrome.RenderQueueMenuRows
 )
 
 // Scrollback types and helpers.

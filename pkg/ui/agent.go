@@ -39,6 +39,10 @@ type ChatHistoryController interface {
 	ResetSession(id string, initial []db.Message) error
 	SlashMenuActive() bool
 	StepSlashMenu(delta int) bool
+	OpenQueueMenu() bool
+	ToggleQueueMenu() bool
+	CloseQueueMenu()
+	RefreshQueueMenu()
 }
 
 // AgentUIImpl implements agent.AgentUI and encapsulates the state of the TUI.

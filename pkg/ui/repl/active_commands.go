@@ -42,6 +42,12 @@ func handleActiveTurnSlashCommand(
 				showNotice("prompt queue is empty.")
 				return true
 			}
+			if history := ui.GetUI().GetChatHistory(); history != nil && !a.LiveSettings().NativeScroll {
+				if history.OpenQueueMenu() {
+					kiReader.RedrawTypeAhead()
+					return true
+				}
+			}
 			openActiveTurnQueueModal(kiReader, showNotice)
 			return true
 		}

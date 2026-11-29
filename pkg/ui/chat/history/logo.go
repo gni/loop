@@ -94,7 +94,7 @@ func (h *ChatHistory) startChatLogo() {
 
 func (h *ChatHistory) canAnimateLogoLocked() bool {
 	if h.closed.Load() || h.captureOnly || !h.reader.IsAtMainPrompt.Load() ||
-		h.reader.ActiveTurn.Load() || h.reader.HasPromptDraft() || h.slashMenuOpen {
+		h.reader.ActiveTurn.Load() || h.reader.HasPromptDraft() || h.slashMenuOpen || h.queueMenuOpen {
 		return false
 	}
 	state := ui.GetUI()
@@ -166,6 +166,8 @@ func (h *ChatHistory) decorateChatLocked(rows []string) []string {
 	}
 	if h.shouldRenderSlashMenuLocked() {
 		rows = h.decorateSlashMenuLocked(rows)
+	} else if h.shouldRenderQueueMenuLocked() {
+		rows = h.decorateQueueMenuLocked(rows)
 	}
 	return rows
 }
