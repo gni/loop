@@ -57,7 +57,7 @@ func (a *Agent) selectInferenceTools(ctx context.Context, tools []tool.Tool, all
 		}
 		switch name {
 		case "read", "edit", "write", "bash", "grep", "find_files", "list_directory", "todo", "search_tools",
-			"task_state", "get_task_status", "stop_task", "search_symbols", "load_skill":
+			"task_state", "get_task_status", "stop_task", "search_symbols", "web_fetch", "load_skill":
 			needed = true
 		case "ask_user":
 			needed = needed || askUserEnabled

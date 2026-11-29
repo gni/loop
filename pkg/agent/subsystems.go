@@ -51,12 +51,48 @@ type streamPresentationState struct {
 	CurrentLoader    TurnLoader
 }
 
+func (a *Agent) setCurrentLoader(loader TurnLoader) {
+	if a == nil {
+		return
+	}
+	a.CurrentStreamMu.Lock()
+	a.CurrentLoader = loader
+	a.CurrentStreamMu.Unlock()
+}
+
+func (a *Agent) currentLoader() TurnLoader {
+	if a == nil {
+		return nil
+	}
+	a.CurrentStreamMu.Lock()
+	loader := a.CurrentLoader
+	a.CurrentStreamMu.Unlock()
+	return loader
+}
+
+func (a *Agent) beginTurnStartTime() time.Time {
+	a.CurrentStreamMu.Lock()
+	if a.TurnStartTime.IsZero() {
+		a.TurnStartTime = time.Now()
+	}
+	started := a.TurnStartTime
+	a.CurrentStreamMu.Unlock()
+	return started
+}
+
+func (a *Agent) clearTurnStartTime() {
+	a.CurrentStreamMu.Lock()
+	a.TurnStartTime = time.Time{}
+	a.CurrentStreamMu.Unlock()
+}
+
 // turnRuntimeState owns per-session and per-turn mutable execution state under stateMu.
 type turnRuntimeState struct {
 	stateMu                 sync.Mutex
 	activeSessionID         string
 	sessionGeneration       uint64
 	sessionAutoApprove      bool
+	sessionApprovedScopes   map[string]bool
 	sessionName             string
 	sessionNameKnown        bool
 	sessionNameDirty        bool
@@ -72,6 +108,7 @@ type turnRuntimeState struct {
 	droppedChunks           int64
 	lastTurnDropped         int64
 	emittedMemoryErrors     map[string]bool
+	stagedAttachments       []StagedAttachment
 	ForceSystemPromptUpdate bool
 }
 

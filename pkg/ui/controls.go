@@ -104,8 +104,23 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 	state.StateMu.Lock()
 	oldOffset := state.PasteLinesOffset
 	savedStats := state.LastStatsText
+	if state.ActivityStatsText != "" {
+		savedStats = state.ActivityStatsText
+	}
 	hint := state.PromptHint
 	state.StateMu.Unlock()
+
+	history := state.GetChatHistory()
+	managedViewport := !live.NativeScroll && history != nil
+	nativePrintLine := 0
+	if live.NativeScroll {
+		if uiImpl, ok := a.UI.(*AgentUIImpl); ok && uiImpl.PPWriter != nil {
+			nativePrintLine = uiImpl.PPWriter.PrintLineLocked()
+		} else if pw, ok := agent.GetScreenWriter(a.CurrentWriter()).(*PromptPreservingWriter); ok {
+			nativePrintLine = pw.PrintLineLocked()
+		}
+	}
+
 	render.DrawConsoleControls(w, render.ConsoleControls{
 		Width: termW, Height: height, Theme: activeTheme,
 		PromptPrefix: promptPrefix, QueueLength: qLen,
@@ -116,13 +131,14 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 			}
 		},
 		DrawPrompt: drawPrompt, InApproval: inApproval, NativeScroll: live.NativeScroll,
+		ManagedViewport: managedViewport, NativePrintLine: nativePrintLine,
 		OldPasteOffset: oldOffset, Hint: hint,
 		SetPasteOffset: func(offset int) {
 			state.SetPasteLinesOffset(offset)
 		},
 		OnScroll: func(delta int) {
 			if !live.NativeScroll {
-				if history := state.GetChatHistory(); history != nil {
+				if history != nil {
 					history.ResizeLocked(termW, height)
 					return
 				}
@@ -138,10 +154,12 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 			DrawStaticPromptSeparatorLocked(dest, live.ShowThinking, live.ReasoningEffort, activeTheme)
 			DrawStaticStatsLineLocked(dest, activeTheme, "", savedStats)
 		},
+		PaintViewport: func(dest io.Writer) {
+			if history != nil {
+				history.PaintIfNeededToLocked(dest)
+			}
+		},
 	})
-	if history := state.GetChatHistory(); history != nil {
-		history.PaintIfNeededLocked()
-	}
 }
 
 // ResetPromptAfterSubmit clears any expanded multi-line prompt rows and redraws
@@ -154,12 +172,13 @@ func ResetPromptAfterSubmit(w io.Writer, a *agent.Agent, ppWriter *PromptPreserv
 	prevOffset := state.GetPasteLinesOffset()
 	state.SetPasteLinesOffset(0)
 
-	_, height := GetTerminalSize()
+	termW, height := GetTerminalSize()
 	if height <= 0 {
 		return 0
 	}
 
 	live := a.LiveSettings()
+	history := state.GetChatHistory()
 	var frame bytes.Buffer
 	frame.WriteString(terminal.BeginSyncOutput)
 	wrappedFrame := render.WrapSyncFrame(&frame)
@@ -169,11 +188,28 @@ func ResetPromptAfterSubmit(w io.Writer, a *agent.Agent, ppWriter *PromptPreserv
 				fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K", r)
 			}
 		}
+		if !live.NativeScroll {
+			if history != nil {
+				history.ResizeLocked(termW, height)
+			} else if ppWriter != nil {
+				ppWriter.ResizeLocked(height)
+				ppWriter.AdjustPrintLineLocked(prevOffset)
+			}
+			fmt.Fprintf(&frame, "\x1b[1;%dr", style.ConsoleScrollBottom(height, 0))
+		} else {
+			frame.WriteString(terminal.ResetScrollRegion)
+		}
 		state.StateMu.Lock()
 		savedStats := state.LastStatsText
+		if state.ActivityStatsText != "" {
+			savedStats = state.ActivityStatsText
+		}
 		state.StateMu.Unlock()
 		DrawStaticStatsLineLocked(wrappedFrame, theme, "", savedStats)
 		DrawStaticPromptSeparatorLocked(wrappedFrame, live.ShowThinking, live.ReasoningEffort, theme)
+		if !live.NativeScroll && history != nil {
+			history.PaintIfNeededToLocked(wrappedFrame)
+		}
 	} else {
 		fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K", height-2)
 	}

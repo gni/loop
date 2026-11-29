@@ -103,6 +103,40 @@ func safeAttachmentPath(rawPath, workspace string) (string, error) {
 	return resolved, nil
 }
 
+// LoadAttachment resolves and loads a single workspace file or image attachment
+// within maxBytes, applying workspace containment, protected-path checks, and the
+// optional session path validator.
+func LoadAttachment(ctx context.Context, rawPath, workspace string, validate func(string) (string, error), maxBytes int64) (string, message.ContentBlock, int, error) {
+	if err := ctx.Err(); err != nil {
+		return "", message.ContentBlock{}, 0, err
+	}
+	if maxBytes <= 0 {
+		maxBytes = maxAttachmentBytes
+	}
+	resolvedPath, err := safeAttachmentPath(rawPath, workspace)
+	if err != nil {
+		return "", message.ContentBlock{}, 0, err
+	}
+	if validate != nil {
+		checked, err := validate(resolvedPath)
+		if err != nil {
+			return "", message.ContentBlock{}, 0, err
+		}
+		if checked != resolvedPath {
+			return "", message.ContentBlock{}, 0, fmt.Errorf("target changed during validation")
+		}
+	}
+	data, err := storage.ReadFileContext(ctx, resolvedPath, maxBytes)
+	if err != nil {
+		return "", message.ContentBlock{}, 0, fmt.Errorf("(shared limit: 20 MiB): %w", err)
+	}
+	block, err := message.AttachmentFromBytes(data)
+	if err != nil {
+		return "", message.ContentBlock{}, 0, err
+	}
+	return resolvedPath, block, len(data), nil
+}
+
 // AttachmentsContext shares one byte budget across unique files. The optional
 // validator applies the active session's path policy without coupling resources
 // to the agent implementation.
@@ -123,20 +157,19 @@ func AttachmentsContext(ctx context.Context, input, workspace string, validate f
 		}
 		rawPath := word[1:]
 		resolvedPath, err := safeAttachmentPath(rawPath, workspace)
+		if err != nil && errors.Is(err, os.ErrNotExist) {
+			if trimmed := strings.TrimRight(rawPath, ".,;:!?)"); trimmed != "" && trimmed != rawPath {
+				if altPath, altErr := safeAttachmentPath(trimmed, workspace); altErr == nil {
+					rawPath = trimmed
+					resolvedPath, err = altPath, nil
+				}
+			}
+		}
 		if err != nil {
 			if errors.Is(err, os.ErrNotExist) {
 				continue
 			}
 			return "", nil, fmt.Errorf("attachment %s: %w", rawPath, err)
-		}
-		if validate != nil {
-			checked, err := validate(resolvedPath)
-			if err != nil {
-				return "", nil, fmt.Errorf("attachment %s: %w", rawPath, err)
-			}
-			if checked != resolvedPath {
-				return "", nil, fmt.Errorf("attachment %s: target changed during validation", rawPath)
-			}
 		}
 		if seen[resolvedPath] {
 			continue
@@ -144,16 +177,15 @@ func AttachmentsContext(ctx context.Context, input, workspace string, validate f
 		if len(seen) >= maxAttachmentFiles {
 			return "", nil, fmt.Errorf("attachments exceed %d unique files; attach fewer files", maxAttachmentFiles)
 		}
-		seen[resolvedPath] = true
-		data, err := storage.ReadFileContext(ctx, resolvedPath, remaining)
-		if err != nil {
-			return "", nil, fmt.Errorf("attachment %s (shared limit: 20 MiB): %w", rawPath, err)
+		if remaining <= 0 {
+			return "", nil, fmt.Errorf("attachment %s: exceeds shared 20 MiB limit", rawPath)
 		}
-		remaining -= int64(len(data))
-		block, err := message.AttachmentFromBytes(data)
+		resolvedPath, block, size, err := LoadAttachment(ctx, rawPath, workspace, validate, remaining)
 		if err != nil {
 			return "", nil, fmt.Errorf("attachment %s: %w", rawPath, err)
 		}
+		seen[resolvedPath] = true
+		remaining -= int64(size)
 		if block.Type == "text" {
 			fmt.Fprintf(&text, "\n\n<file path=%q>\n%s\n</file>", resolvedPath, block.Text)
 		} else {

@@ -68,6 +68,12 @@ func (responsesProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequ
 			turns = append(turns, map[string]any{"type": "function_call", "call_id": call.ID, "name": call.Function.Name, "arguments": call.Function.Arguments})
 		}
 	}
+	if len(turns) > 0 && turns[0]["role"] != "user" {
+		turns = append([]map[string]any{{
+			"role":    "user",
+			"content": []map[string]any{{"type": "input_text", "text": "[earlier conversation context omitted]"}},
+		}}, turns...)
+	}
 
 	definitions := make([]map[string]any, 0, len(in.tools))
 	for _, definition := range in.tools {

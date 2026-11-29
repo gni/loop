@@ -28,6 +28,7 @@ func RenderHelp(w io.Writer, theme style.UITheme) {
 		{"/find <text> | next | prev | clear", "search this conversation, including older history"},
 		{"/latest", "return to the latest output"},
 		{"/changes [diff]", "review recorded file edits and Git working-tree changes"},
+		{"/attach <path|list|clear>", "attach an image or file to your next prompt (or mention @path inline)"},
 		{"/doctor [offline]", "check settings, provider connection and local tools"},
 		{"/config logo false", "hide the logo; use true to show it"},
 		{"/config reduced_motion true", "keep the logo still"},
@@ -112,7 +113,7 @@ func RenderHotkeys(w io.Writer, theme style.UITheme) {
 		{"Ctrl+R", "cycle reasoning effort (off/low/medium/high/max)"},
 		{"Ctrl+T", "toggle streaming thought visibility"},
 		{"Ctrl+Y", "cycle UI color theme"},
-		{"Tab", "autocomplete slash commands and tool names"},
+		{"Tab", "autocomplete slash commands, @file paths, and tool names"},
 		{"Up / Down", "move between prompt rows; recall history in a single-line draft"},
 		{"Ctrl+P", "recall older prompts; Down at the last row recalls newer prompts"},
 	}

@@ -34,6 +34,11 @@ func encodeProvidersFile(active string, providers map[string]ProviderConfig) ([]
 	clean := make(map[string]ProviderConfig, len(providers))
 	for name, p := range providers {
 		p.Name = ""
+		if p.APIKey != "" {
+			if _, isEnv := parseEnvVarKey(p.APIKey); !isEnv {
+				p.APIKey = ""
+			}
+		}
 		clean[name] = p
 	}
 	data, err := json.MarshalIndent(ProvidersFile{Active: active, ActiveProvider: active, Providers: clean}, "", "  ")
@@ -44,6 +49,9 @@ func encodeProvidersFile(active string, providers map[string]ProviderConfig) ([]
 }
 
 func saveProvidersFile(ctx context.Context, dir, active string, providers map[string]ProviderConfig) error {
+	if err := syncProviderAuthFile(ctx, dir, providers); err != nil {
+		return err
+	}
 	data, err := encodeProvidersFile(active, providers)
 	if err != nil {
 		return err
@@ -137,6 +145,9 @@ func loadConfigWithRaw(ctx context.Context, path string) (*Config, []byte, error
 		if err := restoreConfigSidecars(snapshot, filepath.Dir(path), conf); err != nil {
 			return nil, nil, err
 		}
+		if err := hydrateProviderAuthKeys(ctx, filepath.Dir(path), conf.Providers); err != nil {
+			return nil, nil, err
+		}
 
 		conf.applyDefaults()
 		conf.ensureDefaultProvider()
@@ -204,6 +215,9 @@ func loadConfigWithRaw(ctx context.Context, path string) (*Config, []byte, error
 		}
 	}
 
+	if err := hydrateProviderAuthKeys(ctx, dir, cfg.Providers); err != nil {
+		return nil, nil, err
+	}
 	if err := cfg.ActivateProvider(cfg.ActiveProvider); err != nil {
 		return nil, nil, err
 	}
@@ -269,9 +283,13 @@ func saveConfig(ctx context.Context, path string, cfg *Config, createOnly bool) 
 
 	savedMCP := cfg.MCPServers
 	savedProviders := cfg.Providers
+	savedAPIKey := cfg.APIKey
 	cfg.MCPServers = nil
 	cfg.Providers = nil
 
+	if _, env := parseEnvVarKey(cfg.APIKey); !env {
+		cfg.APIKey = ""
+	}
 	if profile, ok := savedProviders[cfg.ActiveProvider]; ok {
 		if _, env := parseEnvVarKey(profile.APIKey); env {
 			cfg.APIKey = profile.APIKey
@@ -281,9 +299,13 @@ func saveConfig(ctx context.Context, path string, cfg *Config, createOnly bool) 
 
 	cfg.MCPServers = savedMCP
 	cfg.Providers = savedProviders
+	cfg.APIKey = savedAPIKey
 
 	if err != nil {
 		return fmt.Errorf("failed to marshal config: %w", err)
+	}
+	if err := syncProviderAuthFile(ctx, dir, cfg.Providers); err != nil {
+		return err
 	}
 	mcpData, err := encodeMCPFile(cfg.MCPServers)
 	if err != nil {

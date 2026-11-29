@@ -30,7 +30,7 @@ func IsHelpCommand(trimmed string) bool {
 }
 
 var builtinSlashCommandNames = map[string]struct{}{
-	"/doctor": {}, "/changes": {}, "/find": {}, "/latest": {},
+	"/doctor": {}, "/changes": {}, "/find": {}, "/latest": {}, "/attach": {},
 	"/exit": {}, "/quit": {}, "/nostop": {}, "/loop": {},
 	"/guided": {}, "/guide": {}, "/plan": {}, "/rollback": {}, "/undo": {},
 	"/tree": {}, "/branch": {}, "/fork": {}, "/clone": {}, "/rename": {}, "/name": {},
@@ -151,6 +151,9 @@ func HandleSlashCommand(
 		return true, false
 	case "/changes":
 		handleChangesCommand(commandContext(a, kiReader), a, len(parts) > 1 && parts[1] == "diff", w, *theme)
+		return true, false
+	case "/attach":
+		handleAttachCommand(a, line, *theme, w, kiReader)
 		return true, false
 
 	case "/find", "/latest":

@@ -63,12 +63,11 @@ func (p *pluginTool) ExecuteResult(ctx AgentContext, arguments string) (result T
 	if ctx != nil && ctx.Context() != nil {
 		parent = ctx.Context()
 	}
-	environment := os.Environ()
+	var extraEnv map[string]string
 	if provider, ok := ctx.(domaintool.ExecutionEnvironment); ok {
-		for key, value := range provider.GetExecutionEnv() {
-			environment = append(environment, key+"="+value)
-		}
+		extraEnv = provider.GetExecutionEnv()
 	}
+	environment := process.FilteredEnv(extraEnv)
 	observed, err := process.Run(parent, process.Options{Executable: absPath, Directory: ctx.GetWorkspaceRoot(), Environment: environment, Input: strings.NewReader(arguments), Timeout: 10 * time.Second, OutputLimit: maxPluginOutputBytes, ErrorLimit: maxPluginErrorBytes})
 	result.Output = observed.Stdout
 	result.Evidence.ExitCode = observed.ExitCode

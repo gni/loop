@@ -18,6 +18,7 @@ func (a *Agent) SetActiveSessionID(sessionID string) {
 	if changed {
 		a.sessionGeneration++
 		a.sessionAutoApprove = false
+		a.sessionApprovedScopes = nil
 		a.sessionName, a.sessionNameKnown, a.sessionNameDirty = "", false, false
 	}
 	a.activeSessionID = sessionID
@@ -38,6 +39,7 @@ func (a *Agent) SetActiveSessionID(sessionID string) {
 func (a *Agent) ResetSessionApproval() {
 	a.stateMu.Lock()
 	a.sessionAutoApprove = false
+	a.sessionApprovedScopes = nil
 	a.stateMu.Unlock()
 	a.Guided.resetPlanApproval()
 }

@@ -16,6 +16,7 @@ import (
 )
 
 var baseAutocompleteCandidates = []string{
+	"/attach ", "/attach list", "/attach clear",
 	"/find ", "/find next", "/find prev", "/find clear", "/latest", "/changes", "/changes diff", "/doctor", "/doctor offline",
 	"/nostop", "/nostop setup", "/nostop eco ", "/nostop balanced ", "/nostop continuous ", "/nostop off", "/nostop status", "/loop",
 	"/guided", "/guided on", "/guided off", "/guided status", "/guided plan", "/guided approve",
@@ -97,6 +98,17 @@ func autoCompleteCallback(line string, pos int, key rune, a *agent.Agent) (strin
 
 	if len(matches) == 0 {
 		switch {
+		case strings.HasPrefix(prefixToPos, "/attach "):
+			filterPrefix := strings.TrimPrefix(prefixToPos, "/attach ")
+			if filterPrefix == wordToComplete && !strings.Contains(wordToComplete, "/") && !strings.HasPrefix(wordToComplete, "@") {
+				matches = matchPrefixWithSpace([]string{"list", "clear"}, wordToComplete, nil)
+			}
+			pathPrefix := strings.TrimPrefix(wordToComplete, "@")
+			atPrefix := ""
+			if strings.HasPrefix(wordToComplete, "@") {
+				atPrefix = "@"
+			}
+			matches = append(matches, completeWorkspacePaths(a, pathPrefix, atPrefix)...)
 		case strings.HasPrefix(prefixToPos, "/nostop ") || strings.HasPrefix(prefixToPos, "/loop "):
 			cmdPrefix, _ := firstMatchingPrefix(prefixToPos, "/nostop ", "/loop ")
 			matches = matchPrefixWithSpace([]string{"eco", "balanced", "continuous", "off", "status", "setup"}, strings.TrimPrefix(prefixToPos, cmdPrefix), map[string]bool{"eco": true, "balanced": true, "continuous": true})
@@ -245,22 +257,10 @@ func autoCompleteCallback(line string, pos int, key rune, a *agent.Agent) (strin
 	}
 
 	if len(matches) == 0 {
-		dirPart, filePart := filepath.Split(wordToComplete)
-		searchDir := dirPart
-		if searchDir == "" {
-			searchDir = "."
-		}
-		if entries, err := os.ReadDir(searchDir); err == nil {
-			for _, entry := range entries {
-				name := entry.Name()
-				if strings.HasPrefix(name, filePart) {
-					fullName := dirPart + name
-					if entry.IsDir() {
-						fullName += "/"
-					}
-					matches = append(matches, fullName)
-				}
-			}
+		if strings.HasPrefix(wordToComplete, "@") {
+			matches = completeWorkspacePaths(a, wordToComplete[1:], "@")
+		} else {
+			matches = completeWorkspacePaths(a, wordToComplete, "")
 		}
 	}
 
@@ -269,8 +269,12 @@ func autoCompleteCallback(line string, pos int, key rune, a *agent.Agent) (strin
 	}
 
 	if len(matches) == 1 {
-		completedLine := line[:wordStartIdx] + matches[0] + line[pos:]
-		return completedLine, wordStartIdx + len(matches[0]), true
+		completed := matches[0]
+		if strings.HasPrefix(wordToComplete, "@") && !strings.HasSuffix(completed, "/") {
+			completed += " "
+		}
+		completedLine := line[:wordStartIdx] + completed + line[pos:]
+		return completedLine, wordStartIdx + len(completed), true
 	}
 
 	commonPrefix := matches[0]
@@ -292,4 +296,38 @@ func autoCompleteCallback(line string, pos int, key rune, a *agent.Agent) (strin
 	}
 
 	return line, pos, false
+}
+
+func completeWorkspacePaths(a *agent.Agent, rawPrefix, outputPrefix string) []string {
+	workspaceRoot := "."
+	if a != nil && a.GetWorkspaceRoot() != "" {
+		workspaceRoot = a.GetWorkspaceRoot()
+	}
+	dirPart, filePart := filepath.Split(rawPrefix)
+	searchDir := dirPart
+	if searchDir == "" {
+		searchDir = workspaceRoot
+	} else if !filepath.IsAbs(searchDir) {
+		searchDir = filepath.Join(workspaceRoot, searchDir)
+	}
+	entries, err := os.ReadDir(searchDir)
+	if err != nil {
+		return nil
+	}
+	var matches []string
+	for _, entry := range entries {
+		name := entry.Name()
+		if (name == ".git" || name == "node_modules") && !strings.HasPrefix(filePart, ".") && !strings.HasPrefix(filePart, "node_modules") {
+			continue
+		}
+		if strings.HasPrefix(name, filePart) {
+			fullName := outputPrefix + dirPart + name
+			if entry.IsDir() {
+				fullName += "/"
+			}
+			matches = append(matches, fullName)
+		}
+	}
+	sort.Strings(matches)
+	return matches
 }

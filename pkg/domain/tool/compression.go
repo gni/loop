@@ -10,6 +10,7 @@ var compactToolDescriptions = map[string]string{
 	"read":                        "Read file (text or image).",
 	"grep":                        "Search file contents (regex; literal=true for fixed text).",
 	"search_symbols":              "Find Go/JS/TS/Python declarations and call sites.",
+	"web_fetch":                   "Fetch public HTTP/HTTPS URL as readable markdown/text.",
 	"write":                       "Create or overwrite file.",
 	"edit":                        "Replace unique oldText with newText in file.",
 	"todo":                        "Manage task plan. Use markdown ('- [ ] id: task', [>] active, [x] done) or action.",
@@ -51,7 +52,7 @@ func CompactToolGuidelines(name string, guidelines []string) []string {
 		return guidelines
 	}
 	switch name {
-	case "read", "write", "edit", "ask_user", "bash", "list_directory", "find_files", "grep", "todo", "get_task_status", "stop_task", "task_state", "search_symbols", "create_subagent", "load_skill", "search_tools":
+	case "read", "write", "edit", "ask_user", "bash", "list_directory", "find_files", "grep", "todo", "get_task_status", "stop_task", "task_state", "search_symbols", "web_fetch", "create_subagent", "load_skill", "search_tools":
 		return nil
 	}
 	return guidelines

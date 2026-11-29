@@ -157,7 +157,8 @@ func (shell *manualShell) execute(
 		}
 	}
 
-	cmd := exec.CommandContext(ctx, "bash", "-c", cmdStr)
+	shellExec, shellArgs, _ := process.ShellCommandArgs(cmdStr)
+	cmd := exec.CommandContext(ctx, shellExec, shellArgs...)
 	process.SetupProcessGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Dir = shell.directory

@@ -537,23 +537,56 @@ func runModalChoiceEx(w io.Writer, theme style.UITheme, prompt string, options [
 }
 
 func AskForApproval(w io.Writer, theme style.UITheme, allowSession bool) (bool, bool) {
+	switch AskForScopedApproval(w, theme, "", allowSession) {
+	case agent.ApprovalOnce:
+		return true, false
+	case agent.ApprovalScopeRule, agent.ApprovalSessionAll:
+		return true, true
+	default:
+		return false, false
+	}
+}
+
+func AskForScopedApproval(w io.Writer, theme style.UITheme, scopeLabel string, allowSession bool) agent.ApprovalScope {
 	options := []ChoiceMenuOption{
 		{Label: "yes, proceed", Keys: "yY1", Recommended: true},
 		{Label: "no, cancel", Keys: "nN2"},
 	}
+	scopeIdx := -1
+	sessionIdx := -1
 	if allowSession {
-		options = append(options, ChoiceMenuOption{Label: "always allow in this session", Keys: "aA3"})
+		if label := strings.TrimSpace(scopeLabel); label != "" {
+			scopeIdx = len(options)
+			options = append(options, ChoiceMenuOption{
+				Label: fmt.Sprintf("always allow %s in this session", label),
+				Keys:  "sS3",
+			})
+			sessionIdx = len(options)
+			options = append(options, ChoiceMenuOption{
+				Label: "always allow all tools in this session",
+				Keys:  "aA4",
+			})
+		} else {
+			sessionIdx = len(options)
+			options = append(options, ChoiceMenuOption{
+				Label: "always allow all tools in this session",
+				Keys:  "aA3",
+			})
+		}
 	}
 	selected, dismissed := runModalChoice(w, theme, " approve tool execution?", options, 0)
 	if dismissed {
-		return false, false
+		return agent.ApprovalDenied
 	}
-	if selected == 0 {
-		return true, false
-	} else if selected == 2 {
-		return true, true
-	} else {
-		return false, false
+	switch selected {
+	case 0:
+		return agent.ApprovalOnce
+	case scopeIdx:
+		return agent.ApprovalScopeRule
+	case sessionIdx:
+		return agent.ApprovalSessionAll
+	default:
+		return agent.ApprovalDenied
 	}
 }
 

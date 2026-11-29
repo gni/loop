@@ -365,6 +365,18 @@ func buildWireChatMessages(messages []db.Message, preserveReasoning bool) []wire
 		})
 	}
 	flushPendingImages()
+	for i, msg := range wireMessages {
+		if msg.Role == "system" {
+			continue
+		}
+		if msg.Role != "user" {
+			placeholder := wireChatMessage{Role: "user", Content: "[earlier conversation context omitted]"}
+			wireMessages = append(wireMessages, wireChatMessage{})
+			copy(wireMessages[i+1:], wireMessages[i:])
+			wireMessages[i] = placeholder
+		}
+		break
+	}
 	return wireMessages
 }
 

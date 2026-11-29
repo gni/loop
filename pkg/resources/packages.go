@@ -5,7 +5,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -103,7 +102,7 @@ func RunHook(ctx context.Context, hook Hook, event any) (HookResult, error) {
 	if err != nil {
 		return HookResult{}, err
 	}
-	result, err := process.Run(ctx, process.Options{Executable: hook.Path, Directory: hook.Directory, Input: bytes.NewReader(data), Timeout: 15 * time.Second, Environment: os.Environ()})
+	result, err := process.Run(ctx, process.Options{Executable: hook.Path, Directory: hook.Directory, Input: bytes.NewReader(data), Timeout: 15 * time.Second, Environment: process.FilteredEnv(nil)})
 	if err != nil {
 		if details := strings.TrimSpace(result.Stderr); details != "" {
 			return HookResult{}, fmt.Errorf("extension %s failed: %w (details: %s)", filepath.Base(hook.Path), err, details)

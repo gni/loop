@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
-	"strings"
 
 	"loop/pkg/transport/sse"
 )
@@ -23,7 +23,9 @@ func (c *mcpClient) readHTTPResponse(ctx context.Context, response *http.Respons
 		c.sessionID = sessionID
 		c.requestMu.Unlock()
 	}
-	if strings.HasPrefix(response.Header.Get("Content-Type"), "application/json") {
+	mediaType, _, _ := mime.ParseMediaType(response.Header.Get("Content-Type"))
+	switch mediaType {
+	case "application/json":
 		data, err := io.ReadAll(io.LimitReader(response.Body, (8<<20)+1))
 		if err != nil {
 			return "", err
@@ -32,7 +34,7 @@ func (c *mcpClient) readHTTPResponse(ctx context.Context, response *http.Respons
 			return "", fmt.Errorf("MCP response exceeds 8 MiB")
 		}
 		c.handleMessage(string(data))
-	} else if strings.HasPrefix(response.Header.Get("Content-Type"), "text/event-stream") {
+	case "text/event-stream":
 		reader := sse.NewReader(response.Body)
 		for {
 			event, err := reader.Read(ctx)
@@ -52,7 +54,7 @@ func (c *mcpClient) readHTTPResponse(ctx context.Context, response *http.Respons
 			default:
 			}
 		}
-	} else {
+	default:
 		return "", fmt.Errorf("unsupported MCP content type %q", response.Header.Get("Content-Type"))
 	}
 	select {

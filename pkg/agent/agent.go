@@ -121,6 +121,7 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 	a.Registry.Register(tool.NewListTool())
 	a.Registry.Register(tool.NewFindTool())
 	a.Registry.Register(tool.NewSymbolTool())
+	a.Registry.Register(tool.NewWebFetchTool())
 	a.Registry.Register(tool.NewLoadSkillTool())
 	a.Registry.Register(tool.NewTaskStatusTool())
 	a.Registry.Register(tool.NewTaskKillTool())
@@ -380,9 +381,9 @@ func (a *Agent) askUserInteractively(question string, options []tool.AskUserOpti
 	}
 	theme := a.CurrentTheme()
 
-	if a.CurrentLoader != nil {
-		a.CurrentLoader.Pause()
-		defer a.CurrentLoader.Resume()
+	if loader := a.currentLoader(); loader != nil {
+		loader.Pause()
+		defer loader.Resume()
 	}
 
 	return a.UI.AskUserQuestion(w, theme, question, optStrings, recommended)

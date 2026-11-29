@@ -78,7 +78,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 		return RunResult{Status: RunCancelled, Error: err.Error()}, err
 	}
 	prompt = strings.TrimSpace(prompt)
-	hasInput := prompt != "" || len(a.InputBlocks) > 0
+	hasInput := prompt != "" || len(a.InputBlocks) > 0 || a.HasStagedAttachments()
 	ctx = run.WithObjective(ctx, prompt)
 	if hasInput {
 		ctx = run.WithTask(run.WithPlan(ctx, a.GetTodos), db.NewUUID(), prompt)
@@ -169,13 +169,8 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 		return
 	}
 
-	if a.TurnStartTime.IsZero() {
-		a.TurnStartTime = time.Now()
-	}
-	startTime := a.TurnStartTime
-	defer func() {
-		a.TurnStartTime = time.Time{}
-	}()
+	startTime := a.beginTurnStartTime()
+	defer a.clearTurnStartTime()
 
 	writerToUse := w
 	rawW := UnwrapWriter(writerToUse)
@@ -183,9 +178,9 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 	var loader *turnLoader
 	if a.UI != nil && !isNonInteractive {
 		loader = a.newTurnLoader(ctx, rawW, theme, startTime)
-		a.CurrentLoader = loader
+		a.setCurrentLoader(loader)
 		defer func() {
-			a.CurrentLoader = nil
+			a.setCurrentLoader(nil)
 			loader.Stop()
 		}()
 	}

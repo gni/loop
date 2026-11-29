@@ -18,10 +18,7 @@ func (c *mcpClient) startStdio() error {
 	cmd := exec.CommandContext(ctx, c.config.Command, c.config.Args...)
 	process.SetupProcessGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
-	cmd.Env = os.Environ()
-	for k, v := range c.config.Env {
-		cmd.Env = append(cmd.Env, k+"="+v)
-	}
+	cmd.Env = process.FilteredEnv(c.config.Env)
 
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -56,9 +53,30 @@ func (c *mcpClient) startStdio() error {
 	_ = stdoutWriter.Close()
 	_ = stderrWriter.Close()
 
-	c.cmd = cmd
-	c.processDone = make(chan struct{})
+	c.writeMu.Lock()
 	c.stdin = stdin
+	c.writeMu.Unlock()
+
+	processDone := make(chan struct{})
+	c.requestMu.Lock()
+	if c.closed {
+		c.requestMu.Unlock()
+		c.writeMu.Lock()
+		if c.stdin == stdin {
+			_ = c.stdin.Close()
+			c.stdin = nil
+		}
+		c.writeMu.Unlock()
+		_ = process.KillProcessGroup(cmd)
+		_ = stdout.Close()
+		_ = stderr.Close()
+		_ = cmd.Wait()
+		cancel()
+		return fmt.Errorf("MCP server '%s' connection closed during startup", c.name)
+	}
+	c.cmd = cmd
+	c.processDone = processDone
+	c.requestMu.Unlock()
 
 	go c.drainStdioStderr(stderr)
 
@@ -72,7 +90,7 @@ func (c *mcpClient) startStdio() error {
 		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
 		for scanner.Scan() {
 			line := strings.TrimSpace(scanner.Text())
-			if line == "" || !strings.HasPrefix(line, "{") {
+			if line == "" || (!strings.HasPrefix(line, "{") && !strings.HasPrefix(line, "[")) {
 				continue
 			}
 			mcpLog("[MCP Rx] bytes=%d [payload omitted]\n", len(line))
@@ -96,7 +114,7 @@ func (c *mcpClient) startStdio() error {
 			<-stdoutDone
 		}
 		_ = stderr.Close()
-		close(c.processDone)
+		close(processDone)
 	}()
 
 	return c.completeHandshake()

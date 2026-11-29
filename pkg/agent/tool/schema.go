@@ -293,6 +293,8 @@ func normalizeToolArguments(name, arguments string, value any) (any, error) {
 	case "bash":
 		copyAlias("command", "cmd", "arguments")
 		copyAlias("dir", "cwd")
+	case "web_fetch":
+		copyAlias("url", "uri")
 	case "ask_user":
 		return normalizeAskUserArguments(object), nil
 	case "task_state":

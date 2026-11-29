@@ -15,10 +15,15 @@ import (
 // NewCommand requests unbuffered child output where available. Programs that
 // manage their own buffering still need to emit bytes before Loop can show them.
 func NewCommand(command string) *exec.Cmd {
-	executable, args := "bash", []string{"-c", command}
-	if stdbuf, err := exec.LookPath("stdbuf"); err == nil {
-		executable = stdbuf
-		args = []string{"-o0", "-e0", "bash", "-c", command}
+	executable, args, shell := process.ShellCommandArgs(command)
+	if shell.IsPOSIX {
+		if stdbuf, err := exec.LookPath("stdbuf"); err == nil {
+			wrapped := make([]string, 0, 2+1+len(args))
+			wrapped = append(wrapped, "-o0", "-e0", executable)
+			wrapped = append(wrapped, args...)
+			executable = stdbuf
+			args = wrapped
+		}
 	}
 	cmd := exec.Command(executable, args...)
 	baseEnv := []string{

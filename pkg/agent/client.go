@@ -225,14 +225,24 @@ func (c *mcpClient) startSSE() error {
 		return fmt.Errorf("HTTP error %d", resp.StatusCode)
 	}
 
-	c.sseBody = resp.Body
+	body := resp.Body
+	c.requestMu.Lock()
+	if c.closed {
+		c.requestMu.Unlock()
+		_ = body.Close()
+		sseTransport.CloseIdleConnections()
+		cancel()
+		return fmt.Errorf("MCP server '%s' connection closed during startup", c.name)
+	}
+	c.sseBody = body
+	c.requestMu.Unlock()
 	endpointChan := make(chan string, 1)
 
 	go func() {
-		defer c.sseBody.Close()
+		defer body.Close()
 		defer c.failPendingRequests()
 		defer close(endpointChan)
-		reader := sse.NewReader(c.sseBody)
+		reader := sse.NewReader(body)
 		for {
 			event, err := reader.Read(ctx)
 			if err != nil {
@@ -328,31 +338,38 @@ func (c *mcpClient) close() {
 		if c.cancel != nil {
 			c.cancel()
 		}
-		if c.cmd != nil && c.cmd.Process != nil {
-			_ = process.KillProcessGroup(c.cmd)
+		c.requestMu.Lock()
+		c.closed = true
+		cmd := c.cmd
+		processDone := c.processDone
+		sseBody := c.sseBody
+		c.sseBody = nil
+		sseTransport := c.sseTransport
+		c.sseTransport = nil
+		c.requestMu.Unlock()
+
+		if cmd != nil && cmd.Process != nil {
+			_ = process.KillProcessGroup(cmd)
 		}
 		c.writeMu.Lock()
 		if c.stdin != nil {
 			_ = c.stdin.Close()
+			c.stdin = nil
 		}
 		c.writeMu.Unlock()
 
-		if c.sseBody != nil {
-			_ = c.sseBody.Close()
+		if sseBody != nil {
+			_ = sseBody.Close()
 		}
-		if c.processDone != nil {
+		if processDone != nil {
 			waitTimer := time.NewTimer(2 * time.Second)
 			select {
-			case <-c.processDone:
+			case <-processDone:
 			case <-waitTimer.C:
 			}
 			waitTimer.Stop()
 		}
 		c.failPendingRequests()
-		c.requestMu.Lock()
-		sseTransport := c.sseTransport
-		c.sseTransport = nil
-		c.requestMu.Unlock()
 		if sseTransport != nil {
 			sseTransport.CloseIdleConnections()
 		}
@@ -363,6 +380,21 @@ func (c *mcpClient) close() {
 }
 
 func (c *mcpClient) handleMessage(data string) {
+	trimmed := strings.TrimSpace(data)
+	if strings.HasPrefix(trimmed, "[") {
+		var batch []json.RawMessage
+		if err := json.Unmarshal([]byte(trimmed), &batch); err != nil {
+			return
+		}
+		for _, entry := range batch {
+			c.handleSingleMessage(string(entry))
+		}
+		return
+	}
+	c.handleSingleMessage(trimmed)
+}
+
+func (c *mcpClient) handleSingleMessage(data string) {
 	var msg struct {
 		ID     json.RawMessage `json:"id"`
 		Method string          `json:"method"`

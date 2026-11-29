@@ -10,7 +10,7 @@ import (
 
 var builtinNames = map[string]bool{
 	"bash": true, "read": true, "write": true, "edit": true, "grep": true,
-	"find_files": true, "list_directory": true, "search_symbols": true,
+	"find_files": true, "list_directory": true, "search_symbols": true, "web_fetch": true,
 	"get_task_status": true, "stop_task": true, "todo": true, "task_state": true,
 	"ask_user": true, "load_skill": true, "load_mcp": true, "search_tools": true,
 	"create_subagent": true, "remove_subagent": true, "list_subagents": true, "inspect_subagent": true,
@@ -84,6 +84,8 @@ func NormalizeName(name string) string {
 		return "load_skill"
 	case "loadmcp", "use_mcp", "mcp_load", "connect_mcp":
 		return "load_mcp"
+	case "webfetch", "fetch_url", "fetch_web", "read_url", "http_get":
+		return "web_fetch"
 	default:
 		return trimmed
 	}

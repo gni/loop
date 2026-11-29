@@ -224,6 +224,19 @@ func startStreamWatchdogWithActiveIdle(ctx context.Context, initialTimeout, acti
 	return streamCtx, kick, markActive, &timedOut, stop
 }
 
+func (p *OpenAICompatibleProvider) streamTimeouts(hasTools bool) (time.Duration, time.Duration) {
+	timeoutDuration := p.streamTimeout()
+	activeIdleTimeout := timeoutDuration
+	// Backends that buffer large native tool calls or extended reasoning before
+	// emitting deltas can experience long silent gaps after HTTP headers arrive.
+	// Allow a bounded 3x idle grace once the stream is active when tools are
+	// attached, without altering short test timeouts (<10s).
+	if timeoutDuration >= 10*time.Second && hasTools {
+		activeIdleTimeout = min(timeoutDuration*3, 10*time.Minute)
+	}
+	return timeoutDuration, activeIdleTimeout
+}
+
 func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	ctx context.Context,
 	messages []db.Message,
@@ -287,15 +300,7 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	}
 
 	requestStarted := time.Now()
-	timeoutDuration := p.streamTimeout()
-	activeIdleTimeout := timeoutDuration
-	// Backends such as Strata buffer entire native tool calls until closing
-	// tokens arrive, causing long silent gaps after streaming reasoning.
-	// Allow a bounded 3x idle grace once the stream is active when tools are
-	// attached, without altering short test timeouts (<10s) or nostop mode.
-	if timeoutDuration >= 10*time.Second && len(tools) > 0 {
-		activeIdleTimeout = min(timeoutDuration*3, 10*time.Minute)
-	}
+	timeoutDuration, activeIdleTimeout := p.streamTimeouts(len(tools) > 0)
 
 	streamCtx, kickTimer, markStreamActive, timedOut, stopWatchdog := startStreamWatchdogWithActiveIdle(ctx, timeoutDuration, activeIdleTimeout)
 	defer stopWatchdog()

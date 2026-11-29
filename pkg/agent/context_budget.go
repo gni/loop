@@ -166,6 +166,18 @@ func allocateContextFor(messages []db.Message, limit int, includeReasoning bool)
 			output = append(output, msg)
 		}
 	}
+	for i, msg := range output {
+		if msg.Role == "system" {
+			continue
+		}
+		if msg.Role != "user" {
+			placeholder := db.Message{Role: "user", ContextKind: "runtime", Content: "[earlier conversation context omitted]"}
+			output = append(output, db.Message{})
+			copy(output[i+1:], output[i:])
+			output[i] = placeholder
+		}
+		break
+	}
 	return output
 }
 

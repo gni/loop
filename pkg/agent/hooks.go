@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"strings"
 	"time"
 
@@ -27,11 +26,9 @@ func (a *Agent) executeHookScript(script string, payload any) (string, string, e
 	if a.Config != nil && a.Config.ExtensionTimeout > 0 {
 		timeout = time.Duration(a.Config.ExtensionTimeout) * time.Second
 	}
-	environment := os.Environ()
-	for key, value := range a.GetExecutionEnv() {
-		environment = append(environment, key+"="+value)
-	}
-	result, err := process.Run(a.Context(), process.Options{Executable: "bash", Arguments: []string{"-c", script}, Directory: a.GetWorkspaceRoot(), Environment: environment, Input: bytes.NewReader(payloadBytes), Timeout: timeout})
+	environment := process.FilteredEnv(a.GetExecutionEnv())
+	shellExec, shellArgs, _ := process.ShellCommandArgs(script)
+	result, err := process.Run(a.Context(), process.Options{Executable: shellExec, Arguments: shellArgs, Directory: a.GetWorkspaceRoot(), Environment: environment, Input: bytes.NewReader(payloadBytes), Timeout: timeout})
 	return result.Stdout, result.Stderr, err
 
 }

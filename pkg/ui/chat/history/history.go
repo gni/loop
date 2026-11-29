@@ -390,8 +390,15 @@ func (h *ChatHistory) onNativeOutputLocked(data []byte) {
 }
 
 func (h *ChatHistory) paintNativeOverlayLocked() {
+	h.paintNativeOverlayToLocked(nil)
+}
+
+func (h *ChatHistory) paintNativeOverlayToLocked(dest io.Writer) {
 	h.needsPaint = false
-	if h.closed.Load() || h.captureOnly || h.reader == nil || h.reader.W == nil {
+	if dest == nil && h.reader != nil {
+		dest = h.reader.W
+	}
+	if h.closed.Load() || h.captureOnly || dest == nil {
 		return
 	}
 	width, height := ui.GetTerminalSize()
@@ -416,7 +423,7 @@ func (h *ChatHistory) paintNativeOverlayLocked() {
 		if prev == nil {
 			prev = baseRows
 		}
-		render.DrawChatViewportOverlay(h.reader.W, rows, prev)
+		render.DrawChatViewportOverlay(dest, rows, prev)
 		if hasOverlay {
 			h.drawn = rows
 		} else {
@@ -427,7 +434,7 @@ func (h *ChatHistory) paintNativeOverlayLocked() {
 	if hint != h.drawnHint {
 		h.drawnHint = hint
 		if hint != "" {
-			render.DrawStaticStatsLine(h.reader.W, theme, "", hint, height, pasteOffset)
+			render.DrawStaticStatsLine(dest, theme, "", hint, height, pasteOffset)
 		} else {
 			state := ui.GetUI()
 			state.StateMu.Lock()
@@ -436,14 +443,24 @@ func (h *ChatHistory) paintNativeOverlayLocked() {
 				saved = state.ActivityStatsText
 			}
 			state.StateMu.Unlock()
-			render.DrawStaticStatsLine(h.reader.W, theme, "", saved, height, pasteOffset)
+			render.DrawStaticStatsLine(dest, theme, "", saved, height, pasteOffset)
 		}
 	}
 }
 
 func (h *ChatHistory) paintLocked() {
+	h.paintToLocked(nil)
+}
+
+func (h *ChatHistory) paintToLocked(dest io.Writer) {
 	if h.isNativeScroll() {
-		h.paintNativeOverlayLocked()
+		h.paintNativeOverlayToLocked(dest)
+		return
+	}
+	if dest == nil && h.reader != nil {
+		dest = h.reader.W
+	}
+	if dest == nil {
 		return
 	}
 	width, height := ui.GetTerminalSize()
@@ -515,7 +532,7 @@ func (h *ChatHistory) paintLocked() {
 		state.StateMu.Unlock()
 		fallbackStats = render.FormatStaticStatsContent("", stats, theme)
 	}
-	render.DrawChatViewportAtomic(h.reader.W, rows, h.drawn, hint, h.drawnHint, fallbackStats)
+	render.DrawChatViewportAtomic(dest, rows, h.drawn, hint, h.drawnHint, fallbackStats)
 	h.drawn = rows
 	h.drawnHint = hint
 	h.needsPaint = false
@@ -717,10 +734,15 @@ func (h *ChatHistory) ResizeLocked(width, height int) {
 
 // PaintIfNeededLocked repaints the viewport if dirty and active (caller holds ui.TerminalMu).
 func (h *ChatHistory) PaintIfNeededLocked() {
+	h.PaintIfNeededToLocked(nil)
+}
+
+// PaintIfNeededToLocked repaints the viewport into dest if dirty and active (caller holds ui.TerminalMu).
+func (h *ChatHistory) PaintIfNeededToLocked(dest io.Writer) {
 	if h.closed.Load() || h.captureOnly || !h.needsPaint {
 		return
 	}
-	h.paintLocked()
+	h.paintToLocked(dest)
 }
 
 // DrawnHintLocked returns the active viewport hint text (caller holds ui.TerminalMu).

@@ -49,6 +49,10 @@ func AskForApproval(w io.Writer, theme UITheme, allowSession bool) (bool, bool) 
 	return interactive.AskForApproval(w, theme, allowSession)
 }
 
+func AskForScopedApproval(w io.Writer, theme UITheme, scopeLabel string, allowSession bool) agent.ApprovalScope {
+	return interactive.AskForScopedApproval(w, theme, scopeLabel, allowSession)
+}
+
 func AskUserQuestion(w io.Writer, theme UITheme, question string, options []string, recommended string) (string, error) {
 	return interactive.AskUserQuestion(w, theme, question, options, recommended)
 }

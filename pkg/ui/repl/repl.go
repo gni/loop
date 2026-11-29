@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 
@@ -206,11 +207,14 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 			// A draft already belongs to the editor, not to paste detection.
 			// Feed it before live keys without blocking on the injection channel
 			// or turning a following Enter into part of a multiline paste.
-			kiReader.SetPromptDraft("", 0)
 			if len(uncommitted) > 0 {
+				draftText := string(uncommitted)
+				kiReader.SetPromptDraft(draftText, utf8.RuneCountInString(draftText))
 				kiReader.PastedLiterals = pastes
 				kiReader.MergePastedCodeBlocks(blocks)
-				kiReader.PasteRemaining = append(kiReader.QueuePromptPaste(string(uncommitted)), kiReader.PasteRemaining...)
+				kiReader.PasteRemaining = append(kiReader.QueuePromptPaste(draftText), kiReader.PasteRemaining...)
+			} else {
+				kiReader.SetPromptDraft("", 0)
 			}
 
 			ppWriter.SetPromptCol(1 + style.CellWidth(promptPrefix))

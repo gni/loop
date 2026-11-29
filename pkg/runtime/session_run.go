@@ -168,6 +168,11 @@ func (s *Session) runPrepared(ctx context.Context, prompt string, w io.Writer, t
 				return result, err
 			}
 		}
+		if staged := s.Agent.TakeStagedAttachments(); len(staged) > 0 {
+			stagedText, stagedBlocks := agent.FormatStagedAttachments(staged)
+			expanded += stagedText
+			blocks = append(blocks, stagedBlocks...)
+		}
 		expanded += attachmentSuffix
 		s.Agent.InputBlocks = blocks
 		tools := slices.Clone(s.options.Tools)

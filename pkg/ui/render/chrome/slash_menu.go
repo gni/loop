@@ -66,6 +66,7 @@ var builtinSlashCommands = []SlashCommandItem{
 	{Name: "/agent", Description: "manage multi-agent swarm threads", HasSubs: true},
 	{Name: "/task", Description: "manage background tasks", HasSubs: true},
 	{Name: "/changes", Args: "[diff]", Description: "review recorded file edits and git changes", HasSubs: true},
+	{Name: "/attach", Args: "<path|list|clear>", Description: "attach an image or file to your next prompt (or use @path inline)", TakesArgs: true, HasSubs: true},
 	{Name: "/undo", Description: "revert the last conversational turn"},
 	{Name: "/rollback", Description: "restore modified files to session snapshots"},
 	{Name: "/tree", Description: "visualize session branches and active path"},
@@ -96,6 +97,12 @@ func builtinSubcommands(cmd string) []SlashCommandItem {
 			{Name: "/config", Description: "open interactive settings menu"},
 			{Name: "/config show", Description: "print all current configuration settings"},
 			{Name: "/config set", Args: "<key> <val>", Description: "set a configuration key and value", TakesArgs: true, HasSubs: true},
+		}
+	case "/attach":
+		return []SlashCommandItem{
+			{Name: "/attach", Args: "<path>", Description: "attach a workspace file or image for the next prompt", TakesArgs: true},
+			{Name: "/attach list", Description: "show attachments staged for the next prompt"},
+			{Name: "/attach clear", Description: "clear all staged attachments"},
 		}
 	case "/theme", "/themes":
 		items := []SlashCommandItem{

@@ -238,7 +238,7 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 
 	wrappedCmd := args.Command
 	var shellCapture *shellStateCapture
-	if persistentBash {
+	if persistentBash && process.ResolveShell().IsBash {
 		var err error
 		wrappedCmd, shellCapture, err = captureShellState(args.Command)
 		if err != nil {

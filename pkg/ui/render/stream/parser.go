@@ -138,7 +138,7 @@ var pathRequiredTools = map[string]bool{
 	"read": true, "write": true, "edit": true, "grep": true, "find_files": true,
 	"bash": true, "ls": true, "list_directory": true, "create_subagent": true, "spawn_subagent": true,
 	"load_skill": true, "get_task_status": true, "stop_task": true,
-	"list_subagents": true, "inspect_subagent": true,
+	"list_subagents": true, "inspect_subagent": true, "web_fetch": true,
 }
 
 func (p *JSONStreamParser) NeedsPath() bool {

@@ -13,22 +13,25 @@ import (
 // ConsoleControls describes one input frame. Hooks update cursor bookkeeping
 // and compose the pinned footer without exposing global UI state.
 type ConsoleControls struct {
-	Width, Height  int
-	Theme          style.UITheme
-	PromptPrefix   string
-	QueueLength    int
-	InputLine      string
-	InputPosition  int
-	MaxInputRows   int
-	DrawPrompt     bool
-	InApproval     bool
-	NativeScroll   bool
-	OldPasteOffset int
-	Hint           string
-	SetPasteOffset func(int)
-	SetCursor      func(row, column int)
-	OnScroll       func(int)
-	DrawFooter     func(io.Writer)
+	Width, Height   int
+	Theme           style.UITheme
+	PromptPrefix    string
+	QueueLength     int
+	InputLine       string
+	InputPosition   int
+	MaxInputRows    int
+	DrawPrompt      bool
+	InApproval      bool
+	NativeScroll    bool
+	ManagedViewport bool
+	NativePrintLine int
+	OldPasteOffset  int
+	Hint            string
+	SetPasteOffset  func(int)
+	SetCursor       func(row, column int)
+	OnScroll        func(int)
+	DrawFooter      func(io.Writer)
+	PaintViewport   func(io.Writer)
 }
 
 func DrawConsoleControls(w io.Writer, options ConsoleControls) {
@@ -97,16 +100,27 @@ func DrawConsoleControls(w io.Writer, options ConsoleControls) {
 	frame.WriteString(terminal.HideCursor)
 	if delta > 0 && oldBottom > delta {
 		if options.NativeScroll {
-			frame.WriteString(terminal.ResetScrollRegion)
-			if height > oldBottom {
-				fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[J", oldBottom+1)
+			scrollNeeded := delta
+			if options.NativePrintLine > 0 {
+				scrollNeeded = min(delta, max(0, options.NativePrintLine-bottom))
 			}
-			fmt.Fprintf(&frame, "\x1b[%d;1H%s", height, strings.Repeat("\r\n", delta))
+			if scrollNeeded > 0 {
+				frame.WriteString(terminal.ResetScrollRegion)
+				if height > oldBottom {
+					fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[J", oldBottom+1)
+				}
+				fmt.Fprintf(&frame, "\x1b[%d;1H%s", height, strings.Repeat("\r\n", scrollNeeded))
+				if options.OnScroll != nil {
+					options.OnScroll(-scrollNeeded)
+				}
+			}
 		} else {
-			fmt.Fprintf(&frame, "\x1b[1;%dr\x1b[%d;1H\x1b[%dS", oldBottom, oldBottom, delta)
-		}
-		if options.OnScroll != nil {
-			options.OnScroll(-delta)
+			if !options.ManagedViewport {
+				fmt.Fprintf(&frame, "\x1b[1;%dr\x1b[%d;1H\x1b[%dS", oldBottom, oldBottom, delta)
+			}
+			if options.OnScroll != nil {
+				options.OnScroll(-delta)
+			}
 		}
 	}
 	if height >= 6 {
@@ -118,10 +132,12 @@ func DrawConsoleControls(w io.Writer, options ConsoleControls) {
 	}
 	if delta < 0 {
 		if !options.NativeScroll {
-			fmt.Fprintf(&frame, "\x1b[1;%dr\x1b[1;1H\x1b[%dT", bottom, -delta)
-		}
-		if options.OnScroll != nil {
-			options.OnScroll(-delta)
+			if !options.ManagedViewport {
+				fmt.Fprintf(&frame, "\x1b[1;%dr\x1b[1;1H\x1b[%dT", bottom, -delta)
+			}
+			if options.OnScroll != nil {
+				options.OnScroll(-delta)
+			}
 		}
 	}
 	if options.NativeScroll {
@@ -131,6 +147,9 @@ func DrawConsoleControls(w io.Writer, options ConsoleControls) {
 	}
 	if options.DrawFooter != nil && height >= 4 {
 		options.DrawFooter(terminal.WrapSyncFrame(&frame))
+	}
+	if options.PaintViewport != nil {
+		options.PaintViewport(terminal.WrapSyncFrame(&frame))
 	}
 	start := max(0, layout.CursorRow-rows+1)
 	start = min(start, max(0, len(layout.Rows)-rows))

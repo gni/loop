@@ -16,6 +16,7 @@ import (
 
 	"loop/pkg/auth"
 	"loop/pkg/config"
+	"loop/pkg/process"
 	transporthttp "loop/pkg/transport/http"
 )
 
@@ -76,12 +77,15 @@ func Run(ctx context.Context, cfg *config.Config, path, workspace string, offlin
 		return report
 	}
 	add("Endpoint", "ok", u.Scheme+"://"+u.Host+u.Path, "")
-	for _, name := range []string{"bash", "git"} {
-		if _, err := exec.LookPath(name); err != nil {
-			add(name, "warning", "not found on PATH", "Install "+name+" to use its related tools.")
-		} else {
-			add(name, "ok", "available", "")
-		}
+	if shell := process.ResolveShell(); !shell.Found {
+		add("Shell", "warning", "no supported shell found on PATH", "Install bash, sh, PowerShell, or cmd to run shell commands.")
+	} else {
+		add("Shell", "ok", filepath.Base(shell.Executable), "")
+	}
+	if _, err := exec.LookPath("git"); err != nil {
+		add("git", "warning", "not found on PATH", "Install git to use its related tools.")
+	} else {
+		add("git", "ok", "available", "")
 	}
 	terminal := os.Getenv("TERM")
 	if terminal == "" {

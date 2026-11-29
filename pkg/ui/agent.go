@@ -32,6 +32,7 @@ type ChatHistoryController interface {
 	SyncNativeScreenLocked(transcript []byte)
 	ResizeLocked(width, height int)
 	PaintIfNeededLocked()
+	PaintIfNeededToLocked(dest io.Writer)
 	DrawnHintLocked() string
 	Writer() *PromptPreservingWriter
 	ResetSession(id string, initial []db.Message) error
@@ -393,15 +394,39 @@ func (ui *AgentUIImpl) NewStreamRenderer(w io.Writer, theme style.UITheme, showT
 		options.BashSyntaxColor = ui.Config.BashSyntaxColor
 	}
 	ui.StateMu.Unlock()
+	hasActiveDraft := func(reader io.Reader) bool {
+		ki, ok := reader.(*keyInterceptorReader)
+		if !ok || ki == nil {
+			return false
+		}
+		if ta, _ := ki.GetTypeAheadDraft(); ta != "" {
+			return true
+		}
+		if draft, _ := ki.GetPromptDraft(); draft != "" {
+			return true
+		}
+		return ki.GetPastedText() != ""
+	}
 	options.BeforeWrite = func() {
 		ui.StateMu.Lock()
 		restore := ui.PasteLinesOffset > 0
+		reader := ui.ActiveInputReader
 		ui.StateMu.Unlock()
-		if !restore {
+		if !restore || hasActiveDraft(reader) {
 			return
 		}
 		TerminalMu.Lock()
 		defer TerminalMu.Unlock()
+		ui.StateMu.Lock()
+		if ui.PasteLinesOffset == 0 {
+			ui.StateMu.Unlock()
+			return
+		}
+		reader = ui.ActiveInputReader
+		ui.StateMu.Unlock()
+		if hasActiveDraft(reader) {
+			return
+		}
 		ui.StateMu.Lock()
 		if ui.PasteLinesOffset == 0 {
 			ui.StateMu.Unlock()
@@ -429,6 +454,9 @@ func (ui *AgentUIImpl) NewStreamRenderer(w io.Writer, theme style.UITheme, showT
 				buf.WriteString("\x1b7\x1b[r\x1b8")
 			} else {
 				fmt.Fprintf(&buf, "\x1b7\x1b[1;%dr\x1b8", scrollBottom)
+				if history != nil {
+					history.PaintIfNeededToLocked(render.WrapSyncFrame(&buf))
+				}
 			}
 			buf.WriteString(terminal.EndSyncOutput)
 			_, _ = os.Stderr.Write(buf.Bytes())
@@ -482,6 +510,10 @@ func (ui *AgentUIImpl) DrawActivityStatsLine(w io.Writer, theme style.UITheme, t
 
 func (ui *AgentUIImpl) AskForApproval(w io.Writer, theme style.UITheme, allowSession bool) (bool, bool) {
 	return AskForApproval(w, theme, allowSession)
+}
+
+func (ui *AgentUIImpl) AskForScopedApproval(w io.Writer, theme style.UITheme, scopeLabel string, allowSession bool) agent.ApprovalScope {
+	return AskForScopedApproval(w, theme, scopeLabel, allowSession)
 }
 
 func (ui *AgentUIImpl) AskUserQuestion(w io.Writer, theme style.UITheme, question string, options []string, recommended string) (string, error) {

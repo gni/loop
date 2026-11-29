@@ -18,6 +18,11 @@ func (a *Agent) appendTurnInput(messages *[]db.Message, prompt, sessionID string
 	if pending := a.TakePendingSystemEvent(); pending != "" {
 		prompt = fmt.Sprintf("[%s]\n\n%s", pending, prompt)
 	}
+	if staged := a.TakeStagedAttachments(); len(staged) > 0 {
+		stagedText, stagedBlocks := FormatStagedAttachments(staged)
+		prompt += stagedText
+		a.InputBlocks = append(a.InputBlocks, stagedBlocks...)
+	}
 	// Keep messages[0] frozen across turns so the KV cache prefix stays valid;
 	// SyncSessionSystemPrompt only rebuilds when the session starts or an
 	// explicit config/tool/protocol change marked the system prompt dirty.

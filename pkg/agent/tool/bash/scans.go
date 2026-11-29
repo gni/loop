@@ -5,12 +5,16 @@ import (
 	"strings"
 
 	"loop/pkg/domain/ignore"
+	"loop/pkg/process"
 )
 
 // WithScanDefaults gives common shell scanners the same dependency exclusions
 // as native search tools. This is a traversal default, not a shell sandbox:
 // builds and package managers can still execute installed dependencies.
 func WithScanDefaults(command, workspace string) string {
+	if !process.ResolveShell().IsBash {
+		return command
+	}
 	names := ignore.DirectoryNames()
 	scanRoot := workspace
 	if resolved, err := filepath.EvalSymlinks(workspace); err == nil && resolved != "" {

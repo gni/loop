@@ -58,6 +58,7 @@ func (ki *KeyInterceptorReader) NavigateHistory(direction int) {
 		return
 	}
 
+	changed := false
 	if direction > 0 {
 		if ki.HistoryIndex == -1 {
 			ki.SavedTypeAhead = append([]byte(nil), ki.TypeAheadBuffer...)
@@ -72,11 +73,13 @@ func (ki *KeyInterceptorReader) NavigateHistory(direction int) {
 			ki.TypeAheadBuffer = []byte(hist.At(ki.HistoryIndex))
 			ki.TypeAheadPastes = nil
 			ki.TypeAheadCodeBlocks = nil
+			changed = true
 		} else if ki.HistoryIndex+1 < hist.Len() {
 			ki.HistoryIndex++
 			ki.TypeAheadBuffer = []byte(hist.At(ki.HistoryIndex))
 			ki.TypeAheadPastes = nil
 			ki.TypeAheadCodeBlocks = nil
+			changed = true
 		}
 	} else if direction < 0 {
 		if ki.HistoryIndex > 0 {
@@ -84,6 +87,7 @@ func (ki *KeyInterceptorReader) NavigateHistory(direction int) {
 			ki.TypeAheadBuffer = []byte(hist.At(ki.HistoryIndex))
 			ki.TypeAheadPastes = nil
 			ki.TypeAheadCodeBlocks = nil
+			changed = true
 		} else if ki.HistoryIndex == 0 {
 			ki.HistoryIndex = -1
 			ki.TypeAheadBuffer = append([]byte(nil), ki.SavedTypeAhead...)
@@ -97,14 +101,19 @@ func (ki *KeyInterceptorReader) NavigateHistory(direction int) {
 			ki.SavedTypeAhead = nil
 			ki.SavedTypeAheadPastes = nil
 			ki.SavedTypeAheadCodeBlocks = nil
+			changed = true
 		}
 	}
 
-	if history, ok := hist.(interface{ GetFull(string) string }); ok {
-		ki.TypeAheadBuffer = []byte(history.GetFull(string(ki.TypeAheadBuffer)))
+	if changed {
+		if history, ok := hist.(interface{ GetFull(string) string }); ok {
+			ki.TypeAheadBuffer = []byte(history.GetFull(string(ki.TypeAheadBuffer)))
+		}
 	}
 	ki.DraftMu.Unlock()
-	ki.RedrawTypeAhead()
+	if changed {
+		ki.RedrawTypeAhead()
+	}
 }
 
 func (ki *KeyInterceptorReader) HandleCtrlO() {

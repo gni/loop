@@ -129,7 +129,7 @@ func (m Manager) Install(ctx context.Context, source string) (Package, error) {
 			return installed, err
 		}
 		defer os.RemoveAll(staging)
-		if _, err := command(ctx, "git", "clone", "--no-checkout", "--", remote, staging); err != nil {
+		if _, err := gitCommand(ctx, "clone", "--no-checkout", "--", remote, staging); err != nil {
 			return installed, err
 		}
 		if ref == "" {
@@ -138,15 +138,15 @@ func (m Manager) Install(ctx context.Context, source string) (Package, error) {
 		if strings.HasPrefix(ref, "-") {
 			return installed, fmt.Errorf("invalid git ref")
 		}
-		resolved, err := command(ctx, "git", "-C", staging, "rev-parse", "--verify", ref+"^{commit}")
+		resolved, err := gitCommand(ctx, "-C", staging, "rev-parse", "--verify", ref+"^{commit}")
 		if err != nil && ref != "HEAD" && !strings.HasPrefix(ref, "refs/") {
-			resolved, err = command(ctx, "git", "-C", staging, "rev-parse", "--verify", "refs/remotes/origin/"+ref+"^{commit}")
+			resolved, err = gitCommand(ctx, "-C", staging, "rev-parse", "--verify", "refs/remotes/origin/"+ref+"^{commit}")
 		}
 		if err != nil {
 			return installed, err
 		}
 		installed.Revision = strings.TrimSpace(resolved)
-		if _, err := command(ctx, "git", "-C", staging, "checkout", "--detach", installed.Revision); err != nil {
+		if _, err := gitCommand(ctx, "-C", staging, "checkout", "--detach", installed.Revision); err != nil {
 			return installed, err
 		}
 		if err := verifyNoEscapingSymlinks(ctx, staging); err != nil {
@@ -412,8 +412,44 @@ func verifyNoEscapingSymlinks(ctx context.Context, directory string) error {
 	})
 }
 
+func gitCommand(ctx context.Context, args ...string) (string, error) {
+	hardened := []string{
+		"-c", "core.hooksPath=/dev/null",
+		"-c", "core.fsmonitor=false",
+		"-c", "protocol.file.allow=never",
+		"-c", "submodule.recurse=false",
+	}
+	hardened = append(hardened, args...)
+	extra := map[string]string{
+		"GIT_TERMINAL_PROMPT": "0",
+		"GCM_INTERACTIVE":     "never",
+		"GIT_CONFIG_NOSYSTEM": "1",
+	}
+	if sock := os.Getenv("SSH_AUTH_SOCK"); sock != "" {
+		extra["SSH_AUTH_SOCK"] = sock
+	}
+	result, err := process.Run(ctx, process.Options{
+		Executable:  "git",
+		Arguments:   hardened,
+		Environment: process.FilteredEnv(extra),
+		Timeout:     5 * time.Minute,
+	})
+	if err != nil {
+		return "", fmt.Errorf("git failed: %w", err)
+	}
+	return result.Stdout, nil
+}
+
 func command(ctx context.Context, name string, args ...string) (string, error) {
-	result, err := process.Run(ctx, process.Options{Executable: name, Arguments: args, Timeout: 5 * time.Minute})
+	extra := map[string]string{
+		"NPM_CONFIG_IGNORE_SCRIPTS": "true",
+	}
+	result, err := process.Run(ctx, process.Options{
+		Executable:  name,
+		Arguments:   args,
+		Environment: process.FilteredEnv(extra),
+		Timeout:     5 * time.Minute,
+	})
 	if err != nil {
 		return "", fmt.Errorf("%s failed: %w", name, err)
 	}

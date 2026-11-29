@@ -66,7 +66,7 @@ func (e *TurnEngine) verifyGuidedGate(ctx context.Context, sr StreamRenderer, lo
 }
 
 func (e *TurnEngine) promptRejectionFeedback(toolName string) (steeringMessage string, abortTurn bool) {
-	if e.agent == nil || e.agent.UI == nil || e.guided == nil || !e.guided.IsEnabled() {
+	if e.agent == nil || e.agent.UI == nil {
 		return RuntimeMessage("tool_rejected_by_user", "error: tool execution rejected by user."), true
 	}
 
@@ -74,10 +74,14 @@ func (e *TurnEngine) promptRejectionFeedback(toolName string) (steeringMessage s
 		{Label: "Skip this tool and continue"},
 		{Label: "Abort turn"},
 	}
+	recommended := "Other"
+	if e.guided != nil && e.guided.IsEnabled() {
+		recommended = "Skip this tool and continue"
+	}
 	resp, err := e.agent.askUserInteractively(
 		fmt.Sprintf("Tool '%s' was rejected. Select an action or choose Other to provide steering instructions:", toolName),
 		options,
-		"Skip this tool and continue",
+		recommended,
 	)
 	trimmed := strings.TrimSpace(resp)
 	if err != nil || strings.EqualFold(trimmed, "Abort turn") || strings.EqualFold(trimmed, "operation cancelled by user") {
@@ -112,9 +116,16 @@ func (e *TurnEngine) needsInteractiveApproval(call db.ToolCall) bool {
 	if e.guided.IsEnabled() {
 		return true
 	}
+	scopeKey, _ := approvalScopeForCall(call)
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
-	return !e.config.AutoApprove && !a.sessionAutoApprove
+	if e.config.AutoApprove || a.sessionAutoApprove {
+		return false
+	}
+	if scopeKey != "" && a.sessionApprovedScopes[scopeKey] {
+		return false
+	}
+	return true
 }
 
 func (e *TurnEngine) requestApproval(ctx context.Context, sr StreamRenderer, loader EngineLoader, w io.Writer, theme style.UITheme, idx int, tc db.ToolCall) (bool, error) {
@@ -142,11 +153,25 @@ func (e *TurnEngine) requestApproval(ctx context.Context, sr StreamRenderer, loa
 		return false, err
 	}
 	allowSession := !e.guided.IsEnabled()
-	approved, always := a.UI.AskForApproval(GetScreenWriter(w), theme, allowSession)
+	scopeKey, scopeLabel := approvalScopeForCall(tc)
+	var decision ApprovalScope
+	if scopedUI, ok := a.UI.(ScopedApprovalPresenter); ok {
+		decision = scopedUI.AskForScopedApproval(GetScreenWriter(w), theme, scopeLabel, allowSession)
+	} else {
+		approved, always := a.UI.AskForApproval(GetScreenWriter(w), theme, allowSession)
+		switch {
+		case !approved:
+			decision = ApprovalDenied
+		case always:
+			decision = ApprovalSessionAll
+		default:
+			decision = ApprovalOnce
+		}
+	}
 	if err := ctx.Err(); err != nil {
 		return true, err
 	}
-	if !approved {
+	if decision == ApprovalDenied {
 		return true, errToolApprovalRejected
 	}
 	a.stateMu.Lock()
@@ -157,8 +182,18 @@ func (e *TurnEngine) requestApproval(ctx context.Context, sr StreamRenderer, loa
 	if a.sessionGeneration != generation {
 		return true, fmt.Errorf("session changed while waiting for tool approval")
 	}
-	if always && allowSession {
-		a.sessionAutoApprove = true
+	if allowSession {
+		switch decision {
+		case ApprovalScopeRule:
+			if scopeKey != "" {
+				if a.sessionApprovedScopes == nil {
+					a.sessionApprovedScopes = make(map[string]bool)
+				}
+				a.sessionApprovedScopes[scopeKey] = true
+			}
+		case ApprovalSessionAll:
+			a.sessionAutoApprove = true
+		}
 	}
 	return true, nil
 }

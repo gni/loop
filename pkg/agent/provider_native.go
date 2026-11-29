@@ -254,7 +254,8 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 	if err != nil {
 		return nil, err
 	}
-	streamCtx, kick, timedOut, stop := startStreamWatchdog(ctx, p.streamTimeout())
+	timeoutDuration, activeIdleTimeout := p.streamTimeouts(len(tools) > 0)
+	streamCtx, kick, markStreamActive, timedOut, stop := startStreamWatchdogWithActiveIdle(ctx, timeoutDuration, activeIdleTimeout)
 	defer stop()
 	if !p.ThinkingProbeChecked() {
 		p.ProbeServerCapabilities(streamCtx)
@@ -312,7 +313,7 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 		}
 		return nil, err
 	}
-	kick()
+	markStreamActive()
 	defer response.Body.Close()
 
 	result := &db.Message{Role: "assistant", Provider: p.Config.ActiveProvider, Model: p.Config.Model}
