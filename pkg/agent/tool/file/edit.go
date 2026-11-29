@@ -141,7 +141,7 @@ func (t *editTool) execute(ctx domaintool.AgentContext, arguments string, observ
 		discardIfUncommitted()
 		return "No changes made: requested edits leave the file unchanged." + warning, validationErr
 	}
-	diff, err := GenerateDisplayDiffContext(ctx.Context(), strings.ReplaceAll(initialContent, "\r\n", "\n"), strings.ReplaceAll(content, "\r\n", "\n"), 3)
+	diff, stats, err := GenerateDisplayDiffWithStatsContext(ctx.Context(), strings.ReplaceAll(initialContent, "\r\n", "\n"), strings.ReplaceAll(content, "\r\n", "\n"), 3)
 	if err != nil {
 		discardIfUncommitted()
 		return "", err
@@ -168,6 +168,7 @@ func (t *editTool) execute(ctx domaintool.AgentContext, arguments string, observ
 
 	changed := true
 	observed.Changed = &changed
+	observed.LineChanges = &stats
 	if warning != "" {
 		diff += warning
 	}

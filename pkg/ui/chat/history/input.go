@@ -361,6 +361,18 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 			if handled, emit := h.handleSlashMenuEscape(); handled {
 				return emit
 			}
+		case "\x1b[A", "\x1bOA", "\x1b[[A":
+			if h.reader.ActiveTurn.Load() && h.StepSlashMenu(-1) {
+				return nil
+			}
+		case "\x1b[B", "\x1bOB", "\x1b[[B":
+			if h.reader.ActiveTurn.Load() && h.StepSlashMenu(1) {
+				return nil
+			}
+		case "\t":
+			if h.handleSlashMenuTab() {
+				return nil
+			}
 		}
 	}
 	if !approval && !mouse && h.queueMenuOpenAtomic.Load() {

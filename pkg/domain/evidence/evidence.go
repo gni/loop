@@ -22,6 +22,13 @@ type Diagnostic struct {
 	Column   int    `json:"column,omitempty"`
 }
 
+// LineChanges records line-level diff statistics for a file mutation.
+type LineChanges struct {
+	Modified int `json:"modified"`
+	Added    int `json:"added"`
+	Deleted  int `json:"deleted"`
+}
+
 // Record contains facts reported by the executor. Nil Changed and ExitCode
 // mean unobserved, rather than unchanged or a successful command.
 type Record struct {
@@ -37,6 +44,7 @@ type Record struct {
 	DurationMS              *int64            `json:"duration_ms,omitempty"`
 	Outcome                 string            `json:"outcome"`
 	Changed                 *bool             `json:"changed,omitempty"`
+	LineChanges             *LineChanges      `json:"line_changes,omitempty"`
 	ExitCode                *int              `json:"exit_code,omitempty"`
 	TaskID                  string            `json:"task_id,omitempty"`
 	Diagnostics             []Diagnostic      `json:"diagnostics,omitempty"`
@@ -76,6 +84,10 @@ func Clone(r *Record) *Record {
 	if r.Changed != nil {
 		v := *r.Changed
 		copy.Changed = &v
+	}
+	if r.LineChanges != nil {
+		v := *r.LineChanges
+		copy.LineChanges = &v
 	}
 	if r.ExitCode != nil {
 		v := *r.ExitCode

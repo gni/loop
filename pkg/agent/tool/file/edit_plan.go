@@ -64,7 +64,14 @@ func ApplyEdits(ctx context.Context, content string, edits []ReplaceEdit, maxByt
 				}
 			}
 			if !overlap {
-				return applyMatches(content, matches, maxBytes)
+				updated, err := applyMatches(content, matches, maxBytes)
+				if err != nil {
+					return content, err
+				}
+				if err := rejectFullFileErase(content, updated); err != nil {
+					return content, err
+				}
+				return updated, nil
 			}
 		}
 	}
@@ -89,7 +96,22 @@ func ApplyEdits(ctx context.Context, content string, edits []ReplaceEdit, maxByt
 	if err := ctx.Err(); err != nil {
 		return content, err
 	}
+	if err := rejectFullFileErase(content, updated); err != nil {
+		return content, err
+	}
 	return updated, nil
+}
+
+// rejectFullFileErase blocks edit calls that would turn a non-empty file into
+// an empty or whitespace-only file. Clearing a file must be explicit via write.
+func rejectFullFileErase(initialContent, updatedContent string) error {
+	if strings.TrimSpace(initialContent) != "" && strings.TrimSpace(updatedContent) == "" {
+		return &diagnostic.Error{
+			Code:  diagnostic.InvalidArguments,
+			Cause: fmt.Errorf("edit would delete the entire file contents; provide targeted replacements that keep the rest of the file, or use write with empty content to clear the file"),
+		}
+	}
+	return nil
 }
 
 func applyMatches(content string, matches []*textMatch, maxBytes int) (string, error) {

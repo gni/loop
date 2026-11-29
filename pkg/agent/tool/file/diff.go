@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/limits"
 )
 
@@ -197,29 +198,139 @@ func diffLines(content string, limit int) []string {
 	return lines
 }
 
+func summarizeDiffParts(parts []diffPart) evidence.LineChanges {
+	var stats evidence.LineChanges
+	var delCount, insCount int
+	flush := func() {
+		if delCount == 0 && insCount == 0 {
+			return
+		}
+		modified := min(delCount, insCount)
+		stats.Modified += modified
+		stats.Added += insCount - modified
+		stats.Deleted += delCount - modified
+		delCount, insCount = 0, 0
+	}
+	for _, part := range parts {
+		switch part.op {
+		case diffDelete:
+			delCount += len(part.lines)
+		case diffInsert:
+			insCount += len(part.lines)
+		default:
+			flush()
+		}
+	}
+	flush()
+	return stats
+}
+
+func countTextLines(content string) int {
+	if content == "" {
+		return 0
+	}
+	n := strings.Count(content, "\n")
+	if !strings.HasSuffix(content, "\n") {
+		n++
+	}
+	return n
+}
+
+func summarizeLargeDiffLines(oldContent, newContent string) evidence.LineChanges {
+	if oldContent == newContent {
+		return evidence.LineChanges{}
+	}
+	// Strip identical leading lines.
+	oldStart, newStart := 0, 0
+	for oldStart < len(oldContent) && newStart < len(newContent) {
+		oldNext := strings.IndexByte(oldContent[oldStart:], '\n')
+		newNext := strings.IndexByte(newContent[newStart:], '\n')
+		var oldLine, newLine string
+		if oldNext >= 0 {
+			oldLine = oldContent[oldStart : oldStart+oldNext+1]
+		} else {
+			oldLine = oldContent[oldStart:]
+		}
+		if newNext >= 0 {
+			newLine = newContent[newStart : newStart+newNext+1]
+		} else {
+			newLine = newContent[newStart:]
+		}
+		if oldLine != newLine {
+			break
+		}
+		oldStart += len(oldLine)
+		newStart += len(newLine)
+	}
+	oldRem := oldContent[oldStart:]
+	newRem := newContent[newStart:]
+
+	// Strip identical trailing lines.
+	for len(oldRem) > 0 && len(newRem) > 0 {
+		oldLineStart := lastLineStart(oldRem)
+		newLineStart := lastLineStart(newRem)
+		if oldRem[oldLineStart:] != newRem[newLineStart:] {
+			break
+		}
+		oldRem = oldRem[:oldLineStart]
+		newRem = newRem[:newLineStart]
+	}
+
+	delCount := countTextLines(oldRem)
+	insCount := countTextLines(newRem)
+	modified := min(delCount, insCount)
+	return evidence.LineChanges{
+		Modified: modified,
+		Added:    insCount - modified,
+		Deleted:  delCount - modified,
+	}
+}
+
+func lastLineStart(s string) int {
+	end := len(s)
+	if end == 0 {
+		return 0
+	}
+	if s[end-1] == '\n' {
+		end--
+	}
+	if idx := strings.LastIndexByte(s[:end], '\n'); idx >= 0 {
+		return idx + 1
+	}
+	return 0
+}
+
 // GenerateDisplayDiffContext bounds computation and terminal output separately.
 // A truncated display never changes the full replacement applied to the file.
 func GenerateDisplayDiffContext(ctx context.Context, oldContent, newContent string, contextLines int) (string, error) {
+	diff, _, err := GenerateDisplayDiffWithStatsContext(ctx, oldContent, newContent, contextLines)
+	return diff, err
+}
+
+// GenerateDisplayDiffWithStatsContext computes both the bounded terminal diff
+// and exact modified/added/deleted line counts across the full edit.
+func GenerateDisplayDiffWithStatsContext(ctx context.Context, oldContent, newContent string, contextLines int) (string, evidence.LineChanges, error) {
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", evidence.LineChanges{}, err
 	}
 	if oldContent == newContent {
-		return "", nil
+		return "", evidence.LineChanges{}, nil
 	}
 	contextLines = max(0, min(contextLines, 100))
 	const maxInputLines = 100000
 	oldLines := diffLines(oldContent, maxInputLines)
 	newLines := diffLines(newContent, maxInputLines)
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", evidence.LineChanges{}, err
 	}
 	if len(oldLines) > maxInputLines || len(newLines) > maxInputLines {
-		return "Diff exceeds display limits.\n", nil
+		return "Diff exceeds display limits.\n", summarizeLargeDiffLines(oldContent, newContent), nil
 	}
 	parts, err := computeMyersDiff(ctx, oldLines, newLines)
 	if err != nil {
-		return "", err
+		return "", evidence.LineChanges{}, err
 	}
+	stats := summarizeDiffParts(parts)
 	width := max(4, len(strconv.Itoa(max(len(oldLines), len(newLines)))))
 	const notice = "Diff display truncated.\n"
 	var sb strings.Builder
@@ -276,12 +387,12 @@ func GenerateDisplayDiffContext(ctx context.Context, oldContent, newContent stri
 display:
 	for i, part := range parts {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return "", evidence.LineChanges{}, err
 		}
 		if part.op != diffEqual {
 			for _, line := range part.lines {
 				if err := ctx.Err(); err != nil {
-					return "", err
+					return "", evidence.LineChanges{}, err
 				}
 				if !writeLine(part.op, line) {
 					break display
@@ -314,7 +425,7 @@ display:
 		sb.WriteString(notice)
 	}
 	if err := ctx.Err(); err != nil {
-		return "", err
+		return "", evidence.LineChanges{}, err
 	}
-	return sb.String(), nil
+	return sb.String(), stats, nil
 }

@@ -39,6 +39,8 @@ type ChatHistoryController interface {
 	ResetSession(id string, initial []db.Message) error
 	SlashMenuActive() bool
 	StepSlashMenu(delta int) bool
+	SyncSlashMenu(draft string)
+	CloseSlashMenu()
 	OpenQueueMenu() bool
 	ToggleQueueMenu() bool
 	CloseQueueMenu()

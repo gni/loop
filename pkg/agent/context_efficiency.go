@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -13,7 +14,56 @@ import (
 	"loop/pkg/domain/task"
 )
 
-var editDiffRow = regexp.MustCompile(`(?m)^\x1b\[(?:31|32)m[0-9]+ +[+-] `)
+var (
+	editDiffRow       = regexp.MustCompile(`(?m)^\x1b\[(?:31|32)m[0-9]+ +[+-] `)
+	editDiffDeleteRow = regexp.MustCompile(`^\x1b\[31m[0-9]+ +- `)
+	editDiffInsertRow = regexp.MustCompile(`^\x1b\[32m[0-9]+ +\+ `)
+)
+
+func parseEditDiffLineChanges(diffBody string) *evidence.LineChanges {
+	if strings.HasPrefix(diffBody, "Diff exceeds display limits.") || strings.Contains(diffBody, "Diff display truncated.") {
+		return nil
+	}
+	var stats evidence.LineChanges
+	var delCount, insCount int
+	sawChange := false
+	flush := func() {
+		if delCount == 0 && insCount == 0 {
+			return
+		}
+		modified := min(delCount, insCount)
+		stats.Modified += modified
+		stats.Added += insCount - modified
+		stats.Deleted += delCount - modified
+		delCount, insCount = 0, 0
+	}
+	for line := range strings.SplitSeq(diffBody, "\n") {
+		switch {
+		case editDiffDeleteRow.MatchString(line):
+			delCount++
+			sawChange = true
+		case editDiffInsertRow.MatchString(line):
+			insCount++
+			sawChange = true
+		case line == `\ No newline at end of file`:
+			continue
+		default:
+			flush()
+		}
+	}
+	flush()
+	if !sawChange {
+		return nil
+	}
+	return &stats
+}
+
+func formatEditSuccessMessage(stats *evidence.LineChanges) string {
+	if stats == nil {
+		return "Edit successful."
+	}
+	return fmt.Sprintf("Edit successful. (lines modified: %d, added: %d, deleted: %d)", stats.Modified, stats.Added, stats.Deleted)
+}
 
 func inferenceMessages(ctx context.Context, messages []db.Message) []db.Message {
 	messages = compactRuntimeMessages(messages)
@@ -49,10 +99,14 @@ func compactRuntimeMessages(messages []db.Message) []db.Message {
 						break
 					}
 					// The diff stays in saved/UI history. The model already has
-					// the replacement arguments; retain only confirmation and
-					// any notices appended after the numbered diff rows.
-					_, notice, hasNotice := strings.Cut(msg.Content, "\n\n[")
-					msg.Content = "Edit successful."
+					// the replacement arguments; retain confirmation with line
+					// change counts and any notices appended after the diff rows.
+					body, notice, hasNotice := strings.Cut(msg.Content, "\n\n[")
+					stats := observed.LineChanges
+					if stats == nil {
+						stats = parseEditDiffLineChanges(body)
+					}
+					msg.Content = formatEditSuccessMessage(stats)
 					if hasNotice {
 						msg.Content += "\n\n[" + notice
 					}

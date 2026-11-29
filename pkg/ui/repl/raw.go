@@ -273,6 +273,10 @@ func handleActiveTurnEscape(rawChan <-chan byte, kiReader *interceptor.KeyInterc
 		ui.GetUI().StateMu.Unlock()
 		if active {
 			kiReader.AppendTypeAheadPaste(text)
+			if history := ui.GetUI().GetChatHistory(); history != nil {
+				draft, _ := kiReader.GetTypeAheadDraft()
+				history.SyncSlashMenu(draft)
+			}
 			kiReader.RedrawTypeAhead()
 		} else {
 			// The model may finish before a slow paste completes.
@@ -288,6 +292,10 @@ func handleActiveTurnEscape(rawChan <-chan byte, kiReader *interceptor.KeyInterc
 		kiReader.NavigateHistory(-1)
 	case "\x1b\r", "\x1b\n":
 		kiReader.AppendTypeAheadByte('\n')
+		if history := ui.GetUI().GetChatHistory(); history != nil {
+			draft, _ := kiReader.GetTypeAheadDraft()
+			history.SyncSlashMenu(draft)
+		}
 		kiReader.RedrawTypeAhead()
 	default:
 		// Complete unhandled escape sequences (Delete, Ctrl+Left, F5, PgUp, mouse, etc.)
@@ -325,6 +333,9 @@ func startREPLRawInputDispatcher(rawChan <-chan byte, kiReader *interceptor.KeyI
 
 	abortOperation := func(cancelFunc func(), clearQueue bool) {
 		ui.GetUI().ClearPromptHint()
+		if history := ui.GetUI().GetChatHistory(); history != nil {
+			history.CloseSlashMenu()
+		}
 		if cancelFunc != nil {
 			cancelFunc()
 		}
@@ -439,12 +450,23 @@ func startREPLRawInputDispatcher(rawChan <-chan byte, kiReader *interceptor.KeyI
 			case b == 127 || b == 8:
 				kiReader.BackspaceTypeAhead()
 				if len(rawChan) == 0 {
+					if history := ui.GetUI().GetChatHistory(); history != nil {
+						draft, _ := kiReader.GetTypeAheadDraft()
+						history.SyncSlashMenu(draft)
+					}
 					kiReader.RedrawTypeAhead()
 				}
 			case b == 14 || b == 30 || b == 10:
 				kiReader.AppendTypeAheadByte('\n')
+				if history := ui.GetUI().GetChatHistory(); history != nil {
+					draft, _ := kiReader.GetTypeAheadDraft()
+					history.SyncSlashMenu(draft)
+				}
 				kiReader.RedrawTypeAhead()
 			case b == 13:
+				if history := ui.GetUI().GetChatHistory(); history != nil {
+					history.CloseSlashMenu()
+				}
 				buf, pastes, blocks := kiReader.TakeTypeAheadWithBlocks()
 				typed := string(buf)
 
@@ -454,6 +476,10 @@ func startREPLRawInputDispatcher(rawChan <-chan byte, kiReader *interceptor.KeyI
 				source, pasted := interceptor.PastedInputSource(typed, pastes)
 				parts := strings.Fields(source)
 				if !pasted && len(parts) > 0 && strings.HasPrefix(parts[0], "/") {
+					if parts[0] == "/" && len(parts) == 1 {
+						kiReader.RedrawTypeAhead()
+						continue
+					}
 					if handleActiveTurnSlashCommand(kiReader, parts, cancelFunc, abortOperation, showQueueNotice) {
 						continue
 					}
@@ -474,6 +500,10 @@ func startREPLRawInputDispatcher(rawChan <-chan byte, kiReader *interceptor.KeyI
 				ui.GetUI().ClearPromptHint()
 				kiReader.AppendTypeAheadByte(b)
 				if len(rawChan) == 0 {
+					if history := ui.GetUI().GetChatHistory(); history != nil {
+						draft, _ := kiReader.GetTypeAheadDraft()
+						history.SyncSlashMenu(draft)
+					}
 					kiReader.RedrawTypeAhead()
 				}
 			}

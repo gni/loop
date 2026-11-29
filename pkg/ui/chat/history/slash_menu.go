@@ -21,6 +21,31 @@ const (
 	slashExtraCacheTTL  = time.Second
 )
 
+func (h *ChatHistory) currentSlashDraft() string {
+	if h.reader == nil {
+		return ""
+	}
+	if h.reader.ActiveTurn.Load() {
+		draft, _ := h.reader.GetTypeAheadDraft()
+		return draft
+	}
+	draft, _ := h.reader.GetPromptDraft()
+	return draft
+}
+
+func (h *ChatHistory) prepareSlashMenuOpenLocked() {
+	if h.queueMenuOpen {
+		h.setQueueMenuOpenLocked(false)
+	}
+	if h.browsing {
+		h.top = h.buffer.Base()
+		h.browsing = false
+		h.pendingUp = 0
+		h.pendingHome = false
+		h.layoutScroll = 0
+	}
+}
+
 func (h *ChatHistory) setSlashMenuOpenLocked(open bool) bool {
 	changed := h.slashMenuOpen != open
 	h.slashMenuOpen = open
@@ -286,6 +311,9 @@ func (h *ChatHistory) SyncSlashMenu(draft string) {
 	if h == nil || h.closed.Load() {
 		return
 	}
+	if h.isNativeScroll() && h.reader != nil && h.reader.ActiveTurn.Load() {
+		return
+	}
 	isSlashDraft := strings.HasPrefix(draft, "/") && !strings.ContainsAny(draft, "\r\n")
 	if !isSlashDraft && !h.slashMenuOpenAtomic.Load() {
 		ui.TerminalMu.Lock()
@@ -345,6 +373,7 @@ func (h *ChatHistory) SyncSlashMenu(draft string) {
 	}
 
 	queryChanged := draft != h.slashQuery
+	h.prepareSlashMenuOpenLocked()
 	h.slashItems = items
 	h.slashTitle = title
 	h.slashQuery = draft
@@ -396,6 +425,7 @@ func (h *ChatHistory) CloseSlashMenu() {
 	ui.TerminalMu.Lock()
 	defer ui.TerminalMu.Unlock()
 	wasOpen := h.slashMenuOpen
+	needsPaint := h.needsPaint
 	h.slashForced = false
 	h.slashDismissedQuery = ""
 	h.slashItems = nil
@@ -404,9 +434,11 @@ func (h *ChatHistory) CloseSlashMenu() {
 	h.slashSelected = 0
 	h.slashScroll = 0
 	h.setSlashMenuOpenLocked(false)
-	if wasOpen && !h.captureOnly {
+	if (wasOpen || needsPaint) && !h.captureOnly {
 		h.paintLocked()
-		h.redrawPromptSeparatorLocked()
+		if wasOpen {
+			h.redrawPromptSeparatorLocked()
+		}
 	}
 }
 
@@ -424,7 +456,8 @@ func (h *ChatHistory) decorateSlashMenuLocked(rows []string) []string {
 	}
 	live := h.a.LiveSettings()
 	theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
-	maxVisible := min(slashMenuMaxVisible, max(1, len(rows)-1))
+	halfBudget := max(1, len(rows)/2-1)
+	maxVisible := min(slashMenuMaxVisible, min(halfBudget, max(1, len(rows)-1)))
 	menuRows, visStart, visCount := render.RenderSlashMenuRows(
 		h.slashItems, h.slashTitle, h.slashSelected, h.slashScroll, h.buffer.Width, maxVisible, theme,
 	)
@@ -462,18 +495,35 @@ func (h *ChatHistory) slashMenuHintLocked(width int, theme style.UITheme) string
 	return style.NewStyle().Foreground(theme.TextMuted).Render(style.TruncateCells(text, max(1, width-1)))
 }
 
-func (h *ChatHistory) acceptSlashItemLocked(idx int) []byte {
+func (h *ChatHistory) acceptSlashItemLocked(idx int) (emit []byte, syncDraft string, redrawTypeAhead bool) {
 	if len(h.slashItems) == 0 {
-		return nil
+		return nil, "", false
 	}
 	idx = min(max(0, idx), len(h.slashItems)-1)
 	item := h.slashItems[idx]
 	replacement := item.AcceptText()
-	h.reader.SetPendingLineReplace(replacement)
 	h.slashForced = false
+	if h.reader != nil && h.reader.ActiveTurn.Load() {
+		h.reader.SetTypeAhead(replacement)
+		if item.TakesArgs {
+			h.slashDismissedQuery = ""
+			return nil, replacement, true
+		}
+		h.slashDismissedQuery = replacement
+		h.setSlashMenuOpenLocked(false)
+		h.slashItems = nil
+		h.slashQuery = ""
+		h.slashTitle = ""
+		h.slashSelected = 0
+		h.slashScroll = 0
+		h.paintLocked()
+		h.redrawPromptSeparatorLocked()
+		return []byte{'\r'}, "", false
+	}
+	h.reader.SetPendingLineReplace(replacement)
 	if item.TakesArgs {
 		h.slashDismissedQuery = ""
-		return []byte(string(interceptor.PromptReplaceLineKey))
+		return []byte(string(interceptor.PromptReplaceLineKey)), "", false
 	}
 	h.slashDismissedQuery = replacement
 	h.setSlashMenuOpenLocked(false)
@@ -484,21 +534,23 @@ func (h *ChatHistory) acceptSlashItemLocked(idx int) []byte {
 	h.slashScroll = 0
 	h.paintLocked()
 	h.redrawPromptSeparatorLocked()
-	return append([]byte(string(interceptor.PromptReplaceLineKey)), '\r')
+	return append([]byte(string(interceptor.PromptReplaceLineKey)), '\r'), "", false
 }
 
 func (h *ChatHistory) handleSlashMenuEnter() (handled bool, emit []byte) {
-	if !h.slashMenuOpenAtomic.Load() || !h.reader.IsAtMainPrompt.Load() {
+	if !h.slashMenuOpenAtomic.Load() || h.reader == nil || (!h.reader.IsAtMainPrompt.Load() && !h.reader.ActiveTurn.Load()) {
 		return false, nil
 	}
+	var syncDraft string
+	var redrawTypeAhead bool
 	ui.TerminalMu.Lock()
-	defer ui.TerminalMu.Unlock()
 	if !h.shouldRenderSlashMenuLocked() {
+		ui.TerminalMu.Unlock()
 		return false, nil
 	}
 	idx := min(max(0, h.slashSelected), len(h.slashItems)-1)
 	item := h.slashItems[idx]
-	draft, _ := h.reader.GetPromptDraft()
+	draft := h.currentSlashDraft()
 	if !h.slashForced && !item.TakesArgs && strings.TrimSpace(draft) == item.Name {
 		h.setSlashMenuOpenLocked(false)
 		h.slashItems = nil
@@ -508,21 +560,32 @@ func (h *ChatHistory) handleSlashMenuEnter() (handled bool, emit []byte) {
 		h.slashScroll = 0
 		h.paintLocked()
 		h.redrawPromptSeparatorLocked()
+		ui.TerminalMu.Unlock()
 		return false, nil
 	}
-	return true, h.acceptSlashItemLocked(idx)
+	emit, syncDraft, redrawTypeAhead = h.acceptSlashItemLocked(idx)
+	ui.TerminalMu.Unlock()
+	if syncDraft != "" {
+		h.SyncSlashMenu(syncDraft)
+	}
+	if redrawTypeAhead && h.reader != nil {
+		h.reader.RedrawTypeAhead()
+	}
+	return true, emit
 }
 
 func (h *ChatHistory) handleSlashMenuEscape() (bool, []byte) {
-	if !h.slashMenuOpenAtomic.Load() || !h.reader.IsAtMainPrompt.Load() {
+	if !h.slashMenuOpenAtomic.Load() || h.reader == nil || (!h.reader.IsAtMainPrompt.Load() && !h.reader.ActiveTurn.Load()) {
 		return false, nil
 	}
+	redrawTypeAhead := false
 	ui.TerminalMu.Lock()
-	defer ui.TerminalMu.Unlock()
 	if !h.shouldRenderSlashMenuLocked() {
+		ui.TerminalMu.Unlock()
 		return false, nil
 	}
-	draft, _ := h.reader.GetPromptDraft()
+	activeTurn := h.reader.ActiveTurn.Load()
+	draft := h.currentSlashDraft()
 	h.slashForced = false
 	h.setSlashMenuOpenLocked(false)
 	if draft == "/" {
@@ -532,9 +595,21 @@ func (h *ChatHistory) handleSlashMenuEscape() (bool, []byte) {
 		h.slashTitle = ""
 		h.slashSelected = 0
 		h.slashScroll = 0
+		if activeTurn {
+			h.reader.ResetTypeAhead()
+			h.paintLocked()
+			h.redrawPromptSeparatorLocked()
+			redrawTypeAhead = true
+			ui.TerminalMu.Unlock()
+			if redrawTypeAhead {
+				h.reader.RedrawTypeAhead()
+			}
+			return true, nil
+		}
 		h.reader.SetPendingLineReplace("")
 		h.paintLocked()
 		h.redrawPromptSeparatorLocked()
+		ui.TerminalMu.Unlock()
 		return true, []byte(string(interceptor.PromptReplaceLineKey))
 	}
 	if strings.HasPrefix(draft, "/") {
@@ -542,7 +617,22 @@ func (h *ChatHistory) handleSlashMenuEscape() (bool, []byte) {
 	}
 	h.paintLocked()
 	h.redrawPromptSeparatorLocked()
+	ui.TerminalMu.Unlock()
 	return true, nil
+}
+
+func (h *ChatHistory) handleSlashMenuTab() bool {
+	if !h.slashMenuOpenAtomic.Load() || h.reader == nil || !h.reader.ActiveTurn.Load() {
+		return false
+	}
+	fill, ok := h.SlashMenuTabComplete()
+	if !ok || fill == "" {
+		return false
+	}
+	h.reader.SetTypeAhead(fill)
+	h.SyncSlashMenu(fill)
+	h.reader.RedrawTypeAhead()
+	return true
 }
 
 func (h *ChatHistory) handleSlashMenuHover(x, y int) (inside, clickable bool) {
@@ -574,23 +664,36 @@ func (h *ChatHistory) handleSlashMenuClick(x, y int) (handled bool, emit []byte)
 	if !h.slashMenuOpenAtomic.Load() {
 		return false, nil
 	}
+	var syncDraft string
+	var redrawTypeAhead bool
 	ui.TerminalMu.Lock()
-	defer ui.TerminalMu.Unlock()
 	if !h.shouldRenderSlashMenuLocked() || h.slashMenuStartRow <= 0 {
+		ui.TerminalMu.Unlock()
 		return false, nil
 	}
 	if y >= h.slashMenuStartRow && y <= h.slashMenuEndRow {
 		idx := h.slashVisibleStart + (y - h.slashMenuStartRow)
 		if idx >= 0 && idx < len(h.slashItems) {
-			return true, h.acceptSlashItemLocked(idx)
+			emit, syncDraft, redrawTypeAhead = h.acceptSlashItemLocked(idx)
+			ui.TerminalMu.Unlock()
+			if syncDraft != "" {
+				h.SyncSlashMenu(syncDraft)
+			}
+			if redrawTypeAhead && h.reader != nil {
+				h.reader.RedrawTypeAhead()
+			}
+			return true, emit
 		}
+		ui.TerminalMu.Unlock()
 		return true, nil
 	}
 	if y == h.slashMenuHeaderRow {
+		ui.TerminalMu.Unlock()
 		return true, nil
 	}
 	// Clicking outside the dropdown dismisses it cleanly.
-	draft, _ := h.reader.GetPromptDraft()
+	activeTurn := h.reader != nil && h.reader.ActiveTurn.Load()
+	draft := h.currentSlashDraft()
 	h.slashForced = false
 	h.setSlashMenuOpenLocked(false)
 	if draft == "/" {
@@ -600,9 +703,18 @@ func (h *ChatHistory) handleSlashMenuClick(x, y int) (handled bool, emit []byte)
 		h.slashTitle = ""
 		h.slashSelected = 0
 		h.slashScroll = 0
+		if activeTurn {
+			h.reader.ResetTypeAhead()
+			h.paintLocked()
+			h.redrawPromptSeparatorLocked()
+			ui.TerminalMu.Unlock()
+			h.reader.RedrawTypeAhead()
+			return true, nil
+		}
 		h.reader.SetPendingLineReplace("")
 		h.paintLocked()
 		h.redrawPromptSeparatorLocked()
+		ui.TerminalMu.Unlock()
 		return true, []byte(string(interceptor.PromptReplaceLineKey))
 	}
 	if strings.HasPrefix(draft, "/") {
@@ -610,6 +722,7 @@ func (h *ChatHistory) handleSlashMenuClick(x, y int) (handled bool, emit []byte)
 	}
 	h.paintLocked()
 	h.redrawPromptSeparatorLocked()
+	ui.TerminalMu.Unlock()
 	return true, nil
 }
 
@@ -647,11 +760,12 @@ func (h *ChatHistory) toggleCommandsButton() []byte {
 	if h == nil || h.closed.Load() || h.reader == nil {
 		return nil
 	}
-	if !h.reader.IsAtMainPrompt.Load() || h.reader.ActiveTurn.Load() {
+	activeTurn := h.reader.ActiveTurn.Load()
+	if !h.reader.IsAtMainPrompt.Load() && !activeTurn {
 		return nil
 	}
 	if h.slashMenuOpenAtomic.Load() {
-		draft, _ := h.reader.GetPromptDraft()
+		draft := h.currentSlashDraft()
 		ui.TerminalMu.Lock()
 		h.slashForced = false
 		if strings.HasPrefix(draft, "/") && draft != "/" {
@@ -669,16 +783,46 @@ func (h *ChatHistory) toggleCommandsButton() []byte {
 		h.redrawPromptSeparatorLocked()
 		ui.TerminalMu.Unlock()
 		if draft == "/" {
+			if activeTurn {
+				h.reader.ResetTypeAhead()
+				h.reader.RedrawTypeAhead()
+				return nil
+			}
 			h.reader.SetPendingLineReplace("")
 			return []byte(string(interceptor.PromptReplaceLineKey))
 		}
 		return nil
 	}
 
-	draft, _ := h.reader.GetPromptDraft()
+	draft := h.currentSlashDraft()
 	if draft == "" {
-		// Inject '/' into the empty prompt so the user immediately gets the live filterable menu.
-		return []byte("/")
+		if !activeTurn {
+			ui.TerminalMu.Lock()
+			h.prepareSlashMenuOpenLocked()
+			ui.TerminalMu.Unlock()
+			// Inject '/' into the empty prompt so the user immediately gets the live filterable menu.
+			return []byte("/")
+		}
+		extras := h.loadExtraTopSlashItems()
+		items, title := render.FilterSlashCommands("/", extras, h.dynamicSubcommands)
+		h.reader.SetTypeAhead("/")
+		ui.TerminalMu.Lock()
+		h.prepareSlashMenuOpenLocked()
+		h.slashDismissedQuery = ""
+		h.slashForced = false
+		h.slashItems = items
+		h.slashTitle = title
+		h.slashQuery = "/"
+		h.slashSelected = 0
+		h.slashScroll = 0
+		if len(items) > 0 {
+			h.setSlashMenuOpenLocked(true)
+			h.paintLocked()
+			h.redrawPromptSeparatorLocked()
+		}
+		ui.TerminalMu.Unlock()
+		h.reader.RedrawTypeAhead()
+		return nil
 	}
 	if strings.HasPrefix(draft, "/") && !strings.ContainsAny(draft, "\r\n") {
 		extras := h.loadExtraTopSlashItems()
@@ -687,6 +831,7 @@ func (h *ChatHistory) toggleCommandsButton() []byte {
 			items, title = render.FilterSlashCommands("/", extras, h.dynamicSubcommands)
 		}
 		ui.TerminalMu.Lock()
+		h.prepareSlashMenuOpenLocked()
 		h.slashDismissedQuery = ""
 		h.slashForced = false
 		h.slashItems = items
@@ -707,6 +852,7 @@ func (h *ChatHistory) toggleCommandsButton() []byte {
 	extras := h.loadExtraTopSlashItems()
 	items, title := render.FilterSlashCommands("/", extras, nil)
 	ui.TerminalMu.Lock()
+	h.prepareSlashMenuOpenLocked()
 	h.slashDismissedQuery = ""
 	h.slashForced = true
 	h.slashItems = items

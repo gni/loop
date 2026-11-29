@@ -234,6 +234,18 @@ func (ki *KeyInterceptorReader) ResetTypeAhead() {
 	ki.DraftMu.Unlock()
 }
 
+func (ki *KeyInterceptorReader) SetTypeAhead(text string) {
+	if ki == nil {
+		return
+	}
+	ki.DraftMu.Lock()
+	ki.resetTypeAheadLocked()
+	if text != "" {
+		ki.TypeAheadBuffer = []byte(text)
+	}
+	ki.DraftMu.Unlock()
+}
+
 func (ki *KeyInterceptorReader) resetTypeAheadLocked() {
 	ki.TypeAheadBuffer = nil
 	ki.TypeAheadPastes = nil

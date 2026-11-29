@@ -204,6 +204,8 @@ func (h *ChatHistory) BeginTurn() {
 	h.searchPending = false
 	h.searchScan = nil
 	h.searchRow = -1
+	wasSlashOpen := h.slashMenuOpen
+	needsPaint := h.needsPaint
 	h.slashForced = false
 	h.slashDismissedQuery = ""
 	h.slashItems = nil
@@ -213,13 +215,18 @@ func (h *ChatHistory) BeginTurn() {
 	h.slashScroll = 0
 	h.setSlashMenuOpenLocked(false)
 	defer ui.TerminalMu.Unlock()
-	if h.browsing {
-		h.top = h.buffer.Base()
-		h.browsing = false
-		h.pendingUp = 0
-		h.pendingHome = false
-		h.layoutScroll = 0
+	if h.browsing || wasSlashOpen || needsPaint {
+		if h.browsing {
+			h.top = h.buffer.Base()
+			h.browsing = false
+			h.pendingUp = 0
+			h.pendingHome = false
+			h.layoutScroll = 0
+		}
 		h.paintLocked()
+		if wasSlashOpen {
+			h.redrawPromptSeparatorLocked()
+		}
 	}
 	start := h.buffer.Base() + h.writer.PrintLineLocked() - 1
 	if h.writer.PendingLineFeedLocked() {

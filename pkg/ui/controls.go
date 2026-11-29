@@ -222,6 +222,9 @@ func ResetPromptAfterSubmit(w io.Writer, a *agent.Agent, ppWriter *PromptPreserv
 		}
 	} else {
 		fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K", height-2)
+		if !live.NativeScroll && history != nil {
+			history.PaintIfNeededToLocked(wrappedFrame)
+		}
 	}
 
 	state.StateMu.Lock()
