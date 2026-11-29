@@ -58,3 +58,12 @@ func MouseLeftClick(key []byte) (int, int, bool) {
 	}
 	return x, y, true
 }
+
+// MouseMotion returns the 1-based (x, y) coordinates for a pointer motion event.
+func MouseMotion(key []byte) (int, int, bool) {
+	btn, x, y, release, ok := ParseMouseEvent(key)
+	if !ok || release || btn&64 != 0 || btn&32 == 0 {
+		return 0, 0, false
+	}
+	return x, y, true
+}

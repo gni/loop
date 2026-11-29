@@ -225,10 +225,7 @@ func formatStatusBarLeftForBudget(state StatusBarState, theme style.UITheme, _ i
 
 func buildStatusBarBadges(state StatusBarState, theme style.UITheme, compact, hoverQueue bool) (badges []string, queueBadgeWidth int) {
 	if state.QueuedPromptsCount > 0 {
-		tag := fmt.Sprintf("[☰ queue:%d]", state.QueuedPromptsCount)
-		if compact {
-			tag = fmt.Sprintf("[☰ %d]", state.QueuedPromptsCount)
-		}
+		tag := fmt.Sprintf("[☰ %d]", state.QueuedPromptsCount)
 		queueStyle := style.NewStyle().Foreground(theme.Highlight).Bold(true)
 		if hoverQueue {
 			queueStyle = hoverButtonStyle(theme, theme.Highlight)
