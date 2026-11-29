@@ -615,11 +615,6 @@ func (p *PromptPreservingWriter) writeNativeScrollLocked(data []byte, origLen in
 
 	if p.restoreCursorToPrompt {
 		fmt.Fprintf(&buf, "\x1b[%d;%dH", p.getPromptRow(), p.promptCol)
-		if p.cursorHidden {
-			buf.WriteString(terminal.HideCursor)
-		} else {
-			buf.WriteString(terminal.ShowCursor)
-		}
 		p.cursorAtPrompt = true
 	} else {
 		fmt.Fprintf(&buf, "\x1b[%d;%dH", p.printLine, p.printCol)

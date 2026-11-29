@@ -144,9 +144,10 @@ func parseOverlayRow(line string) ([]overlayCell, bool) {
 }
 
 // DrawChatViewportOverlay updates only changed cells in place without clearing
-// lines beforehand, without resetting scroll margins, and with the cursor hidden
-// during the single atomic write. Cell-span diffing keeps consecutive frames
-// compact (< 4KB) so terminals never blink, tear, or show cursor jump flicker.
+// lines beforehand, without resetting scroll margins, and without toggling
+// cursor visibility (?25l/?25h) so the terminal's cursor blink cadence stays
+// independent of high-frequency animations. Cell-span diffing keeps consecutive
+// frames compact (< 4KB) inside a single Mode 2026 synchronized write.
 func DrawChatViewportOverlay(w io.Writer, rows, previous []string) {
 	if w == nil {
 		return
@@ -163,7 +164,6 @@ func DrawChatViewportOverlay(w io.Writer, rows, previous []string) {
 		if sync {
 			frame.WriteString(terminal.BeginSyncOutput)
 		}
-		frame.WriteString(terminal.HideCursor)
 		frame.WriteString("\x1b7")
 	}
 
@@ -254,7 +254,6 @@ func DrawChatViewportOverlay(w io.Writer, rows, previous []string) {
 		return
 	}
 	frame.WriteString("\x1b8")
-	frame.WriteString(terminal.ShowCursor)
 	if sync {
 		frame.WriteString(terminal.EndSyncOutput)
 	}

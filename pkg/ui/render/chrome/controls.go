@@ -97,7 +97,6 @@ func DrawConsoleControls(w io.Writer, options ConsoleControls) {
 		return
 	}
 
-	frame.WriteString(terminal.HideCursor)
 	if delta > 0 && oldBottom > delta {
 		if options.NativeScroll {
 			scrollNeeded := delta
@@ -186,9 +185,6 @@ func DrawConsoleControls(w io.Writer, options ConsoleControls) {
 		options.SetCursor(cursorRow, cursorCol)
 	}
 	fmt.Fprintf(&frame, "\x1b[%d;%dH", cursorRow, cursorCol)
-	if options.DrawPrompt {
-		frame.WriteString(terminal.ShowCursor)
-	}
 	if sync {
 		frame.WriteString(terminal.EndSyncOutput)
 	}
