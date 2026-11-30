@@ -86,8 +86,11 @@ func (e *TurnEngine) prepareToolCallPlan(
 
 	bodyStreamed := !isParallel && sr.DidStreamToolBody(idx)
 	// Tool calls have no dependency graph. After a failed prerequisite, defer
-	// remaining actions until the model has inspected the actual result.
-	if e.batchFailure != "" && !e.isBatchReadOnlyCall(tc) {
+	// remaining mutating actions until the model has inspected the actual
+	// result. Read-only inspections always continue; after a non-zero bash exit
+	// (not a failed file edit or user rejection), independent verification checks
+	// also continue so the model sees all diagnostics in one pass.
+	if e.batchFailure != "" && !e.isBatchReadOnlyCall(tc) && (e.batchFailureHard || !e.isBatchVerificationCall(tc)) {
 		plan.skipped, plan.dependencySkipped = true, true
 		plan.output = fmt.Sprintf("Not executed: earlier tool %s failed or reported syntax errors. Review its result, then issue any still-needed actions in a new turn. Read-only inspections may continue.", e.batchFailure)
 		return plan, false, false
@@ -206,4 +209,8 @@ func (e *TurnEngine) isBatchReadOnlyCall(tc db.ToolCall) bool {
 		return true
 	}
 	return tool.NormalizeName(tc.Function.Name) == "bash" && bashtool.IsReadOnlyArguments(tc.Function.Arguments)
+}
+
+func (e *TurnEngine) isBatchVerificationCall(tc db.ToolCall) bool {
+	return tool.NormalizeName(tc.Function.Name) == "bash" && bashtool.IsVerificationArguments(tc.Function.Arguments)
 }

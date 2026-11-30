@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"loop/pkg/domain/diagnostic"
@@ -18,6 +19,7 @@ import (
 
 type bashTool struct {
 	gate       chan struct{}
+	stateMu    sync.RWMutex
 	currentDir string
 	envVars    map[string]string
 	unsetVars  map[string]bool
@@ -119,45 +121,92 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 	}
 
 	args.Dir = domaintool.FirstNonEmpty(args.Dir, args.Cwd)
-
-	select {
-	case t.gate <- struct{}{}:
-		defer func() { <-t.gate }()
-	case <-ctx.Context().Done():
-		return "", fmt.Errorf("command cancelled before execution: %w", ctx.Context().Err())
+	normalized, isBgCmd := backgroundCommand(args.Command)
+	if args.Background != nil {
+		isBgCmd = *args.Background
 	}
-	if err := ctx.Context().Err(); err != nil {
-		return "", fmt.Errorf("command cancelled before execution: %w", err)
+	readOnlyConcurrent := !isBgCmd && IsReadOnlyCommand(args.Command)
+
+	if !readOnlyConcurrent {
+		select {
+		case t.gate <- struct{}{}:
+			defer func() { <-t.gate }()
+		case <-ctx.Context().Done():
+			return "", fmt.Errorf("command cancelled before execution: %w", ctx.Context().Err())
+		}
+		if err := ctx.Context().Err(); err != nil {
+			return "", fmt.Errorf("command cancelled before execution: %w", err)
+		}
 	}
 
 	workspaceRoot := ctx.GetWorkspaceRoot()
-	previousDir := t.currentDir
+	persistentBash := true
+	if cp, ok := ctx.(domaintool.PersistentShellSettings); ok {
+		persistentBash = cp.IsPersistentBashEnabled()
+	}
+
+	var (
+		previousDir       string
+		workDir           string
+		snapshotEnvVars   map[string]string
+		snapshotUnsetVars map[string]bool
+	)
+	if readOnlyConcurrent {
+		t.stateMu.RLock()
+		previousDir = t.currentDir
+		if persistentBash {
+			if len(t.envVars) > 0 {
+				snapshotEnvVars = make(map[string]string, len(t.envVars))
+				for k, v := range t.envVars {
+					snapshotEnvVars[k] = v
+				}
+			}
+			if len(t.unsetVars) > 0 {
+				snapshotUnsetVars = make(map[string]bool, len(t.unsetVars))
+				for k, v := range t.unsetVars {
+					snapshotUnsetVars[k] = v
+				}
+			}
+		} else {
+			previousDir = ""
+		}
+		t.stateMu.RUnlock()
+	} else {
+		t.stateMu.Lock()
+		previousDir = t.currentDir
+		if !persistentBash {
+			t.currentDir = ""
+			t.envVars = nil
+			t.unsetVars = nil
+		}
+		if len(t.envVars) > 0 {
+			snapshotEnvVars = make(map[string]string, len(t.envVars))
+			for k, v := range t.envVars {
+				snapshotEnvVars[k] = v
+			}
+		}
+		if len(t.unsetVars) > 0 {
+			snapshotUnsetVars = make(map[string]bool, len(t.unsetVars))
+			for k, v := range t.unsetVars {
+				snapshotUnsetVars[k] = v
+			}
+		}
+		t.stateMu.Unlock()
+	}
 	if previousDir == "" {
 		previousDir = workspaceRoot
 	}
 	defer func() {
+		t.stateMu.RLock()
 		currentDir := t.currentDir
+		t.stateMu.RUnlock()
 		if currentDir == "" {
 			currentDir = workspaceRoot
 		}
 		observed.WorkingDirectoryChanged = currentDir != previousDir
 	}()
 
-	persistentBash := true
-	if cp, ok := ctx.(domaintool.PersistentShellSettings); ok {
-		persistentBash = cp.IsPersistentBashEnabled()
-	}
-	if !persistentBash {
-		t.currentDir = ""
-		t.envVars = nil
-		t.unsetVars = nil
-	}
-
-	workDir := t.currentDir
-	if workDir == "" {
-		workDir = workspaceRoot
-	}
-
+	workDir = previousDir
 	if args.Dir != "" {
 		safeDir, err := ctx.SafePath(args.Dir)
 		if err != nil {
@@ -171,17 +220,17 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 		safeDir, safeErr := ctx.SafePath(workDir)
 		if info, err := os.Stat(safeDir); safeErr != nil || err != nil || !info.IsDir() {
 			workDir = workspaceRoot
-			t.currentDir = workspaceRoot
+			if !readOnlyConcurrent && persistentBash {
+				t.stateMu.Lock()
+				t.currentDir = workspaceRoot
+				t.stateMu.Unlock()
+			}
 		} else {
 			workDir = safeDir
 		}
 	}
 
 	observed.Directory = workDir
-	normalized, isBgCmd := backgroundCommand(args.Command)
-	if args.Background != nil {
-		isBgCmd = *args.Background
-	}
 
 	if isBgCmd {
 		var id string
@@ -191,15 +240,12 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 			var bgEnv map[string]string
 			var bgUnset []string
 			if persistentBash {
-				if len(t.envVars) > 0 {
-					bgEnv = make(map[string]string, len(t.envVars))
-					for k, v := range t.envVars {
-						bgEnv[k] = v
-					}
+				if len(snapshotEnvVars) > 0 {
+					bgEnv = snapshotEnvVars
 				}
-				if len(t.unsetVars) > 0 {
-					bgUnset = make([]string, 0, len(t.unsetVars))
-					for k := range t.unsetVars {
+				if len(snapshotUnsetVars) > 0 {
+					bgUnset = make([]string, 0, len(snapshotUnsetVars))
+					for k := range snapshotUnsetVars {
 						bgUnset = append(bgUnset, k)
 					}
 				}
@@ -215,7 +261,9 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 			return "", fmt.Errorf(domaintool.RuntimeMessage("task_spawn_failed", "failed to spawn background task: %w"), err)
 		}
 		if persistentBash {
+			t.stateMu.Lock()
 			t.currentDir = workDir
+			t.stateMu.Unlock()
 		}
 		observed.Outcome, observed.TaskID = evidence.Started, id
 		return domaintool.RuntimeMessagef("task_spawned", "Task spawned in background with ID: %s (command: %s). Monitor output with /status (or 'get_task_status') or stop with /stop (or 'stop_task'). Toggle live stream via Ctrl+O.", id, bgCmd), nil
@@ -238,7 +286,7 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 
 	wrappedCmd := args.Command
 	var shellCapture *shellStateCapture
-	if persistentBash && process.ResolveShell().IsBash {
+	if persistentBash && !readOnlyConcurrent && process.ResolveShell().IsBash {
 		var err error
 		wrappedCmd, shellCapture, err = captureShellState(args.Command)
 		if err != nil {
@@ -251,8 +299,8 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 	}
 	cmd := NewCommand(wrappedCmd)
 	cmd.Dir = workDir
-	if persistentBash && (len(t.envVars) > 0 || len(t.unsetVars) > 0) {
-		cmd.Env = applyPersistentEnv(cmd.Env, t.envVars, t.unsetVars)
+	if persistentBash && (len(snapshotEnvVars) > 0 || len(snapshotUnsetVars) > 0) {
+		cmd.Env = applyPersistentEnv(cmd.Env, snapshotEnvVars, snapshotUnsetVars)
 	}
 	if ep, ok := ctx.(domaintool.ExecutionEnvironment); ok {
 		for k, v := range ep.GetExecutionEnv() {
@@ -281,8 +329,10 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 	if err != nil {
 		return "", fmt.Errorf("failed to start command: %w", err)
 	}
-	if persistentBash {
+	if persistentBash && (!readOnlyConcurrent || args.Dir != "") {
+		t.stateMu.Lock()
 		t.currentDir = workDir
+		t.stateMu.Unlock()
 	}
 	observed.Outcome = evidence.Unknown
 	done := make(chan error, 1)
@@ -324,16 +374,20 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 	}
 
 	if shellCapture != nil && timeoutCtx.Err() == nil {
-		if extractedDir := shellCapture.ReadDir(ctx.Context()); extractedDir != "" {
+		extractedDir := shellCapture.ReadDir(ctx.Context())
+		capturedEnv, hasEnv := shellCapture.ReadEnv(ctx.Context())
+		t.stateMu.Lock()
+		if extractedDir != "" {
 			if safe, err := ctx.SafePath(extractedDir); err == nil {
 				if info, err := os.Stat(safe); err == nil && info.IsDir() {
 					t.currentDir = safe
 				}
 			}
 		}
-		if capturedEnv, ok := shellCapture.ReadEnv(ctx.Context()); ok {
+		if hasEnv {
 			t.updatePersistedEnv(beforeEnv, capturedEnv)
 		}
+		t.stateMu.Unlock()
 	}
 
 	combined := output

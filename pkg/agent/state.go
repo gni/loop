@@ -204,10 +204,20 @@ func (a *Agent) SetLastGenerationDuration(d time.Duration) {
 	a.stateMu.Unlock()
 }
 
+func (a *Agent) SetSuppressLiveWriter(suppressed bool) {
+	a.stateMu.Lock()
+	a.suppressLiveWriter = suppressed
+	a.stateMu.Unlock()
+}
+
 func (a *Agent) GetLiveWriter() io.Writer {
 	a.stateMu.Lock()
 	w := a.liveToolWriter
+	suppressed := a.suppressLiveWriter
 	a.stateMu.Unlock()
+	if suppressed {
+		return nil
+	}
 	if w != nil {
 		return w
 	}

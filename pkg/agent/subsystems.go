@@ -100,6 +100,7 @@ type turnRuntimeState struct {
 	sessionNameKnown        bool
 	sessionNameDirty        bool
 	liveToolWriter          io.Writer
+	suppressLiveWriter      bool
 	currentWriter           io.Writer
 	currentContext          context.Context
 	currentTheme            style.UITheme

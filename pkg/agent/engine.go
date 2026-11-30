@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"loop/pkg/agent/tool"
+	bashtool "loop/pkg/agent/tool/bash"
 	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/config"
 	"loop/pkg/db"
@@ -109,6 +110,7 @@ type TurnEngine struct {
 	consecutiveGuardRejections int
 	compactionNoOpAt           int
 	batchFailure               string
+	batchFailureHard           bool
 }
 
 func NewTurnEngine(a *Agent, policy EnginePolicy) *TurnEngine {
@@ -244,7 +246,10 @@ func (e *TurnEngine) canRunToolInParallel(tc db.ToolCall) bool {
 		return false
 	}
 	policy := e.agent.Registry.Policy(tc.Function.Name, tc.Function.Arguments)
-	return policy.ReadOnly && policy.Parallel
+	if policy.ReadOnly && policy.Parallel {
+		return true
+	}
+	return tool.NormalizeName(tc.Function.Name) == "bash" && bashtool.IsReadOnlyArguments(tc.Function.Arguments)
 }
 
 // parallelMutationTargets extracts canonical target paths for an edit or write
@@ -303,8 +308,21 @@ func (e *TurnEngine) parallelBatchEnd(calls []db.ToolCall, start int) int {
 		return start + 1
 	}
 	if e.canRunToolInParallel(calls[start]) {
+		batchBashDir := ""
+		if tool.NormalizeName(calls[start].Function.Name) == "bash" {
+			batchBashDir = bashtool.ExplicitDir(calls[start].Function.Arguments)
+		}
 		end := start + 1
 		for end < len(calls) && e.canRunToolInParallel(calls[end]) {
+			if tool.NormalizeName(calls[end].Function.Name) == "bash" {
+				nextDir := bashtool.ExplicitDir(calls[end].Function.Arguments)
+				if nextDir != "" {
+					if batchBashDir != "" && batchBashDir != nextDir {
+						break
+					}
+					batchBashDir = nextDir
+				}
+			}
 			end++
 		}
 		return end

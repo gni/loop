@@ -73,8 +73,11 @@ func (e *TurnEngine) prepareRejectedToolResult(idx int, tc db.ToolCall, output s
 	if !dependencySkipped {
 		e.guard.RecordPostExecution(tc.Function.Name, tc.Function.Arguments, output, fmt.Errorf("tool rejected: %s", output))
 		e.recordRejectedState(output)
-		if e.batchFailure == "" && !isBatchNonBlockingTool(tc.Function.Name) {
-			e.batchFailure = tc.Function.Name
+		if !isBatchNonBlockingTool(tc.Function.Name) {
+			if e.batchFailure == "" {
+				e.batchFailure = tc.Function.Name
+			}
+			e.batchFailureHard = true
 		}
 	}
 	if e.policy.ToolBatch != nil {
@@ -127,8 +130,13 @@ func (e *TurnEngine) prepareFinalizedToolResult(
 	rich tool.ToolResult,
 ) (db.Message, string) {
 	a := e.agent
-	if e.batchFailure == "" && !isBatchNonBlockingTool(tc.Function.Name) && (toolErr != nil || rich.Evidence.HasErrors()) {
-		e.batchFailure = tc.Function.Name
+	if !isBatchNonBlockingTool(tc.Function.Name) && (toolErr != nil || rich.Evidence.HasErrors()) {
+		if e.batchFailure == "" {
+			e.batchFailure = tc.Function.Name
+		}
+		if tool.NormalizeName(tc.Function.Name) != "bash" {
+			e.batchFailureHard = true
+		}
 	}
 	if rich.Evidence == nil {
 		outcome := evidence.Succeeded

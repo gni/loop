@@ -8,9 +8,42 @@ import (
 )
 
 // IsReadOnlyArguments reports whether a bash tool invocation is strictly a
-// single-line read-only inspection without backgrounding, directory mutation,
-// file redirection, command substitution, or mutating commands.
+// single-line read-only inspection without backgrounding, file redirection,
+// command substitution, or mutating commands. An explicit working directory
+// ("dir"/"cwd") is permitted for inspection calls.
 func IsReadOnlyArguments(arguments string) bool {
+	cmd, ok := parseForegroundCommand(arguments)
+	if !ok {
+		return false
+	}
+	return IsReadOnlyCommand(cmd)
+}
+
+// ExplicitDir returns the trimmed explicit working directory ("dir"/"cwd") from
+// bash tool arguments, or "" if none was specified.
+func ExplicitDir(arguments string) string {
+	var args struct {
+		Dir string `json:"dir"`
+		Cwd string `json:"cwd"`
+	}
+	if err := domaintool.ParseToolArguments(arguments, &args, nil); err != nil {
+		return ""
+	}
+	return strings.TrimSpace(domaintool.FirstNonEmpty(args.Dir, args.Cwd))
+}
+
+// IsVerificationArguments reports whether a bash tool invocation runs only
+// read-only inspections and non-mutating test/lint/typecheck verification
+// commands (without --fix/--write flags, redirects, subshells, or backgrounding).
+func IsVerificationArguments(arguments string) bool {
+	cmd, ok := parseForegroundCommand(arguments)
+	if !ok {
+		return false
+	}
+	return IsVerificationCommand(cmd)
+}
+
+func parseForegroundCommand(arguments string) (string, bool) {
 	var args struct {
 		Command    string `json:"command"`
 		Cmd        string `json:"cmd"`
@@ -20,19 +53,36 @@ func IsReadOnlyArguments(arguments string) bool {
 		Background *bool  `json:"background"`
 	}
 	if err := domaintool.ParseToolArguments(arguments, &args, func(s string) { args.Command = s }); err != nil {
-		return false
+		return "", false
 	}
 	if args.Background != nil && *args.Background {
-		return false
-	}
-	if strings.TrimSpace(domaintool.FirstNonEmpty(args.Dir, args.Cwd)) != "" {
-		return false
+		return "", false
 	}
 	cmd := domaintool.FirstNonEmpty(args.Command, args.Cmd, args.Arguments)
 	if _, bg := backgroundCommand(cmd); bg {
+		return "", false
+	}
+	return cmd, true
+}
+
+// IsVerificationCommand conservatively classifies simple single-line shell
+// commands consisting exclusively of read-only inspections and non-mutating
+// verification checks (tests, linters, typecheckers).
+func IsVerificationCommand(command string) bool {
+	trimmed := strings.TrimSpace(command)
+	if trimmed == "" || strings.ContainsAny(trimmed, "\r\n") {
 		return false
 	}
-	return IsReadOnlyCommand(cmd)
+	segments, ok := splitReadOnlyShellSegments(trimmed)
+	if !ok || len(segments) == 0 {
+		return false
+	}
+	for _, seg := range segments {
+		if !isReadOnlySimpleCommand(seg) && !isVerificationSimpleCommand(seg) {
+			return false
+		}
+	}
+	return true
 }
 
 // IsReadOnlyCommand conservatively classifies simple single-line shell
@@ -758,4 +808,123 @@ func isReadOnlyGit(args []string) bool {
 	default:
 		return false
 	}
+}
+
+func isVerificationSimpleCommand(args []string) bool {
+	for len(args) > 0 && isSafeReadOnlyEnvAssignment(args[0]) {
+		args = args[1:]
+	}
+	if len(args) == 0 {
+		return false
+	}
+	base := filepath.Base(args[0])
+	rest := args[1:]
+	switch base {
+	case "pytest", "mypy", "pyright", "flake8", "jest":
+		return !hasMutatingCheckFlag(rest)
+	case "python", "python3":
+		if len(rest) >= 2 && rest[0] == "-m" {
+			switch rest[1] {
+			case "pytest", "unittest", "mypy", "pyright", "flake8":
+				return !hasMutatingCheckFlag(rest[2:])
+			case "ruff":
+				return len(rest) >= 3 && rest[2] == "check" && !hasMutatingCheckFlag(rest[3:])
+			}
+		}
+		return false
+	case "ruff":
+		return len(rest) >= 1 && rest[0] == "check" && !hasMutatingCheckFlag(rest[1:])
+	case "go":
+		return len(rest) >= 1 && (rest[0] == "test" || rest[0] == "vet") && !hasMutatingCheckFlag(rest[1:])
+	case "gofmt":
+		hasList := false
+		for _, a := range rest {
+			if a == "-w" || (strings.HasPrefix(a, "-") && !strings.HasPrefix(a, "--") && strings.ContainsRune(a[1:], 'w')) {
+				return false
+			}
+			if a == "-l" || a == "-d" {
+				hasList = true
+			}
+		}
+		return hasList
+	case "cargo":
+		if len(rest) == 0 {
+			return false
+		}
+		switch rest[0] {
+		case "check", "test":
+			return !hasMutatingCheckFlag(rest[1:])
+		case "clippy":
+			return !hasMutatingCheckFlag(rest[1:])
+		}
+		return false
+	case "tsc":
+		hasNoEmit := false
+		for _, a := range rest {
+			if a == "--noEmit" {
+				hasNoEmit = true
+			}
+		}
+		return hasNoEmit
+	case "eslint":
+		return !hasMutatingCheckFlag(rest)
+	case "biome":
+		return len(rest) >= 1 && rest[0] == "check" && !hasMutatingCheckFlag(rest[1:])
+	case "prettier":
+		hasCheck := false
+		for _, a := range rest {
+			if a == "--write" || a == "-w" {
+				return false
+			}
+			if a == "--check" || a == "-c" || a == "--list-different" {
+				hasCheck = true
+			}
+		}
+		return hasCheck
+	case "vitest":
+		for _, a := range rest {
+			if a == "run" || a == "--run" {
+				return !hasMutatingCheckFlag(rest)
+			}
+		}
+		return false
+	case "npx":
+		if len(rest) == 0 {
+			return false
+		}
+		return isVerificationSimpleCommand(rest)
+	case "npm", "pnpm", "yarn", "bun":
+		if len(rest) == 0 {
+			return false
+		}
+		if rest[0] == "test" {
+			return !hasMutatingCheckFlag(rest[1:])
+		}
+		if rest[0] == "run" && len(rest) >= 2 {
+			script := strings.ToLower(rest[1])
+			if script == "test" || script == "lint" || script == "typecheck" || script == "check" ||
+				strings.HasSuffix(script, ":check") || strings.HasSuffix(script, "-check") {
+				return !hasMutatingCheckFlag(rest[2:])
+			}
+		}
+		return false
+	default:
+		return false
+	}
+}
+
+func hasMutatingCheckFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		switch a {
+		case "--fix", "--fix-dry-run", "--write", "--apply", "--apply-unsafe", "--unsafe-fixes", "-u", "--updateSnapshot", "--update-snapshots":
+			return true
+		}
+		if strings.HasPrefix(a, "--output") || strings.HasPrefix(a, "-o=") || a == "-o" {
+			return true
+		}
+	}
+	return false
 }

@@ -30,7 +30,11 @@ func (e *TurnEngine) ExecuteToolCalls(
 		return false, false
 	}
 	e.batchFailure = ""
-	defer func() { e.batchFailure = "" }()
+	e.batchFailureHard = false
+	defer func() {
+		e.batchFailure = ""
+		e.batchFailureHard = false
+	}()
 	defer func() {
 		if marker, ok := sr.(PendingWritePresenter); ok {
 			marker.MarkPendingWriteResults("Not executed")
@@ -176,6 +180,8 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 	// Parallel workers never stream live stdout directly to the terminal; clear
 	// the shared flag once on the foreground goroutine before spawning workers.
 	a.SetLiveBodyStreamed(false)
+	a.SetSuppressLiveWriter(true)
+	defer a.SetSuppressLiveWriter(false)
 	if loader != nil {
 		loader.ShowDots()
 	}
