@@ -177,14 +177,14 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 					fmt.Fprintln(w, trimRenderedToolBody(body))
 				}
 			}
-			renderWriteSummary(w, theme, toolName, argsJSON, output)
+			renderWriteSummary(w, theme, toolName, argsJSON, output, !collapse)
 			return
 		}
 		if (IsWriteLikeTool(toolName) || IsCommandLikeTool(toolName)) && bodyWasStreamed {
 			return
 		}
 		if IsWriteLikeTool(toolName) {
-			renderWriteSummary(w, theme, toolName, argsJSON, output)
+			renderWriteSummary(w, theme, toolName, argsJSON, output, !collapse)
 		}
 		if toolName == "get_task_status" || toolName == "stop_task" {
 			renderTaskSummary(w, theme, toolName, argsJSON, output, collapse)
@@ -392,7 +392,7 @@ func displayTargetPath(target string) string {
 	return target
 }
 
-func renderWriteSummary(w io.Writer, theme style.UITheme, toolName string, argsJSON string, output string) {
+func renderWriteSummary(w io.Writer, theme style.UITheme, toolName string, argsJSON string, output string, showPath bool) {
 	toolName = domaintool.NormalizeName(toolName)
 	target := ExtractToolTarget(toolName, argsJSON)
 	sizeBytes := int64(-1)
@@ -425,6 +425,12 @@ func renderWriteSummary(w io.Writer, theme style.UITheme, toolName string, argsJ
 	pathStyle := style.NewStyle().Foreground(theme.Text)
 	if sizeBytes >= 0 {
 		sizeStyle := style.NewStyle().Foreground(theme.TextMuted)
+		// Omit the repeated path when no file body sits between the header and
+		// summary (empty 0-byte writes or collapsed mode).
+		if !showPath || sizeBytes == 0 {
+			fmt.Fprintf(w, "%s%s\n", branchStyle, sizeStyle.Render(fmt.Sprintf("(%d bytes)", sizeBytes)))
+			return
+		}
 		fmt.Fprintf(w, "%s%s %s\n", branchStyle,
 			pathStyle.Render(displayPath), sizeStyle.Render(fmt.Sprintf("(%d bytes)", sizeBytes)))
 		return

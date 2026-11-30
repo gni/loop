@@ -852,7 +852,7 @@ func (sr *StreamRenderer) endLiveCallLocked(index int, view *liveCallView) {
 		fmt.Fprint(sr.w, "\n")
 		view.endsWithNewline = true
 	}
-	if view.name != "write" && (view.name != "edit" || view.bytes == 0) {
+	if (view.name != "write" && view.name != "edit") || view.bytes == 0 {
 		return
 	}
 	if sr.writeResultLines == nil {

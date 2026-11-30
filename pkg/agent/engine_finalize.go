@@ -269,6 +269,10 @@ func (e *TurnEngine) finalizeToolCall(
 			lineChanges = msg.Evidence.LineChanges
 		}
 		livePreviewed := sr.DidStreamToolBody(idx)
+		hasPendingRow := false
+		if pending, ok := sr.(interface{ HasPendingWriteResult(int) bool }); ok {
+			hasPendingRow = pending.HasPendingWriteResult(idx)
+		}
 		bodyStreamed := livePreviewed || (preserveEditOutput && a.DidStreamLiveBody())
 		// The proposed edit was streamed as +/- lines. Render the verified
 		// one-line result beside that preview, not a duplicate full diff.
@@ -278,7 +282,7 @@ func (e *TurnEngine) finalizeToolCall(
 			bodyStreamed = false
 		}
 		resultHandled := false
-		if livePreviewed && (tc.Function.Name == "write" || tc.Function.Name == "edit") {
+		if (livePreviewed || hasPendingRow) && (tc.Function.Name == "write" || tc.Function.Name == "edit") {
 			if toolErr != nil {
 				if replacer, ok := sr.(WriteResultPresenter); ok {
 					_ = replacer.TryCompleteWriteResult(idx, "⎿  Error (details below)")
