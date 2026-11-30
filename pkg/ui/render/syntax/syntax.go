@@ -2,10 +2,12 @@ package syntax
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"io"
 	"path/filepath"
 	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/alecthomas/chroma/v3"
 	"github.com/alecthomas/chroma/v3/formatters"
@@ -15,10 +17,70 @@ import (
 	"loop/pkg/ui/style"
 )
 
+const (
+	highlightCacheMaxEntries   = 64
+	highlightCacheMaxBytes     = 8 << 20 // 8 MiB total cached highlighted output
+	highlightCacheMaxItemBytes = 2 << 20 // skip caching single outputs > 2 MiB
+	analyseSampleMaxBytes      = 4096
+)
+
+type highlightCacheKey struct {
+	formatter   string
+	chromaStyle string
+	lang        string
+	sourceLen   int
+	sourceHash  [sha256.Size]byte
+}
+
+type highlightCacheStore struct {
+	mu      sync.Mutex
+	entries map[highlightCacheKey]string
+	order   []highlightCacheKey
+	bytes   int
+}
+
+func (c *highlightCacheStore) get(key highlightCacheKey) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		return "", false
+	}
+	v, ok := c.entries[key]
+	return v, ok
+}
+
+func (c *highlightCacheStore) put(key highlightCacheKey, value string) {
+	if len(value) > highlightCacheMaxItemBytes {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[highlightCacheKey]string, highlightCacheMaxEntries)
+	}
+	if prev, exists := c.entries[key]; exists {
+		c.bytes += len(value) - len(prev)
+		c.entries[key] = value
+		return
+	}
+	for len(c.order) > 0 && (len(c.entries) >= highlightCacheMaxEntries || c.bytes+len(value) > highlightCacheMaxBytes) {
+		oldest := c.order[0]
+		c.order = c.order[1:]
+		if oldVal, ok := c.entries[oldest]; ok {
+			c.bytes -= len(oldVal)
+			delete(c.entries, oldest)
+		}
+	}
+	c.entries[key] = value
+	c.order = append(c.order, key)
+	c.bytes += len(value)
+}
+
 var (
 	lexerNameCache sync.Map // string -> string (resolved Chroma lexer name)
 	lexerObjCache  sync.Map // string -> chroma.Lexer (coalesced)
 	styleObjCache  sync.Map // string -> *chroma.Style
+	highlightCache highlightCacheStore
 )
 
 func cachedLexerByName(lang string) chroma.Lexer {
@@ -101,7 +163,15 @@ func ResolveSyntaxLanguage(name, source string) string {
 	// Source-only detection is a fallback for filenames unknown to Chroma.
 	// Small fragments are often ambiguous, especially during streaming.
 	if len(source) >= 80 {
-		if lexer := lexers.Analyse(source); lexer != nil && lexer != lexers.Fallback {
+		sample := source
+		if len(sample) > analyseSampleMaxBytes {
+			cut := analyseSampleMaxBytes
+			for cut > 0 && !utf8.RuneStart(sample[cut]) {
+				cut--
+			}
+			sample = sample[:cut]
+		}
+		if lexer := lexers.Analyse(sample); lexer != nil && lexer != lexers.Fallback {
 			return lexer.Config().Name
 		}
 	}
@@ -115,6 +185,21 @@ func Highlight(w io.Writer, source, lang, chromaStyle string) error {
 	if formatterName == "" {
 		_, err := io.WriteString(w, source)
 		return err
+	}
+	var cacheKey highlightCacheKey
+	useCache := len(source) >= 256
+	if useCache {
+		cacheKey = highlightCacheKey{
+			formatter:   formatterName,
+			chromaStyle: chromaStyle,
+			lang:        lang,
+			sourceLen:   len(source),
+			sourceHash:  sha256.Sum256([]byte(source)),
+		}
+		if cached, ok := highlightCache.get(cacheKey); ok {
+			_, err := io.WriteString(w, cached)
+			return err
+		}
 	}
 	lexer := cachedLexerByName(lang)
 	st := cachedChromaStyle(chromaStyle)
@@ -140,6 +225,9 @@ func Highlight(w io.Writer, source, lang, chromaStyle string) error {
 		if err := formatter.Format(&buf, st, iter); err != nil {
 			lastErr = err
 			continue
+		}
+		if useCache {
+			highlightCache.put(cacheKey, buf.String())
 		}
 		_, err = w.Write(buf.Bytes())
 		return err

@@ -104,10 +104,6 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 	state.StateMu.Lock()
 	oldOffset := state.PasteLinesOffset
 	queueHovered := state.HoverTarget == render.HoverQueueBadge && !live.NativeScroll
-	savedStats := state.LastStatsText
-	if state.ActivityStatsText != "" {
-		savedStats = state.ActivityStatsText
-	}
 	hint := state.PromptHint
 	state.StateMu.Unlock()
 
@@ -162,7 +158,7 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 		DrawFooter: func(dest io.Writer) {
 			DrawStatusBarLocked(dest, activeTheme)
 			DrawStaticPromptSeparatorLocked(dest, live.ShowThinking, live.ReasoningEffort, activeTheme)
-			DrawStaticStatsLineLocked(dest, activeTheme, "", savedStats)
+			RedrawCurrentStatsLineLocked(dest, activeTheme)
 		},
 		PaintViewport: func(dest io.Writer) {
 			if history != nil {
@@ -209,13 +205,7 @@ func ResetPromptAfterSubmit(w io.Writer, a *agent.Agent, ppWriter *PromptPreserv
 		} else {
 			frame.WriteString(terminal.ResetScrollRegion)
 		}
-		state.StateMu.Lock()
-		savedStats := state.LastStatsText
-		if state.ActivityStatsText != "" {
-			savedStats = state.ActivityStatsText
-		}
-		state.StateMu.Unlock()
-		DrawStaticStatsLineLocked(wrappedFrame, theme, "", savedStats)
+		RedrawCurrentStatsLineLocked(wrappedFrame, theme)
 		DrawStaticPromptSeparatorLocked(wrappedFrame, live.ShowThinking, live.ReasoningEffort, theme)
 		if !live.NativeScroll && history != nil {
 			history.PaintIfNeededToLocked(wrappedFrame)

@@ -80,6 +80,8 @@ func executeREPLTurn(
 	}
 	ui.GetUI().StateMu.Lock()
 	ui.GetUI().LastStatsText = ""
+	ui.GetUI().LiveSpinnerFrame = ""
+	ui.GetUI().LiveStatsText = ""
 	ui.GetUI().StateMu.Unlock()
 	if active := mam.CurrentActiveAgent(); active != nil {
 		stopTabTitle := ui.StartRunningTabTitle(os.Stderr, a, currentSessionID, active.Name, line)

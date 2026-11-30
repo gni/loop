@@ -72,6 +72,8 @@ type AgentUIImpl struct {
 	CollapseResults      bool
 	LastStatsText        string
 	ActivityStatsText    string
+	LiveSpinnerFrame     string
+	LiveStatsText        string
 	LastStatusBarText    string
 	PromptHint           string
 	ActiveThemeName      string
@@ -521,16 +523,34 @@ func (ui *AgentUIImpl) DrawStatsLine(w io.Writer, theme style.UITheme, spinnerFr
 	DrawStaticStatsLine(w, theme, spinnerFrame, statsText)
 }
 
+// CurrentStatsLine returns the active stats-row spinner frame and text without
+// mutating saved turn stats. Priority: scoped activity banner (e.g. nostop eco
+// pause) > live spinner/elapsed frame > last completed turn stats.
+func (ui *AgentUIImpl) CurrentStatsLine() (spinnerFrame, text string) {
+	ui.StateMu.Lock()
+	defer ui.StateMu.Unlock()
+	return ui.currentStatsLineLocked()
+}
+
+func (ui *AgentUIImpl) currentStatsLineLocked() (spinnerFrame, text string) {
+	if ui.ActivityStatsText != "" {
+		return "", ui.ActivityStatsText
+	}
+	if ui.LiveSpinnerFrame != "" || ui.LiveStatsText != "" {
+		return ui.LiveSpinnerFrame, ui.LiveStatsText
+	}
+	return "", ui.LastStatsText
+}
+
 // DrawActivityStatsLine scopes a temporary activity label independently of the
-// last completed turn. Clearing it restores the saved status on every redraw.
+// last completed turn. Clearing it restores the active or saved status on redraw.
 func (ui *AgentUIImpl) DrawActivityStatsLine(w io.Writer, theme style.UITheme, text string) {
 	TerminalMu.Lock()
 	defer TerminalMu.Unlock()
 	ui.StateMu.Lock()
 	ui.ActivityStatsText = text
-	saved := ui.LastStatsText
 	ui.StateMu.Unlock()
-	DrawStaticStatsLineLocked(w, theme, "", saved)
+	RedrawCurrentStatsLineLocked(w, theme)
 }
 
 func (ui *AgentUIImpl) AskForApproval(w io.Writer, theme style.UITheme, allowSession bool) (bool, bool) {

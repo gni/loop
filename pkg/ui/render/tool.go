@@ -220,7 +220,7 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 		if toolName == "ask_user" {
 			body = askUserSelectionSummary(body)
 		}
-		if !isBashTool || bashSyntaxColor {
+		if (!collapse || (!isBashTool && !isCodeContentTool(toolName))) && (!isBashTool || bashSyntaxColor) {
 			trimmedBody := strings.TrimSpace(body)
 			if (strings.HasPrefix(trimmedBody, "{") && strings.HasSuffix(trimmedBody, "}")) || (strings.HasPrefix(trimmedBody, "[") && strings.HasSuffix(trimmedBody, "]")) {
 				var temp any
@@ -235,6 +235,31 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 					}
 				}
 			}
+		}
+		if collapse {
+			body = strings.TrimRight(body, "\r\n")
+			lineCount := 0
+			if body != "" {
+				lineCount = strings.Count(body, "\n") + 1
+			}
+			if exitFooter == "[Command exit code: 0]" && lineCount > 0 {
+				exitFooter = ""
+			}
+			totalLines := lineCount
+			if exitFooter != "" {
+				if totalLines > 0 {
+					totalLines += 2
+				} else {
+					totalLines = 1
+				}
+			}
+			if totalLines > 0 {
+				RenderCollapsedNotice(w, totalLines, theme)
+			}
+			if IsEditLikeTool(toolName) {
+				renderEditSummary(w, theme, toolName, argsJSON, output, lineChanges)
+			}
+			return
 		}
 		if toolName == "grep" && !strings.Contains(body, "\x1b[") {
 			body = syntax.HighlightGrepBody(body, theme)
@@ -265,41 +290,29 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 		// Keep the footer for silent commands (no stdout) and non-zero exits.
 		exitFooter = ""
 	}
-	totalLines := len(lines)
-	if exitFooter != "" {
-		if totalLines > 0 {
-			totalLines += 2
-		} else {
-			totalLines = 1
-		}
-	}
 
-	if collapse && !isError && totalLines > 0 {
-		RenderCollapsedNotice(w, totalLines, theme)
-	} else {
-		bodyStyle := style.NewStyle().Foreground(theme.Text)
-		isDiffTool := IsEditLikeTool(toolName)
-		for _, line := range lines {
-			if isDiffTool {
-				if styled, ok := styleDiffOutputLine(line, theme); ok {
-					fmt.Fprintln(w, styled)
-					continue
-				}
-			}
-			if strings.Contains(line, "\x1b[") {
-				fmt.Fprintln(w, line)
-			} else {
-				fmt.Fprintln(w, bodyStyle.Render(line))
+	bodyStyle := style.NewStyle().Foreground(theme.Text)
+	isDiffTool := IsEditLikeTool(toolName)
+	for _, line := range lines {
+		if isDiffTool {
+			if styled, ok := styleDiffOutputLine(line, theme); ok {
+				fmt.Fprintln(w, styled)
+				continue
 			}
 		}
-		if exitFooter != "" {
-			if len(lines) > 0 {
-				fmt.Fprintln(w)
-			}
-			fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Render(exitFooter))
+		if strings.Contains(line, "\x1b[") {
+			fmt.Fprintln(w, line)
+		} else {
+			fmt.Fprintln(w, bodyStyle.Render(line))
 		}
 	}
-	if !isError && IsEditLikeTool(toolName) {
+	if exitFooter != "" {
+		if len(lines) > 0 {
+			fmt.Fprintln(w)
+		}
+		fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Render(exitFooter))
+	}
+	if IsEditLikeTool(toolName) {
 		renderEditSummary(w, theme, toolName, argsJSON, output, lineChanges)
 	}
 }

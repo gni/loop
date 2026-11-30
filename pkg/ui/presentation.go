@@ -70,17 +70,56 @@ func DrawStaticStatsLineLocked(w io.Writer, theme UITheme, spinnerFrame string, 
 	ui := getUI()
 	inAlt := terminal.Default().InAltScreen()
 	ui.StateMu.Lock()
-	if spinnerFrame == "" && statsText != "" {
-		clean := style.StripAnsi(statsText)
-		if !strings.HasPrefix(clean, "(") || strings.Contains(clean, "out •") || strings.Contains(clean, "out ·") {
-			ui.LastStatsText = statsText
+	if spinnerFrame != "" {
+		ui.LiveSpinnerFrame = spinnerFrame
+		ui.LiveStatsText = statsText
+	} else {
+		ui.LiveSpinnerFrame = ""
+		ui.LiveStatsText = ""
+		if statsText != "" && ui.ActivityStatsText == "" {
+			clean := style.StripAnsi(statsText)
+			if !strings.HasPrefix(clean, "(") || strings.Contains(clean, "out •") || strings.Contains(clean, "out ·") {
+				ui.LastStatsText = statsText
+			}
 		}
 	}
 	blocked := !ui.Enabled || ui.InApprovalPrompt || ui.InInteractiveMenu || inAlt
 	textToDraw := statsText
 	if ui.ActivityStatsText != "" {
+		spinnerFrame = ""
 		textToDraw = ui.ActivityStatsText
 	}
+	pasteLinesOffset := ui.PasteLinesOffset
+	history := ui.ChatHistory
+	ui.StateMu.Unlock()
+	if blocked {
+		return
+	}
+
+	height := getWriterHeight(w)
+	if height <= 0 {
+		_, h := GetTerminalSize()
+		height = h
+	}
+
+	if history != nil {
+		if drawnHint := history.DrawnHintLocked(); drawnHint != "" {
+			textToDraw = drawnHint
+			spinnerFrame = ""
+		}
+	}
+	render.DrawStaticStatsLine(agent.UnwrapWriter(w), theme, spinnerFrame, textToDraw, height, pasteLinesOffset)
+}
+
+// RedrawCurrentStatsLineLocked repaints whichever stats line is currently
+// active (activity banner, live spinner/elapsed timer, or saved turn stats)
+// without overwriting LastStatsText or dropping the active spinner frame.
+func RedrawCurrentStatsLineLocked(w io.Writer, theme UITheme) {
+	ui := getUI()
+	inAlt := terminal.Default().InAltScreen()
+	ui.StateMu.Lock()
+	blocked := !ui.Enabled || ui.InApprovalPrompt || ui.InInteractiveMenu || inAlt
+	spinnerFrame, textToDraw := ui.currentStatsLineLocked()
 	pasteLinesOffset := ui.PasteLinesOffset
 	history := ui.ChatHistory
 	ui.StateMu.Unlock()

@@ -372,14 +372,9 @@ func (h *ChatHistory) onNativeBeforeWriteLocked() {
 				theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 				_, height := ui.GetTerminalSize()
 				state := ui.GetUI()
-				state.StateMu.Lock()
-				saved := state.LastStatsText
-				if state.ActivityStatsText != "" {
-					saved = state.ActivityStatsText
-				}
-				pasteOffset := state.PasteLinesOffset
-				state.StateMu.Unlock()
-				render.DrawStaticStatsLine(h.reader.W, theme, "", saved, height, pasteOffset)
+				spinnerFrame, saved := state.CurrentStatsLine()
+				pasteOffset := state.GetPasteLinesOffset()
+				render.DrawStaticStatsLine(h.reader.W, theme, spinnerFrame, saved, height, pasteOffset)
 			}
 		}
 	}
@@ -452,14 +447,8 @@ func (h *ChatHistory) paintNativeOverlayToLocked(dest io.Writer) {
 		if hint != "" {
 			render.DrawStaticStatsLine(dest, theme, "", hint, height, pasteOffset)
 		} else {
-			state := ui.GetUI()
-			state.StateMu.Lock()
-			saved := state.LastStatsText
-			if state.ActivityStatsText != "" {
-				saved = state.ActivityStatsText
-			}
-			state.StateMu.Unlock()
-			render.DrawStaticStatsLine(dest, theme, "", saved, height, pasteOffset)
+			spinnerFrame, saved := ui.GetUI().CurrentStatsLine()
+			render.DrawStaticStatsLine(dest, theme, spinnerFrame, saved, height, pasteOffset)
 		}
 	}
 }
@@ -541,14 +530,8 @@ func (h *ChatHistory) paintToLocked(dest io.Writer) {
 	}
 	fallbackStats := ""
 	if hint == "" {
-		state := ui.GetUI()
-		state.StateMu.Lock()
-		stats := state.LastStatsText
-		if state.ActivityStatsText != "" {
-			stats = state.ActivityStatsText
-		}
-		state.StateMu.Unlock()
-		fallbackStats = render.FormatStaticStatsContent("", stats, theme)
+		spinnerFrame, stats := ui.GetUI().CurrentStatsLine()
+		fallbackStats = render.FormatStaticStatsContent(spinnerFrame, stats, theme)
 	}
 	render.DrawChatViewportAtomic(dest, rows, h.drawn, hint, h.drawnHint, fallbackStats)
 	h.drawn = rows
