@@ -366,6 +366,19 @@ func resolveAbsTargetPath(target string) string {
 	return target
 }
 
+func displayTargetPath(target string) string {
+	target = strings.TrimSpace(target)
+	if target == "" || !filepath.IsAbs(target) {
+		return target
+	}
+	if cwd, err := os.Getwd(); err == nil {
+		if rel, err := filepath.Rel(cwd, target); err == nil && rel != "." && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			return rel
+		}
+	}
+	return target
+}
+
 func renderWriteSummary(w io.Writer, theme style.UITheme, toolName string, argsJSON string, output string) {
 	toolName = domaintool.NormalizeName(toolName)
 	target := ExtractToolTarget(toolName, argsJSON)
@@ -385,8 +398,9 @@ func renderWriteSummary(w io.Writer, theme style.UITheme, toolName string, argsJ
 		return
 	}
 
-	absPath := resolveAbsTargetPath(target)
+	displayPath := displayTargetPath(target)
 	if sizeBytes < 0 {
+		absPath := resolveAbsTargetPath(target)
 		if fi, err := os.Stat(absPath); err == nil && fi.Mode().IsRegular() {
 			sizeBytes = fi.Size()
 		} else if contents, ok := filetool.ExtractFileContent(argsJSON); ok {
@@ -399,10 +413,10 @@ func renderWriteSummary(w io.Writer, theme style.UITheme, toolName string, argsJ
 	if sizeBytes >= 0 {
 		sizeStyle := style.NewStyle().Foreground(theme.TextMuted)
 		fmt.Fprintf(w, "%s%s %s\n", branchStyle,
-			pathStyle.Render(absPath), sizeStyle.Render(fmt.Sprintf("(%d bytes)", sizeBytes)))
+			pathStyle.Render(displayPath), sizeStyle.Render(fmt.Sprintf("(%d bytes)", sizeBytes)))
 		return
 	}
-	fmt.Fprintf(w, "%s%s\n", branchStyle, pathStyle.Render(absPath))
+	fmt.Fprintf(w, "%s%s\n", branchStyle, pathStyle.Render(displayPath))
 }
 
 // CountDiffLines counts the number of added and deleted lines from diff output.
@@ -439,6 +453,59 @@ func CountDiffLines(diffText string) (added int, deleted int) {
 	return added, deleted
 }
 
+// CountDiffChanges computes modified, added, and deleted line counts from diff output.
+func CountDiffChanges(diffText string) evidence.LineChanges {
+	var stats evidence.LineChanges
+	var delCount, insCount int
+	flush := func() {
+		if delCount == 0 && insCount == 0 {
+			return
+		}
+		modified := min(delCount, insCount)
+		stats.Modified += modified
+		stats.Added += insCount - modified
+		stats.Deleted += delCount - modified
+		delCount, insCount = 0, 0
+	}
+	for rawLine := range strings.SplitSeq(diffText, "\n") {
+		trimmed := strings.TrimSpace(style.StripAnsi(rawLine))
+		if trimmed == `\ No newline at end of file` {
+			continue
+		}
+		if trimmed == "" || trimmed == "..." {
+			flush()
+			continue
+		}
+		if strings.Contains(rawLine, "\x1b[32m") {
+			insCount++
+			continue
+		}
+		if strings.Contains(rawLine, "\x1b[31m") {
+			delCount++
+			continue
+		}
+		if fields := strings.Fields(trimmed); len(fields) >= 2 {
+			switch fields[1] {
+			case "+":
+				insCount++
+				continue
+			case "-":
+				delCount++
+				continue
+			}
+		}
+		if strings.HasPrefix(trimmed, "+") && !strings.HasPrefix(trimmed, "+++") {
+			insCount++
+		} else if strings.HasPrefix(trimmed, "-") && !strings.HasPrefix(trimmed, "---") {
+			delCount++
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return stats
+}
+
 // FormatDiffStats colors added and deleted line counts independently.
 func FormatDiffStats(added, deleted int, theme style.UITheme) string {
 	addedStyle := style.NewStyle().Foreground(theme.Success)
@@ -449,31 +516,36 @@ func FormatDiffStats(added, deleted int, theme style.UITheme) string {
 	)
 }
 
+// FormatDiffLineChanges colors modified (warning/orange), added (success/green),
+// and deleted (error/red) line counts independently.
+func FormatDiffLineChanges(stats evidence.LineChanges, theme style.UITheme) string {
+	modifiedStyle := style.NewStyle().Foreground(theme.Warning)
+	addedStyle := style.NewStyle().Foreground(theme.Success)
+	deletedStyle := style.NewStyle().Foreground(theme.Error)
+	return fmt.Sprintf("%s %s %s",
+		modifiedStyle.Render(fmt.Sprintf("~%d", stats.Modified)),
+		addedStyle.Render(fmt.Sprintf("+%d", stats.Added)),
+		deletedStyle.Render(fmt.Sprintf("-%d", stats.Deleted)),
+	)
+}
+
 func renderEditSummary(w io.Writer, theme style.UITheme, toolName string, argsJSON string, output string, lineChanges *evidence.LineChanges) {
 	toolName = domaintool.NormalizeName(toolName)
-	target := ExtractToolTarget(toolName, argsJSON)
-	if target == "" {
+	if ExtractToolTarget(toolName, argsJSON) == "" && lineChanges == nil {
 		return
 	}
 
-	absPath := resolveAbsTargetPath(target)
-	var added, deleted int
+	var stats evidence.LineChanges
 	if lineChanges != nil {
-		added = lineChanges.Modified + lineChanges.Added
-		deleted = lineChanges.Modified + lineChanges.Deleted
+		stats = *lineChanges
 	} else {
-		added, deleted = CountDiffLines(output)
+		stats = CountDiffChanges(output)
 	}
-	statsDesc := FormatDiffStats(added, deleted, theme)
 
 	branchStyle := style.NewStyle().Foreground(theme.Border).Render("⎿  ")
-	pathStyle := style.NewStyle().Foreground(theme.Text)
-
-	if statsDesc != "" {
-		fmt.Fprintf(w, "%s%s (%s)\n", branchStyle, pathStyle.Render(absPath), statsDesc)
-	} else {
-		fmt.Fprintf(w, "%s%s\n", branchStyle, pathStyle.Render(absPath))
-	}
+	mutedStyle := style.NewStyle().Foreground(theme.TextMuted)
+	statsDesc := FormatDiffLineChanges(stats, theme)
+	fmt.Fprintf(w, "%s%s%s%s\n", branchStyle, mutedStyle.Render("("), statsDesc, mutedStyle.Render(")"))
 }
 
 func renderTaskSummary(w io.Writer, theme style.UITheme, toolName, argsJSON, output string, collapse bool) {
