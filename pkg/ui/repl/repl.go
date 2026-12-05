@@ -139,7 +139,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 	})
 	chatHistory, historyErr := chathistory.New(a, kiReader, ppWriter, currentSessionID, messages)
 	if historyErr != nil {
-		fmt.Fprintf(os.Stderr, "Could not load older display history: %v\n", historyErr)
+		fmt.Fprintf(ppWriter, "Could not load older display history: %v\n", historyErr)
 	}
 	defer chatHistory.Close()
 	kiReader.OnChatHistoryInput = chatHistory.FilterInput
@@ -351,7 +351,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 					kiReader.SetAllowedTools(allowedTools)
 				}
 				if err := chatHistory.ResetSession(currentSessionID, messages); err != nil {
-					fmt.Fprintf(os.Stderr, "Could not load older display history: %v\n", err)
+					fmt.Fprintf(ppWriter, "Could not load older display history: %v\n", err)
 				}
 				ui.ResetTabTitleTopic()
 				refreshREPLStatus(a, messages, allowedTools, mam, kiReader, false)

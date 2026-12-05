@@ -30,6 +30,16 @@ func handleSkillsCommand(
 	kiReader *interceptor.KeyInterceptorReader,
 	calcHistoryTokens func() (int, int, bool),
 ) {
+	printSkillWarnings := func() {
+		warnings := a.SkillWarnings()
+		if len(warnings) == 0 {
+			return
+		}
+		warnStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
+		for _, warning := range warnings {
+			fmt.Fprintln(w, warnStyle.Render(render.SanitizeTerminalText(warning)))
+		}
+	}
 	printSkillsList := func() {
 		activeSkills := a.GetActiveSkills()
 		render.RenderSkills(w, activeSkills, *theme)
@@ -40,6 +50,7 @@ func handleSkillsCommand(
 				fmt.Fprintln(w, "create a skill as <skill-dir>/<name>/SKILL.md or <skill-dir>/<name>.md, then run /skills reload.")
 			}
 		}
+		printSkillWarnings()
 	}
 
 	openSkillPicker := func() {
@@ -100,6 +111,7 @@ func handleSkillsCommand(
 				return
 			}
 			fmt.Fprintln(w, "successfully reloaded all skills from disk.")
+			printSkillWarnings()
 			return
 		case "list", "show":
 			printSkillsList()

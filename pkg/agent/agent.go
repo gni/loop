@@ -257,6 +257,34 @@ func (a *Agent) SetActiveSkills(skills []tool.Skill) {
 	a.stateMu.Unlock()
 }
 
+// SetSkillWarnings records non-fatal skill discovery warnings so interactive
+// commands can display them inside the chat scroll region instead of raw stderr.
+func (a *Agent) SetSkillWarnings(warnings []string) {
+	if a == nil {
+		return
+	}
+	cloned := make([]string, len(warnings))
+	copy(cloned, warnings)
+	a.stateMu.Lock()
+	a.skillWarnings = cloned
+	a.stateMu.Unlock()
+}
+
+// SkillWarnings returns a copy of the latest non-fatal skill discovery warnings.
+func (a *Agent) SkillWarnings() []string {
+	if a == nil {
+		return nil
+	}
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	if len(a.skillWarnings) == 0 {
+		return nil
+	}
+	out := make([]string, len(a.skillWarnings))
+	copy(out, a.skillWarnings)
+	return out
+}
+
 func (a *Agent) SessionMessagesSnapshot() ([]db.Message, bool) {
 	if a == nil || a.SessionMessages == nil {
 		return nil, false
@@ -317,13 +345,15 @@ func (a *Agent) ReloadSkillsChecked() ([]tool.Skill, error) {
 	dirs := a.skillDirsForConfig(cfg)
 	if len(dirs) == 0 {
 		a.SetActiveSkills(nil)
+		a.SetSkillWarnings(nil)
 		return nil, nil
 	}
-	skills, err := LoadSkillsFromDirs(dirs...)
+	skills, warnings, err := LoadSkillsFromDirsCaptured(dirs...)
 	if err != nil {
 		return a.GetActiveSkills(), err
 	}
 	a.SetActiveSkills(skills)
+	a.SetSkillWarnings(warnings)
 	return a.GetActiveSkills(), nil
 }
 

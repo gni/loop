@@ -38,6 +38,9 @@ func LoadFromDirs(dirs ...string) ([]Skill, error) {
 // Invalid individual skills are optional resources: warn and keep scanning.
 // Directory discovery errors are still returned to the caller.
 func LoadFromDirsWithWarnings(warnings io.Writer, dirs ...string) ([]Skill, error) {
+	if warnings == nil {
+		warnings = io.Discard
+	}
 	var skills []Skill
 	seen := make(map[string]bool)
 	visited := make(map[string]bool)

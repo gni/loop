@@ -98,14 +98,14 @@ func executeREPLTurn(
 
 		wasCancelled := false
 		if err := mam.SendMessage(active.Name, line); err != nil {
-			fmt.Fprintf(os.Stderr, "Error sending message: %v\n", err)
+			fmt.Fprintf(ppWriter, "Error sending message: %v\n", err)
 		} else {
 			select {
 			case <-parent.Done():
 				active.CancelActiveTurn()
 				wasCancelled = true
 			case <-active.Context.Done():
-				fmt.Fprintln(os.Stderr, "agent context cancelled.")
+				fmt.Fprintln(ppWriter, "agent context cancelled.")
 				wasCancelled = true
 			case <-active.Output:
 			}

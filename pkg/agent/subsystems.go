@@ -117,6 +117,7 @@ type turnRuntimeState struct {
 	lastTurnDropped         int64
 	emittedMemoryErrors     map[string]bool
 	stagedAttachments       []StagedAttachment
+	skillWarnings           []string
 	liveToolResults         map[string]db.Message
 	activeParallelCallIDs   map[string]bool
 	ForceSystemPromptUpdate bool

@@ -90,8 +90,9 @@ func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) er
 	}
 	skillsChanged := options.reloadResources || previous == nil || previous.SkillsDir != next.SkillsDir || previous.ProjectResources != next.ProjectResources || !reflect.DeepEqual(previous.SkillDirectories, next.SkillDirectories)
 	var skills []Skill
+	var skillWarnings []string
 	if skillsChanged {
-		skills, err = LoadSkillsFromDirs(a.skillDirsForConfig(next)...)
+		skills, skillWarnings, err = LoadSkillsFromDirsCaptured(a.skillDirsForConfig(next)...)
 		if err != nil {
 			return fmt.Errorf("load skills: %w", err)
 		}
@@ -152,6 +153,7 @@ func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) er
 	}
 	if skillsChanged {
 		a.SetActiveSkills(skills)
+		a.SetSkillWarnings(skillWarnings)
 	}
 	if loggerChanged {
 		if a.DebugLogger != nil {

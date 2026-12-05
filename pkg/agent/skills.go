@@ -1,6 +1,10 @@
 package agent
 
 import (
+	"bytes"
+	"io"
+	"strings"
+
 	"loop/pkg/agent/skills"
 	"loop/pkg/agent/tool"
 	"loop/pkg/db"
@@ -14,6 +18,27 @@ func resolveSkillDir(dir string) string {
 
 func LoadSkillsFromDirs(dirs ...string) ([]Skill, error) {
 	return skills.LoadFromDirs(dirs...)
+}
+
+func LoadSkillsFromDirsWithWarnings(warnings io.Writer, dirs ...string) ([]Skill, error) {
+	return skills.LoadFromDirsWithWarnings(warnings, dirs...)
+}
+
+// LoadSkillsFromDirsCaptured loads skills without writing raw warnings to
+// os.Stderr (which would corrupt the terminal prompt row during an active TUI).
+func LoadSkillsFromDirsCaptured(dirs ...string) ([]Skill, []string, error) {
+	var buf bytes.Buffer
+	loaded, err := skills.LoadFromDirsWithWarnings(&buf, dirs...)
+	if err != nil {
+		return nil, nil, err
+	}
+	var warnings []string
+	for line := range strings.SplitSeq(buf.String(), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			warnings = append(warnings, trimmed)
+		}
+	}
+	return loaded, warnings, nil
 }
 
 func SkillSearchDirsForWorkspace(skillsDir, workspaceRoot string, trusted bool) []string {

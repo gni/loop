@@ -262,11 +262,12 @@ func NewContext(ctx context.Context, options Options) (*Session, error) {
 			return nil, err
 		}
 	}
-	skills, err := agent.LoadSkillsFromDirs(s.Agent.ConfiguredSkillDirs()...)
+	skills, skillWarnings, err := agent.LoadSkillsFromDirsCaptured(s.Agent.ConfiguredSkillDirs()...)
 	if err != nil {
 		return nil, err
 	}
 	s.Agent.SetActiveSkills(skills)
+	s.Agent.SetSkillWarnings(skillWarnings)
 	s.Agent.SyncSessionSystemPrompt(&s.messages, s.storageID())
 	if err := s.Agent.PersistenceError(); err != nil {
 		return nil, err
