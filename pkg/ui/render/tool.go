@@ -156,12 +156,17 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 				return
 			}
 		}
-		if toolName == "todo" && bodyWasStreamed {
-			// Task descriptions were already shown during generation. Keep
-			// the verified status counts without printing the full list again.
-			if summary, _, ok := strings.Cut(output, "\n"); ok && strings.TrimSpace(summary) != "" {
-				fmt.Fprintln(w, style.NewStyle().Foreground(theme.Success).Render("⎿  "+summary))
-				return
+		if toolName == "todo" {
+			// Single-line todo counts (such as "Plan updated: ...") and streamed
+			// todo checklists should always render as a styled summary row instead
+			// of collapsing a single status line behind "1 line hidden".
+			trimmed := strings.TrimRight(output, "\r\n")
+			if bodyWasStreamed || !strings.Contains(trimmed, "\n") {
+				summary, _, _ := strings.Cut(trimmed, "\n")
+				if summary = strings.TrimSpace(summary); summary != "" {
+					fmt.Fprintln(w, style.NewStyle().Foreground(theme.Success).Render("⎿  "+summary))
+					return
+				}
 			}
 		}
 		// Never suppress the write completion line just because its code was

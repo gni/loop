@@ -169,9 +169,6 @@ func handleActiveTurnSlashCommand(
 			kiReader.SetTheme(resolved)
 			kiReader.PendingThemeRefresh.Store(true)
 			refreshActiveTurnChrome(kiReader)
-			if a.OnRepaintActiveTurn != nil {
-				a.OnRepaintActiveTurn()
-			}
 		}
 		if notice != "" {
 			showNotice(notice)
@@ -320,7 +317,16 @@ func openActiveTurnConfigModal(kiReader *interceptor.KeyInterceptorReader, showN
 
 		if history := ui.GetUI().GetChatHistory(); history != nil && !a.LiveSettings().NativeScroll {
 			ui.RestoreAfterModal(os.Stderr, a, kiReader)
-			history.RepaintTurns()
+			if kiReader.ActiveTurn.Load() {
+				// Avoid taking sr.mu from the modal goroutine while the active
+				// turn goroutine may hold sr.mu and wait on ui.TerminalMu.
+				kiReader.PendingThemeRefresh.Store(true)
+				ui.TerminalMu.Lock()
+				_ = history.RedrawLocked()
+				ui.TerminalMu.Unlock()
+			} else {
+				history.RepaintTurns()
+			}
 		} else {
 			ui.RedrawScreen(os.Stderr, a, kiReader)
 		}
@@ -403,7 +409,16 @@ func openActiveTurnQueueModal(kiReader *interceptor.KeyInterceptorReader, showNo
 
 		if history := ui.GetUI().GetChatHistory(); history != nil && !a.LiveSettings().NativeScroll {
 			ui.RestoreAfterModal(os.Stderr, a, kiReader)
-			history.RepaintTurns()
+			if kiReader.ActiveTurn.Load() {
+				// Avoid taking sr.mu from the modal goroutine while the active
+				// turn goroutine may hold sr.mu and wait on ui.TerminalMu.
+				kiReader.PendingThemeRefresh.Store(true)
+				ui.TerminalMu.Lock()
+				_ = history.RedrawLocked()
+				ui.TerminalMu.Unlock()
+			} else {
+				history.RepaintTurns()
+			}
 		} else {
 			ui.RedrawScreen(os.Stderr, a, kiReader)
 		}

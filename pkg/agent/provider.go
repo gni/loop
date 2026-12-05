@@ -42,6 +42,18 @@ type OpenAICompatibleProvider struct {
 	contextBudgetMu   sync.RWMutex
 	contextBudget     *ContextBudget
 	ChunkDropObserver ChunkDropObserver
+	// PostFinishGrace bounds how long a stream waits for trailing usage chunks
+	// or [DONE] after finish_reason has already arrived. Defaults to 5s.
+	PostFinishGrace time.Duration
+}
+
+const defaultPostFinishStreamGrace = 5 * time.Second
+
+func (p *OpenAICompatibleProvider) postFinishGrace() time.Duration {
+	if p != nil && p.PostFinishGrace > 0 {
+		return p.PostFinishGrace
+	}
+	return defaultPostFinishStreamGrace
 }
 
 func (p *OpenAICompatibleProvider) chunkDropObserver(ctx context.Context) ChunkDropObserver {
@@ -404,10 +416,23 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 		}
 	}
 
+	postFinishCtx, cancelPostFinish := context.WithCancel(streamCtx)
+	var postFinishTimer *time.Timer
+	var postFinishTimedOut atomic.Bool
+	defer func() {
+		if postFinishTimer != nil {
+			postFinishTimer.Stop()
+		}
+		cancelPostFinish()
+	}()
+
 	var budget responseBudget
 	for {
-		chunk, done, err := streamReader.ReadNextChunk(streamCtx)
+		chunk, done, err := streamReader.ReadNextChunk(postFinishCtx)
 		if err != nil {
+			if ctx.Err() == nil && streamCtx.Err() == nil && postFinishTimedOut.Load() && finishReason != "" {
+				break
+			}
 			if streamErr := p.checkContextOrTimeout(ctx, streamCtx, timedOut, "LLM stream timed out after "); streamErr != nil {
 				return buildMessage(), streamErr
 			}
@@ -471,6 +496,14 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 		}
 		if choice.FinishReason != "" {
 			finishReason = choice.FinishReason
+			if postFinishTimer == nil {
+				if grace := p.postFinishGrace(); grace > 0 {
+					postFinishTimer = time.AfterFunc(grace, func() {
+						postFinishTimedOut.Store(true)
+						cancelPostFinish()
+					})
+				}
+			}
 		}
 		if (choice.Delta.ReasoningContent != "" || choice.Delta.Content != "" || len(choice.Delta.ToolCalls) > 0) && generationStart.IsZero() {
 			generationStart = time.Now()

@@ -285,15 +285,12 @@ func (s *toolStreamSequencer) presentLive(force bool) {
 				editCanAdvance = true
 			}
 		}
-		readOnlyCanAdvance := s.previewReadOnlyMany && isReadOnlyParallelPreviewTool(state.name)
+		readOnlyCanAdvance := s.previewReadOnlyMany && (isReadOnlyParallelPreviewTool(state.name) || tool.NormalizeName(state.name) == "todo")
 		if s.deferFollowing && state.name != "write" && (state.name != "edit" || !editCanAdvance) && !readOnlyCanAdvance {
 			return
 		}
 		next := s.calls[s.active+1]
 		if next == nil || next.name == "" {
-			return
-		}
-		if readOnlyCanAdvance && !isReadOnlyParallelPreviewTool(next.name) {
 			return
 		}
 		s.active++

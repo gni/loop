@@ -64,6 +64,8 @@ type EditPreviewPresenter interface {
 }
 type ReplaySafety interface{ SafeToReplay() bool }
 type TrackedRowInvalidator interface{ InvalidateTrackedRows() }
+type UnexecutedPreviewResetter interface{ ResetUnexecutedPreviews(int) }
+type PreviewTailInspector interface{ HasPreviewAfter(int) bool }
 type ToolResultRecorder interface {
 	RecordToolResult(int, string, string, bool)
 }

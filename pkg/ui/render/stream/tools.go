@@ -129,7 +129,10 @@ func (sr *StreamRenderer) GetToolTitleLineNumber(index int) int {
 	defer sr.mu.Unlock()
 
 	if view := sr.liveCallViews[index]; view != nil && view.headerShown {
-		return 0
+		if view.titleLine >= 0 || !sr.trackedRowsInvalidated || sr.liveVisibleCall == index {
+			return max(0, view.titleLine)
+		}
+		return -1
 	}
 	if sr.parser == nil || index < 0 || index >= len(sr.parser.ToolTitleLineNumbers) {
 		return -1
@@ -187,19 +190,22 @@ func (sr *StreamRenderer) CompleteToolCall(index int, toolName string, toolArgs 
 		if isError {
 			status = render.ToolStatusError
 		}
-		if safeTarget := safeLiveLabel(target); safeTarget != "" {
+		safeTarget := safeLiveLabel(target)
+		if safeTarget != "" {
 			view.path = safeTarget
-			if view.titleLine >= 0 {
-				if toolName == "bash" {
+		}
+		if view.titleLine >= 0 {
+			if toolName == "bash" {
+				if safeTarget != "" {
 					formatted := render.FormatBashCommandLineWithOptions(render.RenderToolSymbol(toolName, status, sr.theme), target, sr.theme, sr.bashSyntaxColor, sr.liveCollapse)
 					if !strings.Contains(formatted, "\n") {
 						if ReplaceTrackedStreamLine(sr.w, view.titleLine, formatted) {
 							view.lastRenderedPath = safeTarget
 						}
 					}
-				} else if ReplaceTrackedStreamLine(sr.w, view.titleLine, render.FormatToolTitleForWidth(render.RenderToolSymbol(toolName, status, sr.theme), toolName, safeTarget, sr.theme, width)) {
-					view.lastRenderedPath = safeTarget
 				}
+			} else if ReplaceTrackedStreamLine(sr.w, view.titleLine, render.FormatToolTitleForWidth(render.RenderToolSymbol(toolName, status, sr.theme), toolName, safeTarget, sr.theme, width)) {
+				view.lastRenderedPath = safeTarget
 			}
 		}
 		return
@@ -214,15 +220,15 @@ func (sr *StreamRenderer) CompleteToolCall(index int, toolName string, toolArgs 
 	if target == "" && sr.parser.Path != "" {
 		target = sr.parser.Path
 	}
-	if strings.TrimSpace(target) == "" {
-		return
-	}
 	status := render.ToolStatusSuccess
 	if isError {
 		status = render.ToolStatusError
 	}
 	symbol := render.RenderToolSymbol(toolName, status, sr.theme)
 	if toolName == "bash" || render.IsCommandLikeTool(toolName) {
+		if strings.TrimSpace(target) == "" {
+			return
+		}
 		ReplaceTrackedStreamLine(sr.w, sr.parser.ToolTitleLineNumbers[index], render.FormatBashCommandLineWithOptions(symbol, target, sr.theme, sr.bashSyntaxColor, sr.liveCollapse))
 		return
 	}

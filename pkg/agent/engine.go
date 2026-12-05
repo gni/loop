@@ -299,31 +299,54 @@ func (e *TurnEngine) parallelMutationTargets(tc db.ToolCall) ([]string, bool) {
 	return resolved, len(resolved) > 0
 }
 
+func (e *TurnEngine) canRunStateUpdateInParallel(tc db.ToolCall) bool {
+	if !e.parallelExecutionAllowed() || e.needsInteractiveApproval(tc) {
+		return false
+	}
+	switch tool.NormalizeName(tc.Function.Name) {
+	case "todo", "task_state":
+		return true
+	default:
+		return false
+	}
+}
+
 // parallelBatchEnd returns the exclusive end index for a maximal contiguous
-// parallel batch starting at start. Read-only parallel tools batch together,
-// and disjoint-file edit/write calls batch together, without mixing reads and
-// mutations in the same batch or overlapping on the same file.
+// parallel batch starting at start. Read-only parallel tools batch together
+// (including at most one plan/state update such as todo, which never touches
+// workspace files), and disjoint-file edit/write calls batch together, without
+// mixing file reads and file mutations or overlapping on the same file.
 func (e *TurnEngine) parallelBatchEnd(calls []db.ToolCall, start int) int {
 	if start < 0 || start >= len(calls) || !e.parallelExecutionAllowed() {
 		return start + 1
 	}
-	if e.canRunToolInParallel(calls[start]) {
+	if e.canRunToolInParallel(calls[start]) || e.canRunStateUpdateInParallel(calls[start]) {
 		batchBashDir := ""
+		hasStateUpdate := e.canRunStateUpdateInParallel(calls[start])
 		if tool.NormalizeName(calls[start].Function.Name) == "bash" {
 			batchBashDir = bashtool.ExplicitDir(calls[start].Function.Arguments)
 		}
 		end := start + 1
-		for end < len(calls) && e.canRunToolInParallel(calls[end]) {
-			if tool.NormalizeName(calls[end].Function.Name) == "bash" {
-				nextDir := bashtool.ExplicitDir(calls[end].Function.Arguments)
-				if nextDir != "" {
-					if batchBashDir != "" && batchBashDir != nextDir {
-						break
+		for end < len(calls) {
+			if e.canRunToolInParallel(calls[end]) {
+				if tool.NormalizeName(calls[end].Function.Name) == "bash" {
+					nextDir := bashtool.ExplicitDir(calls[end].Function.Arguments)
+					if nextDir != "" {
+						if batchBashDir != "" && batchBashDir != nextDir {
+							break
+						}
+						batchBashDir = nextDir
 					}
-					batchBashDir = nextDir
 				}
+				end++
+				continue
 			}
-			end++
+			if !hasStateUpdate && e.canRunStateUpdateInParallel(calls[end]) {
+				hasStateUpdate = true
+				end++
+				continue
+			}
+			break
 		}
 		return end
 	}

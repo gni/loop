@@ -400,6 +400,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 			turnRedrawn = true
 			return true
 		}
+		a.OnStepBoundary = chatHistory.AdvanceActiveStep
 		ppWriter.BeginScrollEntry()
 		for _, previous := range messages {
 			if previous.Role != "system" {
@@ -413,6 +414,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 		turnRedrawn = chatHistory.RepaintPendingTurn() || turnRedrawn
 		a.OnStreamProgress = nil
 		a.OnRepaintActiveTurn = nil
+		a.OnStepBoundary = nil
 		chatHistory.FinishTurn(nil)
 		// Both a deferred Ctrl+O, mid-turn theme switch, and an unsafe live
 		// syntax repaint require one authoritative replay after messages settle.

@@ -253,6 +253,65 @@ func (h *ChatHistory) FinishTurn(messages []db.Message) {
 	}
 }
 
+// AdvanceActiveStep seals the completed step of a multi-step turn, runs
+// writeGap outside both turns, and opens a fresh active step without altering
+// user browsing, search, or slash menu state.
+func (h *ChatHistory) AdvanceActiveStep(writeGap func()) {
+	if h == nil || h.closed.Load() || h.isNativeScroll() {
+		if writeGap != nil {
+			writeGap()
+		}
+		return
+	}
+	sealed := h.sealActiveStep()
+	if writeGap != nil {
+		writeGap()
+	}
+	if sealed {
+		h.beginActiveStep()
+	}
+}
+
+func (h *ChatHistory) sealActiveStep() bool {
+	ui.TerminalMu.Lock()
+	defer ui.TerminalMu.Unlock()
+	if h.closed.Load() || h.isNativeScroll() || h.active == nil || len(h.active.messages) == 0 {
+		return false
+	}
+	turn := h.active
+	end := h.buffer.Base() + h.writer.PrintLineLocked()
+	// Mid-screen lines advance printLine onto an empty row on trailing LF;
+	// exclude that empty row so the inter-step gap remains outside both steps.
+	if !h.writer.PendingLineFeedLocked() && h.writer.PrintColLocked() == 1 && end > turn.start {
+		end--
+	}
+	turn.end = end
+	turn.appearance = h.appearanceKey()
+	if h.writer != nil && h.writer.ConsumeSyntaxRefreshLocked() {
+		turn.appearance = ""
+	}
+	if err := h.archiveTurn(turn); err != nil {
+		h.historyErr = err
+	}
+	h.active = nil
+	return true
+}
+
+func (h *ChatHistory) beginActiveStep() {
+	ui.TerminalMu.Lock()
+	defer ui.TerminalMu.Unlock()
+	if h.closed.Load() || h.isNativeScroll() || h.active != nil {
+		return
+	}
+	start := h.buffer.Base() + h.writer.PrintLineLocked() - 1
+	if h.writer.PendingLineFeedLocked() {
+		start++
+	}
+	turn := &displayTurn{start: start, end: start, appearance: h.appearanceKey()}
+	h.turns = append(h.turns, turn)
+	h.active = turn
+}
+
 func (h *ChatHistory) resizeLocked(width, height int) {
 	pasteRows := ui.GetUI().GetPasteLinesOffset()
 	bottom := style.ConsoleScrollBottom(height, pasteRows)
@@ -646,7 +705,7 @@ func (h *ChatHistory) repaintTurnsLocked() {
 			h.historyErr = fmt.Errorf("load display turn: %w", err)
 			continue
 		}
-		if len(messages) == 0 {
+		if len(messages) == 0 && (turn != h.active || replay == nil) {
 			continue
 		}
 		rows := h.buffer.NewHistoryPage()
@@ -671,9 +730,11 @@ func (h *ChatHistory) repaintTurnsLocked() {
 				messages = merged
 			}
 		}
-		ui.PrintSessionHistoryWithActiveCalls(out, messages, theme, cfgSnapshot, activeIDs)
+		if len(messages) > 0 {
+			ui.PrintSessionHistoryWithActiveCalls(out, messages, theme, cfgSnapshot, activeIDs)
+		}
 		if turn == h.active && replay != nil {
-			if messages[len(messages)-1].Role == "user" {
+			if len(messages) == 0 || messages[len(messages)-1].Role == "user" {
 				fmt.Fprintln(out, style.ActivityDivider(theme))
 			}
 			replay(out, live.CollapseResults, theme)

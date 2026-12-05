@@ -243,7 +243,9 @@ func (b *Scrollback) up() {
 	}
 	b.base++
 	b.rows = append(b.rows, &scrollRow{})
-	b.evictRow(len(b.rows) - b.PageSize() - 1)
+	if excess := len(b.rows) - b.PageSize(); excess > 0 && excess%evictBatchRows == 0 {
+		b.evictRange(max(0, excess-evictBatchRows), excess)
+	}
 }
 
 func (b *Scrollback) lf() {

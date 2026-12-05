@@ -116,10 +116,11 @@ type Terminal struct {
 }
 
 var (
-	defaultTerminal = New(os.Stderr)
-	cachedWidth     atomic.Int64
-	cachedHeight    atomic.Int64
-	dimensionsValid atomic.Bool
+	defaultTerminal  = New(os.Stderr)
+	cachedWidth      atomic.Int64
+	cachedHeight     atomic.Int64
+	dimensionsValid  atomic.Bool
+	dimensionsProbed atomic.Bool
 )
 
 // Default returns the default process terminal manager writing to os.Stderr.
@@ -700,10 +701,12 @@ func ProbeDimensions() (int, int) {
 			cachedWidth.Store(int64(w))
 			cachedHeight.Store(int64(h))
 			dimensionsValid.Store(true)
+			dimensionsProbed.Store(true)
 			return w, h
 		}
 	}
 	dimensionsValid.Store(false)
+	dimensionsProbed.Store(true)
 	return 0, 0
 }
 
@@ -724,6 +727,9 @@ func GetDimensions() (int, int) {
 		if w > 0 && h > 0 {
 			return w, h
 		}
+	}
+	if dimensionsProbed.Load() {
+		return 80, 24
 	}
 	if w, h := ProbeDimensions(); w > 0 && h > 0 {
 		return w, h

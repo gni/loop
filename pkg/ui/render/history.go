@@ -41,6 +41,8 @@ func RunningToolStatusLabel(toolName string) string {
 		return "↳ listing…"
 	case "web_fetch":
 		return "↳ fetching…"
+	case "todo":
+		return "↳ updating plan…"
 	default:
 		return "↳ running…"
 	}

@@ -86,7 +86,7 @@ const (
 	DefaultFindLimit           = 500
 	DefaultListEntries         = 150
 	DefaultListDepth           = 3
-	DefaultParallelWorkers     = 4
+	DefaultParallelWorkers     = 8
 	DefaultCompactionReserve   = 16384
 
 	// MCP startup defaults. ConnectTimeout bounds the wait for the SSE endpoint event

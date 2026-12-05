@@ -350,7 +350,7 @@ func (s *JSONLStore) commitSessionRecordsLocked(ctx context.Context, sessionID s
 			return err
 		}
 	}
-	if err := s.setLatestSessionIDUnlocked(sessionID); err != nil {
+	if err := s.ensureLatestSessionIDLocked(sessionID); err != nil {
 		return err
 	}
 	info, err := f.Stat()

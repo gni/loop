@@ -150,6 +150,17 @@ func (s *JSONLStore) setLatestSessionIDUnlocked(sessionID string) error {
 			}
 		}
 	}
+	return s.ensureLatestSessionIDLocked(sessionID)
+}
+
+func (s *JSONLStore) ensureLatestSessionIDLocked(sessionID string) error {
+	sessionID = strings.TrimSpace(sessionID)
+	if sessionID == "" {
+		return nil
+	}
+	if data, err := storage.ReadFile(s.latestSessionPath(), 4096); err == nil && strings.TrimSpace(string(data)) == sessionID {
+		return nil
+	}
 	return s.writeLatestID(sessionID)
 }
 

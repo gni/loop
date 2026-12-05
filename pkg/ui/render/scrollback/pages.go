@@ -1,6 +1,7 @@
 package scrollback
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"os"
@@ -12,6 +13,9 @@ import (
 
 // HistoryPageSize counts terminal rows, including wrapped tool output.
 const HistoryPageSize = 500
+
+// evictBatchRows amortizes disk WriteAt syscalls across groups of scroll rows.
+const evictBatchRows = 256
 
 // scrollArchiveCompactMinBytes is the minimum archive file size before
 // dead-space compaction reclaims obsolete rows from resizes and repaints.
@@ -125,44 +129,84 @@ func (r *scrollRow) load() {
 }
 
 func (a *scrollArchive) evict(r *scrollRow) {
-	r.freeze()
+	a.evictBatch([]*scrollRow{r})
+}
+
+func (a *scrollArchive) evictBatch(rows []*scrollRow) {
+	if len(rows) == 0 {
+		return
+	}
+	type pendingRow struct {
+		row    *scrollRow
+		relOff int64
+		size   int
+	}
+	var payload bytes.Buffer
+	var pending []pendingRow
+	var alreadyArchived []*scrollRow
+	for _, r := range rows {
+		if r == nil {
+			continue
+		}
+		r.freeze()
+		if r.size == 0 && r.text != "" {
+			pending = append(pending, pendingRow{
+				row:    r,
+				relOff: int64(payload.Len()),
+				size:   len(r.text),
+			})
+			payload.WriteString(r.text)
+		} else if r.text != "" {
+			alreadyArchived = append(alreadyArchived, r)
+		}
+	}
+	if len(pending) == 0 && len(alreadyArchived) == 0 {
+		return
+	}
+
 	a.mu.Lock()
 	if a.err != nil {
 		a.mu.Unlock()
 		return
 	}
-	if r.size == 0 && r.text != "" {
-		file, offset := a.file, a.end
-		if file == nil {
-			a.mu.Unlock()
-			return
-		}
-		text := r.text
-		a.end += int64(len(text))
-		a.liveBytes += int64(len(text))
-		a.refs++
-		a.mu.Unlock()
-
-		n, err := file.WriteAt([]byte(text), offset)
-		if err == nil && n != len(text) {
-			err = io.ErrShortWrite
-		}
-
-		a.mu.Lock()
-		if err != nil {
-			a.err = fmt.Errorf("write chat history cache: %w", err)
-			a.mu.Unlock()
-			_ = a.release()
-			return
-		}
-		r.archive, r.offset, r.size = a, offset, n
+	for _, r := range alreadyArchived {
 		r.text = ""
+	}
+	if len(pending) == 0 {
+		a.mu.Unlock()
+		return
+	}
+	file, baseOffset := a.file, a.end
+	if file == nil {
+		a.mu.Unlock()
+		return
+	}
+	data := payload.Bytes()
+	a.end += int64(len(data))
+	a.liveBytes += int64(len(data))
+	a.refs++
+	a.mu.Unlock()
+
+	n, err := file.WriteAt(data, baseOffset)
+	if err == nil && n != len(data) {
+		err = io.ErrShortWrite
+	}
+
+	a.mu.Lock()
+	if err != nil {
+		a.err = fmt.Errorf("write chat history cache: %w", err)
 		a.mu.Unlock()
 		_ = a.release()
 		return
 	}
-	r.text = ""
+	for _, item := range pending {
+		item.row.archive = a
+		item.row.offset = baseOffset + item.relOff
+		item.row.size = item.size
+		item.row.text = ""
+	}
 	a.mu.Unlock()
+	_ = a.release()
 }
 
 // maybeCompactArchive rewrites live archived rows into a fresh temp file when
@@ -210,6 +254,20 @@ func (b *Scrollback) compactArchive() error {
 		size   int
 	}
 	var entries []compactedEntry
+	var chunkBuf bytes.Buffer
+	flushChunk := func() error {
+		if chunkBuf.Len() == 0 {
+			return nil
+		}
+		data := chunkBuf.Bytes()
+		offset := newArch.end - int64(len(data))
+		n, writeErr := newArch.file.WriteAt(data, offset)
+		if writeErr == nil && n != len(data) {
+			writeErr = io.ErrShortWrite
+		}
+		chunkBuf.Reset()
+		return writeErr
+	}
 	for i, r := range b.rows {
 		if r.dirty || r.size == 0 || r.archive == nil {
 			continue
@@ -226,17 +284,20 @@ func (b *Scrollback) compactArchive() error {
 			continue
 		}
 		offset := newArch.end
-		n, writeErr := newArch.file.WriteAt([]byte(text), offset)
-		if writeErr == nil && n != len(text) {
-			writeErr = io.ErrShortWrite
+		chunkBuf.WriteString(text)
+		newArch.end += int64(len(text))
+		newArch.liveBytes += int64(len(text))
+		entries = append(entries, compactedEntry{index: i, offset: offset, size: len(text)})
+		if chunkBuf.Len() >= 64<<10 {
+			if writeErr := flushChunk(); writeErr != nil {
+				_ = newArch.release()
+				return fmt.Errorf("compact chat history cache write: %w", writeErr)
+			}
 		}
-		if writeErr != nil {
-			_ = newArch.release()
-			return fmt.Errorf("compact chat history cache write: %w", writeErr)
-		}
-		newArch.end += int64(n)
-		newArch.liveBytes += int64(n)
-		entries = append(entries, compactedEntry{index: i, offset: offset, size: n})
+	}
+	if writeErr := flushChunk(); writeErr != nil {
+		_ = newArch.release()
+		return fmt.Errorf("compact chat history cache write: %w", writeErr)
 	}
 
 	for _, e := range entries {
@@ -280,16 +341,19 @@ func (b *Scrollback) SnapshotHistory() *Scrollback {
 }
 
 func (b *Scrollback) ArchiveHistory(stop <-chan struct{}) error {
-	for _, row := range b.rows {
+	for start := 0; start < len(b.rows); start += evictBatchRows {
 		select {
 		case <-stop:
 			return io.ErrClosedPipe
 		default:
 		}
+		end := min(len(b.rows), start+evictBatchRows)
 		if b.archive != nil {
-			b.archive.evict(row)
+			b.archive.evictBatch(b.rows[start:end])
 		} else {
-			row.freeze()
+			for _, row := range b.rows[start:end] {
+				row.freeze()
+			}
 		}
 	}
 	return b.Err()
@@ -376,10 +440,7 @@ func (b *Scrollback) InsertPrepared(at int, page *Scrollback) int {
 	b.rows = rows
 	b.base = max(0, len(rows)-b.Height)
 	// The page is already on disk. Keep the same resident budget after a splice.
-	for i := at; i < at+count; i++ {
-		b.rows[i].freeze()
-		b.evictRow(i)
-	}
+	b.evictRange(at, at+count)
 	return count
 }
 
@@ -494,13 +555,48 @@ func (b *Scrollback) evictRow(i int) {
 	b.archive.evict(b.rows[i])
 }
 
+func (b *Scrollback) evictRange(start, end int) {
+	if b.archive == nil {
+		return
+	}
+	limit := len(b.rows) - b.Height
+	if start < 0 {
+		start = 0
+	}
+	if end > limit {
+		end = limit
+	}
+	if start >= end {
+		return
+	}
+	batch := make([]*scrollRow, 0, min(end-start, evictBatchRows))
+	flush := func() {
+		if len(batch) > 0 {
+			b.archive.evictBatch(batch)
+			batch = batch[:0]
+		}
+	}
+	for i := start; i < end; i++ {
+		if i >= b.pageStart && i < b.pageEnd {
+			continue
+		}
+		r := b.rows[i]
+		if r.size > 0 && r.text == "" && !r.dirty {
+			continue
+		}
+		batch = append(batch, r)
+		if len(batch) >= evictBatchRows {
+			flush()
+		}
+	}
+	flush()
+}
+
 func (b *Scrollback) releasePage() {
 	start, end := b.pageStart, b.pageEnd
 	b.pageStart, b.pageEnd = -1, 0
 	pageSize := b.PageSize()
-	for i := max(0, start); i < end && i < len(b.rows)-pageSize; i++ {
-		b.evictRow(i)
-	}
+	b.evictRange(max(0, start), min(end, len(b.rows)-pageSize))
 }
 
 func (b *Scrollback) loadPage(top int) {
@@ -525,9 +621,7 @@ func (b *Scrollback) trimMemory() {
 		return
 	}
 	pageSize := b.PageSize()
-	for i := 0; i < len(b.rows)-max(pageSize, b.Height); i++ {
-		b.evictRow(i)
-	}
+	b.evictRange(0, len(b.rows)-max(pageSize, b.Height))
 }
 
 // InsertHistory leaves the live cursor and terminal screen at the tail. It is

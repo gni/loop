@@ -789,10 +789,13 @@ func (sr *StreamRenderer) BeginToolExecution(index int, name, arguments string) 
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
 	view := sr.liveCallViews[index]
-	if view == nil || !view.headerShown || name == "write" || name == "edit" {
+	if view == nil || name == "task_state" {
 		return
 	}
-	if sr.liveVisibleCall == index {
+	if view.headerShown && (name == "write" || name == "edit") {
+		return
+	}
+	if view.headerShown && sr.liveVisibleCall == index {
 		if view.lastRenderedPath == "" && view.titleLine >= 0 && name != "bash" && name != "ask_user" {
 			if target := safeLiveLabel(render.ExtractToolTarget(name, arguments)); target != "" {
 				symbol := render.RenderToolSymbol(name, render.ToolStatusPending, sr.theme)
@@ -806,13 +809,19 @@ func (sr *StreamRenderer) BeginToolExecution(index int, name, arguments string) 
 	}
 	sr.finishLiveTextLocked()
 	target := render.ExtractToolTarget(name, arguments)
+	safeTarget := safeLiveLabel(target)
 	view.titleLine = GetNewlineCount(sr.w)
 	symbol := render.RenderToolSymbol(name, render.ToolStatusPending, sr.theme)
 	if name == "bash" {
 		fmt.Fprintln(sr.w, render.FormatBashCommandLineStyled(symbol, target, sr.theme, sr.bashSyntaxColor))
 	} else {
-		fmt.Fprintln(sr.w, render.FormatToolTitleForWidth(symbol, name, safeLiveLabel(target), sr.theme, markdown.RenderWidth(sr.w)))
+		fmt.Fprintln(sr.w, render.FormatToolTitleForWidth(symbol, name, safeTarget, sr.theme, markdown.RenderWidth(sr.w)))
 	}
+	view.headerShown = true
+	if safeTarget != "" {
+		view.path = safeTarget
+	}
+	view.lastRenderedPath = safeTarget
 	sr.liveVisibleCall = index
 }
 
@@ -875,6 +884,47 @@ func (sr *StreamRenderer) RecordToolResult(index int, arguments, output string, 
 		view.failed = failed
 		view.completed = true
 		view.resultRecorded = true
+	}
+}
+
+// HasPreviewAfter reports whether any unexecuted call after index has already
+// displayed a live preview on screen.
+func (sr *StreamRenderer) HasPreviewAfter(index int) bool {
+	sr.mu.Lock()
+	defer sr.mu.Unlock()
+	for idx, view := range sr.liveCallViews {
+		if idx > index && view != nil && view.headerShown && !view.resultRecorded {
+			return true
+		}
+	}
+	return false
+}
+
+// ResetUnexecutedPreviews clears live display state for calls at or after
+// fromIndex after an earlier parallel repaint replaced the active step from
+// committed history, so subsequent calls print their own tracked headers.
+func (sr *StreamRenderer) ResetUnexecutedPreviews(fromIndex int) {
+	sr.mu.Lock()
+	defer sr.mu.Unlock()
+	for idx, view := range sr.liveCallViews {
+		if idx < fromIndex || view == nil || view.resultRecorded {
+			continue
+		}
+		view.titleLine = -1
+		view.lastRenderedPath = ""
+		view.bytes = 0
+		view.compactLine = -1
+		view.diffRendered = false
+		if view.name == "write" || view.name == "edit" {
+			view.headerShown = false
+		}
+		delete(sr.writeResultLines, idx)
+	}
+	if sr.liveActiveCall >= fromIndex {
+		sr.liveActiveCall = -1
+	}
+	if sr.liveVisibleCall >= fromIndex {
+		sr.liveVisibleCall = -1
 	}
 }
 

@@ -82,12 +82,51 @@ func (e *TurnEngine) ExecuteToolCallAt(
 		e.agent.SetActiveParallelBatch([]string{tc.ID})
 		defer e.agent.ClearLiveParallelBatch()
 	}
-	plan, halted, aborted := e.prepareToolCallPlan(ctx, idx, tc, remaining, assistantContent, false, false, sink, sr, loader, w, theme, render)
+	liveRepaint := e.agent != nil && e.policy.AgentName == "" && e.agent.OnRepaintActiveTurn != nil && !e.agent.LiveSettings().NativeScroll
+	repaintedSingle := false
+	repaintSingle := func() {
+		if !liveRepaint {
+			return
+		}
+		if e.agent.OnRepaintActiveTurn() {
+			if view, ok := sr.(TrackedRowInvalidator); ok {
+				view.InvalidateTrackedRows()
+			}
+		}
+	}
+	if liveRepaint && tc.ID != "" {
+		hasInlineWrite := false
+		if tc.Function.Name == "write" || tc.Function.Name == "edit" {
+			if pending, ok := sr.(interface{ HasPendingWriteResult(int) bool }); ok {
+				hasInlineWrite = pending.HasPendingWriteResult(idx)
+			}
+		}
+		if !hasInlineWrite {
+			if inspector, ok := sr.(PreviewTailInspector); ok && inspector.HasPreviewAfter(idx) {
+				repaintedSingle = true
+				repaintSingle()
+				if resetter, ok := sr.(UnexecutedPreviewResetter); ok {
+					resetter.ResetUnexecutedPreviews(idx + 1)
+				}
+			}
+		}
+	}
+	plan, halted, aborted := e.prepareToolCallPlan(ctx, idx, tc, remaining, assistantContent, false, repaintedSingle, sink, sr, loader, w, theme, render)
 	if halted || aborted {
+		if repaintedSingle {
+			e.agent.ClearLiveParallelBatch()
+			repaintSingle()
+		}
 		return halted, aborted
 	}
 	tc = plan.call
 	if plan.skipped {
+		if repaintedSingle {
+			msg := e.prepareRejectedToolResult(idx, tc, plan.output, plan.dependencySkipped, sr)
+			sink.Append(msg)
+			repaintSingle()
+			return false, false
+		}
 		e.emitRejectedToolCall(idx, tc, plan.output, !plan.approvalRendered, sr.DidStreamToolBody(idx), sink, sr, w, theme, render, plan.dependencySkipped)
 		return false, false
 	}
@@ -95,6 +134,10 @@ func (e *TurnEngine) ExecuteToolCallAt(
 		hookOut, hookErr := e.checkBeforeHook(tc)
 		if ctx.Err() != nil {
 			e.RecordInterruption(sink, remaining, "cancelled before execution")
+			if repaintedSingle {
+				e.agent.ClearLiveParallelBatch()
+				repaintSingle()
+			}
 			return true, false
 		}
 		if hookErr != nil {
@@ -117,12 +160,25 @@ func (e *TurnEngine) ExecuteToolCallAt(
 				if len(remaining) > 1 {
 					e.RecordInterruption(sink, remaining[1:], "cancelled before execution")
 				}
+				if repaintedSingle {
+					e.agent.ClearLiveParallelBatch()
+					repaintSingle()
+				}
 				return true, false
 			}
 			plan.output, plan.toolErr = e.applyAfterHook(tc, plan.output, plan.toolErr)
 		}
 	}
-	e.finalizeToolCall(idx, tc, plan.output, plan.toolErr, plan.approvalRendered, true, sink, sr, w, theme, render, afterCall, plan.rich)
+	if repaintedSingle {
+		msg, pruned := e.prepareFinalizedToolResult(idx, tc, plan.output, plan.toolErr, true, sr, plan.rich)
+		sink.Append(msg)
+		if afterCall != nil {
+			afterCall(tc, pruned, plan.toolErr)
+		}
+		repaintSingle()
+	} else {
+		e.finalizeToolCall(idx, tc, plan.output, plan.toolErr, plan.approvalRendered, true, sink, sr, w, theme, render, afterCall, plan.rich)
+	}
 	if e.consecutiveGuardRejections >= e.guard.maxConsecutiveCalls {
 		if len(remaining) > 1 {
 			e.RecordInterruption(sink, remaining[1:], "loop protection halted execution")
@@ -187,11 +243,13 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 	}
 
 	liveRepaint := e.policy.AgentName == "" && a.OnRepaintActiveTurn != nil && !a.LiveSettings().NativeScroll
+	repainted := false
 	repaintBatch := func() {
 		if !liveRepaint {
 			return
 		}
 		if a.OnRepaintActiveTurn() {
+			repainted = true
 			if view, ok := sr.(TrackedRowInvalidator); ok {
 				view.InvalidateTrackedRows()
 			}
@@ -247,13 +305,17 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 		go func(i int, p *callPlan) {
 			defer wg.Done()
 			defer func() { ready <- i }()
-			select {
-			case sem <- struct{}{}:
-				defer func() { <-sem }()
-			case <-ctx.Done():
-				p.toolErr = ctx.Err()
-				p.output = RuntimeMessagef("tool_interrupted", "error: tool execution interrupted (%s)", "cancelled before execution")
-				return
+			// Lightweight in-memory state updates (todo, task_state) do not do
+			// heavy I/O and should never wait behind slow sibling workers.
+			if !isBatchNonBlockingTool(p.call.Function.Name) {
+				select {
+				case sem <- struct{}{}:
+					defer func() { <-sem }()
+				case <-ctx.Done():
+					p.toolErr = ctx.Err()
+					p.output = RuntimeMessagef("tool_interrupted", "error: tool execution interrupted (%s)", "cancelled before execution")
+					return
+				}
 			}
 
 			if ctx.Err() != nil {
@@ -291,43 +353,62 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 	refresh := time.NewTicker(33 * time.Millisecond)
 	defer refresh.Stop()
 	for ready != nil {
-		var idx int
+		var batchReady []int
 		select {
 		case completedIndex, ok := <-ready:
 			if !ok {
 				ready = nil
 				continue
 			}
-			idx = completedIndex
+			batchReady = append(batchReady, completedIndex)
 		case <-refresh.C:
 			a.refreshStreamPresentation(sr)
 			continue
 		}
-		completed[idx] = true
+		// Coalesce completions already queued in ready so simultaneous fast
+		// reads do not trigger redundant back-to-back active-step repaints.
+		for draining := true; draining && ready != nil; {
+			select {
+			case nextIdx, ok := <-ready:
+				if !ok {
+					ready = nil
+					draining = false
+				} else {
+					batchReady = append(batchReady, nextIdx)
+				}
+			default:
+				draining = false
+			}
+		}
+		for _, idx := range batchReady {
+			completed[idx] = true
+		}
 
 		if liveRepaint {
 			if ctx.Err() == nil {
-				plan := &plans[idx]
-				callIndex := startIndex + idx
-				var msg db.Message
-				var pruned string
-				if plan.duplicateOf != "" {
-					msg = e.prepareDuplicateToolResult(callIndex, plan.call, plan.output, sr)
-					pruned = plan.output
-				} else if plan.skipped {
-					msg = e.prepareRejectedToolResult(callIndex, plan.call, plan.output, plan.dependencySkipped, sr)
-					pruned = plan.output
-				} else {
-					msg, pruned = e.prepareFinalizedToolResult(callIndex, plan.call, plan.output, plan.toolErr, false, sr, plan.rich)
+				for _, idx := range batchReady {
+					plan := &plans[idx]
+					callIndex := startIndex + idx
+					var msg db.Message
+					var pruned string
+					if plan.duplicateOf != "" {
+						msg = e.prepareDuplicateToolResult(callIndex, plan.call, plan.output, sr)
+						pruned = plan.output
+					} else if plan.skipped {
+						msg = e.prepareRejectedToolResult(callIndex, plan.call, plan.output, plan.dependencySkipped, sr)
+						pruned = plan.output
+					} else {
+						msg, pruned = e.prepareFinalizedToolResult(callIndex, plan.call, plan.output, plan.toolErr, false, sr, plan.rich)
+					}
+					plan.finalMsg = msg
+					plan.pruned = pruned
+					plan.finalized = true
+					a.SetLiveToolResult(msg)
+					if plan.guardHit && e.consecutiveGuardRejections >= e.guard.maxConsecutiveCalls {
+						shouldHalt = true
+					}
 				}
-				plan.finalMsg = msg
-				plan.pruned = pruned
-				plan.finalized = true
-				a.SetLiveToolResult(msg)
 				repaintBatch()
-				if plan.guardHit && e.consecutiveGuardRejections >= e.guard.maxConsecutiveCalls {
-					shouldHalt = true
-				}
 			}
 			for next < len(plans) && completed[next] {
 				if ctx.Err() != nil {
@@ -399,6 +480,11 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 		return true, false
 	}
 
+	if repainted {
+		if resetter, ok := sr.(UnexecutedPreviewResetter); ok {
+			resetter.ResetUnexecutedPreviews(endIndex)
+		}
+	}
 	if shouldHalt {
 		e.RecordInterruption(sink, assistantMsg.ToolCalls[endIndex:], "loop protection halted execution")
 		if liveRepaint {

@@ -2,6 +2,7 @@ package syntax
 
 import (
 	"bytes"
+	"container/list"
 	"crypto/sha256"
 	"io"
 	"path/filepath"
@@ -18,9 +19,9 @@ import (
 )
 
 const (
-	highlightCacheMaxEntries   = 64
-	highlightCacheMaxBytes     = 8 << 20 // 8 MiB total cached highlighted output
-	highlightCacheMaxItemBytes = 2 << 20 // skip caching single outputs > 2 MiB
+	highlightCacheMaxEntries   = 256
+	highlightCacheMaxBytes     = 16 << 20 // 16 MiB total cached highlighted output
+	highlightCacheMaxItemBytes = 2 << 20  // skip caching single outputs > 2 MiB
 	analyseSampleMaxBytes      = 4096
 )
 
@@ -32,10 +33,15 @@ type highlightCacheKey struct {
 	sourceHash  [sha256.Size]byte
 }
 
+type highlightCacheEntry struct {
+	key   highlightCacheKey
+	value string
+}
+
 type highlightCacheStore struct {
 	mu      sync.Mutex
-	entries map[highlightCacheKey]string
-	order   []highlightCacheKey
+	entries map[highlightCacheKey]*list.Element
+	order   *list.List
 	bytes   int
 }
 
@@ -45,8 +51,12 @@ func (c *highlightCacheStore) get(key highlightCacheKey) (string, bool) {
 	if c.entries == nil {
 		return "", false
 	}
-	v, ok := c.entries[key]
-	return v, ok
+	elem, ok := c.entries[key]
+	if !ok {
+		return "", false
+	}
+	c.order.MoveToFront(elem)
+	return elem.Value.(*highlightCacheEntry).value, true
 }
 
 func (c *highlightCacheStore) put(key highlightCacheKey, value string) {
@@ -56,23 +66,25 @@ func (c *highlightCacheStore) put(key highlightCacheKey, value string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.entries == nil {
-		c.entries = make(map[highlightCacheKey]string, highlightCacheMaxEntries)
+		c.entries = make(map[highlightCacheKey]*list.Element, highlightCacheMaxEntries)
+		c.order = list.New()
 	}
-	if prev, exists := c.entries[key]; exists {
-		c.bytes += len(value) - len(prev)
-		c.entries[key] = value
+	if elem, exists := c.entries[key]; exists {
+		entry := elem.Value.(*highlightCacheEntry)
+		c.bytes += len(value) - len(entry.value)
+		entry.value = value
+		c.order.MoveToFront(elem)
 		return
 	}
-	for len(c.order) > 0 && (len(c.entries) >= highlightCacheMaxEntries || c.bytes+len(value) > highlightCacheMaxBytes) {
-		oldest := c.order[0]
-		c.order = c.order[1:]
-		if oldVal, ok := c.entries[oldest]; ok {
-			c.bytes -= len(oldVal)
-			delete(c.entries, oldest)
-		}
+	for c.order.Len() > 0 && (len(c.entries) >= highlightCacheMaxEntries || c.bytes+len(value) > highlightCacheMaxBytes) {
+		oldest := c.order.Back()
+		c.order.Remove(oldest)
+		entry := oldest.Value.(*highlightCacheEntry)
+		c.bytes -= len(entry.value)
+		delete(c.entries, entry.key)
 	}
-	c.entries[key] = value
-	c.order = append(c.order, key)
+	elem := c.order.PushFront(&highlightCacheEntry{key: key, value: value})
+	c.entries[key] = elem
 	c.bytes += len(value)
 }
 

@@ -1126,6 +1126,12 @@ func (p *PromptPreservingWriter) MarkSyntaxRefresh() {
 func (p *PromptPreservingWriter) ConsumeSyntaxRefresh() bool {
 	TerminalMu.Lock()
 	defer TerminalMu.Unlock()
+	return p.ConsumeSyntaxRefreshLocked()
+}
+
+// ConsumeSyntaxRefreshLocked consumes the pending syntax refresh flag while
+// TerminalMu is already held.
+func (p *PromptPreservingWriter) ConsumeSyntaxRefreshLocked() bool {
 	needed := p.needsSyntaxRefresh
 	p.needsSyntaxRefresh = false
 	return needed

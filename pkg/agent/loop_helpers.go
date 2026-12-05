@@ -92,8 +92,15 @@ func (a *Agent) prepareAgentStep(ctx context.Context, messages *[]db.Message, al
 	}
 
 	if iter > 1 && !skipDivider {
-		for lines := previousTrailingNewlines; lines < style.ActivityGapLines+1; lines++ {
-			fmt.Fprint(w, "\n")
+		writeGap := func() {
+			for lines := previousTrailingNewlines; lines < style.ActivityGapLines+1; lines++ {
+				fmt.Fprint(w, "\n")
+			}
+		}
+		if a.OnStepBoundary != nil {
+			a.OnStepBoundary(writeGap)
+		} else {
+			writeGap()
 		}
 		fmt.Fprintln(w, style.ActivityDivider(theme))
 	}

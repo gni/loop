@@ -50,8 +50,12 @@ type streamPresentationState struct {
 	// OnRepaintActiveTurn repaints the active turn on demand (e.g. as parallel
 	// tool calls start collapsed and resolve one by one under their own headers).
 	OnRepaintActiveTurn func() bool
-	TurnStartTime       time.Time
-	CurrentLoader       TurnLoader
+	// OnStepBoundary seals a completed assistant+tool step inside a multi-step
+	// turn, writes inter-step spacing outside both steps, and opens a fresh
+	// active step so live repaints stay O(1) across long continuous runs.
+	OnStepBoundary func(writeGap func())
+	TurnStartTime  time.Time
+	CurrentLoader  TurnLoader
 }
 
 func (a *Agent) setCurrentLoader(loader TurnLoader) {

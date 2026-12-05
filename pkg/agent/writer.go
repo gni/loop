@@ -55,11 +55,32 @@ func NewNewlineCounterWriter(w io.Writer) *NewlineCounterWriter {
 	return &NewlineCounterWriter{Writer: w}
 }
 
-func (n *NewlineCounterWriter) Write(p []byte) (int, error) {
+func (n *NewlineCounterWriter) renderWidth() int {
+	for w, depth := n.Writer, 0; w != nil && depth < 16; depth++ {
+		if sized, ok := w.(interface{ MarkdownWidth() int }); ok {
+			if width := sized.MarkdownWidth(); width > 0 {
+				return width
+			}
+		}
+		u, ok := w.(writerUnwrapper)
+		if !ok {
+			break
+		}
+		next := u.Unwrap()
+		if next == nil || next == w {
+			break
+		}
+		w = next
+	}
 	termW, _ := style.GetTerminalSize()
 	if termW <= 0 {
-		termW = 80
+		return 80
 	}
+	return termW
+}
+
+func (n *NewlineCounterWriter) Write(p []byte) (int, error) {
+	termW := n.renderWidth()
 
 	n.mu.Lock()
 	n.advanceLocked(p, termW)
@@ -288,10 +309,7 @@ func (n *NewlineCounterWriter) EnsureActivityGap() {
 // ResetAfterReplay gives tracked rows the same origin as the rebuilt screen.
 // The transcript contains display text and styling, without cursor movement.
 func (n *NewlineCounterWriter) ResetAfterReplay(transcript []byte) {
-	termW, _ := style.GetTerminalSize()
-	if termW <= 0 {
-		termW = 80
-	}
+	termW := n.renderWidth()
 	position := &NewlineCounterWriter{Writer: io.Discard}
 	position.advanceLocked(transcript, termW)
 

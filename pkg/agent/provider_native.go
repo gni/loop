@@ -341,14 +341,27 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 		}
 	}()
 
+	postFinishCtx, cancelPostFinish := context.WithCancel(streamCtx)
+	var postFinishTimer *time.Timer
+	var postFinishTimedOut atomic.Bool
+	defer func() {
+		if postFinishTimer != nil {
+			postFinishTimer.Stop()
+		}
+		cancelPostFinish()
+	}()
+
 	reader := sse.NewLimitedReader(response.Body, 128<<20)
 	reader.OnActivity = kick
 	for {
-		packet, err := reader.Read(streamCtx)
+		packet, err := reader.Read(postFinishCtx)
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
+			if ctx.Err() == nil && streamCtx.Err() == nil && postFinishTimedOut.Load() && state.complete && state.finish != "" {
+				break
+			}
 			if timeout := p.checkContextOrTimeout(ctx, streamCtx, timedOut, "LLM stream timed out after "); timeout != nil {
 				return result, timeout
 			}
@@ -370,6 +383,14 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 		}
 		if done {
 			break
+		}
+		if state.complete && state.finish != "" && postFinishTimer == nil {
+			if grace := p.postFinishGrace(); grace > 0 {
+				postFinishTimer = time.AfterFunc(grace, func() {
+					postFinishTimedOut.Store(true)
+					cancelPostFinish()
+				})
+			}
 		}
 	}
 
