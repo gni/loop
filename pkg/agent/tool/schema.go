@@ -303,7 +303,11 @@ func normalizeToolArguments(name, arguments string, value any) (any, error) {
 		return normalizeCreateSubagentArguments(object), nil
 	case "inspect_subagent", "remove_subagent":
 		copyAlias("name", "agent_name", "subagent_name", "agent", "subagent")
-	case "get_task_status", "stop_task":
+	case "get_task_status":
+		copyAlias("task_id", "id", "task", "taskId")
+		copyAlias("task_ids", "ids", "tasks")
+		copyAlias("wait_seconds", "wait", "timeout")
+	case "stop_task":
 		copyAlias("task_id", "id", "task", "taskId")
 	case "load_skill":
 		copyAlias("name", "skill", "skill_name")

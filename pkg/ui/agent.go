@@ -46,6 +46,12 @@ type ChatHistoryController interface {
 	ToggleQueueMenu() bool
 	CloseQueueMenu()
 	RefreshQueueMenu()
+	OpenTodoMenu() bool
+	ToggleTodoMenu() bool
+	RefreshTodoMenu()
+	OpenTasksMenu() bool
+	ToggleTasksMenu() bool
+	RefreshTasksMenu()
 }
 
 // AgentUIImpl implements agent.AgentUI and encapsulates the state of the TUI.
@@ -83,6 +89,8 @@ type AgentUIImpl struct {
 	QueueHitbox          *render.Hitbox
 	StatusHitbox         *render.Hitbox
 	StatusQueueHitbox    *render.Hitbox
+	StatusPlanHitbox     *render.Hitbox
+	StatusTasksHitbox    *render.Hitbox
 	LastCtrlD            time.Time
 	CtrlDTimer           *time.Timer
 	cursorHiddenByApp    bool
@@ -295,6 +303,12 @@ func (ui *AgentUIImpl) HitTestChrome(x, y int) render.HoverTarget {
 	if ui.StatusQueueHitbox != nil && ui.StatusQueueHitbox.Row == y && x >= ui.StatusQueueHitbox.StartCol && x <= ui.StatusQueueHitbox.EndCol {
 		return ui.StatusQueueHitbox.Target
 	}
+	if ui.StatusPlanHitbox != nil && ui.StatusPlanHitbox.Row == y && x >= ui.StatusPlanHitbox.StartCol && x <= ui.StatusPlanHitbox.EndCol {
+		return ui.StatusPlanHitbox.Target
+	}
+	if ui.StatusTasksHitbox != nil && ui.StatusTasksHitbox.Row == y && x >= ui.StatusTasksHitbox.StartCol && x <= ui.StatusTasksHitbox.EndCol {
+		return ui.StatusTasksHitbox.Target
+	}
 	return render.HoverNone
 }
 
@@ -307,7 +321,10 @@ func (ui *AgentUIImpl) SetHoverTarget(next render.HoverTarget) (changed bool, pr
 		return false, prev
 	}
 	ui.HoverTarget = next
-	if prev == render.HoverCollapseBadge || next == render.HoverCollapseBadge || prev == render.HoverQueueBadge || next == render.HoverQueueBadge {
+	if prev == render.HoverCollapseBadge || next == render.HoverCollapseBadge ||
+		prev == render.HoverQueueBadge || next == render.HoverQueueBadge ||
+		prev == render.HoverPlanBadge || next == render.HoverPlanBadge ||
+		prev == render.HoverTasksBadge || next == render.HoverTasksBadge {
 		ui.LastStatusBarText = ""
 	}
 	return true, prev
@@ -513,7 +530,34 @@ func (ui *AgentUIImpl) UpdatePlanStatus(completed, total int) {
 		}
 		syntaxTheme = ui.Config.SyntaxTheme
 	}
+	history := ui.ChatHistory
 	ui.StateMu.Unlock()
+	if history != nil {
+		history.RefreshTodoMenu()
+	}
+	if canDraw {
+		DrawStatusBar(os.Stderr, style.ResolveConfiguredTheme(themeName, syntaxTheme))
+	}
+}
+
+func (ui *AgentUIImpl) UpdateTasksStatus(activeCount int) {
+	ui.StateMu.Lock()
+	changed := ui.State.ActiveTasksCount != activeCount
+	ui.State.ActiveTasksCount = activeCount
+	canDraw := changed && ui.Enabled && !ui.InApprovalPrompt && !ui.InInteractiveMenu
+	themeName := ui.ActiveThemeName
+	syntaxTheme := ""
+	if ui.Config != nil {
+		if themeName == "" {
+			themeName = ui.Config.Theme
+		}
+		syntaxTheme = ui.Config.SyntaxTheme
+	}
+	history := ui.ChatHistory
+	ui.StateMu.Unlock()
+	if history != nil {
+		history.RefreshTasksMenu()
+	}
 	if canDraw {
 		DrawStatusBar(os.Stderr, style.ResolveConfiguredTheme(themeName, syntaxTheme))
 	}

@@ -48,7 +48,7 @@ func isPromptHoverTarget(t render.HoverTarget) bool {
 
 func isClickableChromeTarget(t render.HoverTarget) bool {
 	switch t {
-	case render.HoverCommandsButton, render.HoverThemeButton, render.HoverAutoBadge, render.HoverReasoningBadge, render.HoverCollapseBadge, render.HoverQueueBadge:
+	case render.HoverCommandsButton, render.HoverThemeButton, render.HoverAutoBadge, render.HoverReasoningBadge, render.HoverCollapseBadge, render.HoverQueueBadge, render.HoverPlanBadge, render.HoverTasksBadge:
 		return true
 	default:
 		return false
@@ -80,7 +80,7 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 			if isPromptHoverTarget(prev) {
 				ui.DrawStaticPromptSeparatorLocked(h.reader.W, live.ShowThinking, live.ReasoningEffort, theme)
 			}
-			if prev == render.HoverCollapseBadge || prev == render.HoverQueueBadge {
+			if prev == render.HoverCollapseBadge || prev == render.HoverQueueBadge || prev == render.HoverPlanBadge || prev == render.HoverTasksBadge {
 				ui.DrawStatusBarLocked(h.reader.W, theme)
 			}
 			if prev == render.HoverQueueBadge {
@@ -112,7 +112,10 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 	if isPromptHoverTarget(prev) || isPromptHoverTarget(next) {
 		ui.DrawStaticPromptSeparatorLocked(h.reader.W, live.ShowThinking, live.ReasoningEffort, theme)
 	}
-	if prev == render.HoverCollapseBadge || next == render.HoverCollapseBadge || prev == render.HoverQueueBadge || next == render.HoverQueueBadge {
+	if prev == render.HoverCollapseBadge || next == render.HoverCollapseBadge ||
+		prev == render.HoverQueueBadge || next == render.HoverQueueBadge ||
+		prev == render.HoverPlanBadge || next == render.HoverPlanBadge ||
+		prev == render.HoverTasksBadge || next == render.HoverTasksBadge {
 		ui.DrawStatusBarLocked(h.reader.W, theme)
 	}
 	if prev == render.HoverQueueBadge || next == render.HoverQueueBadge {
@@ -207,6 +210,24 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 		}
 		if h.reader.OnOpenQueueModal != nil {
 			h.reader.OnOpenQueueModal()
+		}
+		return true, nil
+	case render.HoverPlanBadge:
+		if len(h.a.GetTodos()) == 0 {
+			return true, nil
+		}
+		if !h.isNativeScroll() {
+			h.ToggleTodoMenu()
+			return true, nil
+		}
+		return true, nil
+	case render.HoverTasksBadge:
+		if len(h.a.ListTasks()) == 0 {
+			return true, nil
+		}
+		if !h.isNativeScroll() {
+			h.ToggleTasksMenu()
+			return true, nil
 		}
 		return true, nil
 	default:

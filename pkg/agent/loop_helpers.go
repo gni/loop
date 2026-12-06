@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	"loop/pkg/agent/run"
@@ -11,12 +12,22 @@ import (
 	"loop/pkg/ui/style"
 )
 
+func formatTaskCompletionMessage(notices []string) string {
+	if len(notices) == 0 {
+		return ""
+	}
+	return "[Background task updates]\n" + strings.Join(notices, "\n") + "\nUse get_task_status to inspect output."
+}
+
 func (a *Agent) appendTurnInput(messages *[]db.Message, prompt, sessionID string) {
 	a.MessagesMu.RLock()
 	run.RestoreTask(a.Context(), latestHistoricalTask(*messages))
 	a.MessagesMu.RUnlock()
 	if pending := a.TakePendingSystemEvent(); pending != "" {
 		prompt = fmt.Sprintf("[%s]\n\n%s", pending, prompt)
+	}
+	if notices := a.TakePendingTaskCompletions(); len(notices) > 0 {
+		prompt = formatTaskCompletionMessage(notices) + "\n\n" + prompt
 	}
 	if staged := a.TakeStagedAttachments(); len(staged) > 0 {
 		stagedText, stagedBlocks := FormatStagedAttachments(staged)
@@ -53,6 +64,16 @@ func (a *Agent) appendTurnInput(messages *[]db.Message, prompt, sessionID string
 
 func (a *Agent) prepareAgentStep(ctx context.Context, messages *[]db.Message, allowlist []string, sessionID string, iter int, previousTrailingNewlines int, skipDivider bool, engine *TurnEngine, sink HistorySink, timer *TimingRecorder, w io.Writer, theme style.UITheme) (globalPromptTokensEst, effectiveLimit int, err error) {
 	engine.BeginTurn()
+
+	if iter > 1 {
+		if notices := a.TakePendingTaskCompletions(); len(notices) > 0 {
+			sink.Append(db.Message{
+				Role:        "user",
+				ContextKind: "runtime",
+				Content:     formatTaskCompletionMessage(notices),
+			})
+		}
+	}
 
 	a.MessagesMu.RLock()
 	stepSnapshot := append([]db.Message(nil), (*messages)...)

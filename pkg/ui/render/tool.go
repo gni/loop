@@ -573,7 +573,24 @@ func renderEditSummary(w io.Writer, theme style.UITheme, toolName string, argsJS
 }
 
 func renderTaskSummary(w io.Writer, theme style.UITheme, toolName, argsJSON, output string, collapse bool) {
-	id := ExtractToolTarget(toolName, argsJSON)
+	if strings.TrimSpace(output) == "No background tasks registered." {
+		fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Render("⎿  No background tasks registered."))
+		return
+	}
+	sections := strings.Split(output, "\n\n---\n\n")
+	for _, section := range sections {
+		renderSingleTaskSummary(w, theme, toolName, argsJSON, section, len(sections) == 1, collapse)
+	}
+}
+
+func renderSingleTaskSummary(w io.Writer, theme style.UITheme, toolName, argsJSON, output string, single bool, collapse bool) {
+	id := ""
+	if single {
+		id = ExtractToolTarget(toolName, argsJSON)
+		if id == "all" || strings.Contains(id, ",") {
+			id = ""
+		}
+	}
 	if id == "" {
 		fields := strings.Fields(output)
 		if len(fields) > 1 && fields[0] == "Task" {

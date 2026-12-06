@@ -48,3 +48,9 @@ type BackgroundTaskSpawner interface {
 type ContextTaskSpawner interface {
 	SpawnTaskContext(context.Context, string, io.Writer) (string, error)
 }
+type TaskWaiter interface {
+	WaitForTasks(ctx context.Context, ids []string, waitAll bool, timeout time.Duration) error
+}
+type TaskIDsLister interface {
+	ListTaskIDs() []string
+}

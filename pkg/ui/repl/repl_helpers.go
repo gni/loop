@@ -191,7 +191,9 @@ func startREPLSystemNotifications(a *agent.Agent, kiReader *interceptor.KeyInter
 				live := a.LiveSettings()
 				theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 				ui.DrawStatusBar(os.Stderr, theme)
-				a.SetPendingSystemEvent(event)
+				if !strings.HasPrefix(event, "Background task ") {
+					a.SetPendingSystemEvent(event)
+				}
 				if event != "" && kiReader.IsAtMainPrompt.Load() {
 					ui.GetUI().SetPromptHint(fmt.Sprintf("[%s]", event), 3*time.Second, func() {
 						if kiReader.InputContext != nil && kiReader.InputContext.Err() != nil {

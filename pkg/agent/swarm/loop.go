@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"sync"
 	"time"
 
 	"loop/pkg/agent"
@@ -20,13 +21,46 @@ func (ma *MultiAgent) streamBufferView() io.Writer {
 	return &streamBufferWriter{ma: ma}
 }
 
+type lockedSwarmWriter struct {
+	mu *sync.Mutex
+	w  io.Writer
+}
+
+func (lw *lockedSwarmWriter) Write(p []byte) (int, error) {
+	if lw == nil || lw.w == nil {
+		return len(p), nil
+	}
+	if lw.mu != nil {
+		lw.mu.Lock()
+		defer lw.mu.Unlock()
+	}
+	return lw.w.Write(p)
+}
+
+func (lw *lockedSwarmWriter) Unwrap() io.Writer {
+	if lw == nil {
+		return nil
+	}
+	return lw.w
+}
+
 func (ma *MultiAgent) resolveWriter(fallback io.Writer) io.Writer {
+	w := fallback
 	if ma != nil && ma.BaseAgent != nil {
-		if w := ma.BaseAgent.CurrentWriter(); w != nil {
-			return w
+		if cw := ma.BaseAgent.CurrentWriter(); cw != nil {
+			w = cw
 		}
 	}
-	return fallback
+	if w == nil {
+		return nil
+	}
+	if _, already := w.(*lockedSwarmWriter); already {
+		return w
+	}
+	if ma != nil && ma.Manager != nil {
+		return &lockedSwarmWriter{mu: &ma.Manager.writeMu, w: w}
+	}
+	return w
 }
 
 func (ma *MultiAgent) setActiveTurn(ctx context.Context, cancel context.CancelFunc, started time.Time) {

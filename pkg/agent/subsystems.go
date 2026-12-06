@@ -104,7 +104,7 @@ type turnRuntimeState struct {
 	sessionNameKnown        bool
 	sessionNameDirty        bool
 	liveToolWriter          io.Writer
-	suppressLiveWriter      bool
+	suppressLiveWriterDepth int
 	currentWriter           io.Writer
 	currentContext          context.Context
 	currentTheme            style.UITheme
@@ -125,13 +125,14 @@ type turnRuntimeState struct {
 
 // coordinationState tracks swarm membership, system events, and task todos.
 type coordinationState struct {
-	SpawnedAgents      map[string]bool
-	SpawnedAgentsMu    sync.RWMutex
-	SystemEvents       chan string
-	pendingSystemEvent string
-	MultiAgentManager  any
-	Todos              []tool.TodoItem
-	TodosMu            sync.RWMutex
+	SpawnedAgents          map[string]bool
+	SpawnedAgentsMu        sync.RWMutex
+	SystemEvents           chan string
+	pendingSystemEvent     string
+	pendingTaskCompletions []string
+	MultiAgentManager      any
+	Todos                  []tool.TodoItem
+	TodosMu                sync.RWMutex
 }
 
 // TurnStatusPresenter is an optional AgentUI capability that styles turn footer

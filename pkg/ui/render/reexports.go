@@ -16,12 +16,14 @@ type (
 	ConsoleControls    = chrome.ConsoleControls
 	HoverTarget        = chrome.HoverTarget
 	Hitbox             = chrome.Hitbox
+	InlinePanelOptions = chrome.InlinePanelOptions
 	QueueMenuHover     = chrome.QueueMenuHover
 	QueueMenuHoverKind = chrome.QueueMenuHoverKind
 	QueueMenuItem      = chrome.QueueMenuItem
 	QueueMenuLayout    = chrome.QueueMenuLayout
 	QueueMenuRowHit    = chrome.QueueMenuRowHit
 	SlashCommandItem   = chrome.SlashCommandItem
+	StatusBarHitboxes  = chrome.StatusBarHitboxes
 	StatusBarState     = chrome.StatusBarState
 )
 
@@ -34,6 +36,8 @@ const (
 	HoverGitBranch      = chrome.HoverGitBranch
 	HoverCollapseBadge  = chrome.HoverCollapseBadge
 	HoverQueueBadge     = chrome.HoverQueueBadge
+	HoverPlanBadge      = chrome.HoverPlanBadge
+	HoverTasksBadge     = chrome.HoverTasksBadge
 
 	QueueMenuHoverNone   = chrome.QueueMenuHoverNone
 	QueueMenuHoverClose  = chrome.QueueMenuHoverClose
@@ -52,11 +56,13 @@ var (
 	FormatStaticStatsContent           = chrome.FormatStaticStatsContent
 	FormatStatusBarLine                = chrome.FormatStatusBarLine
 	FormatStatusBarLineLayout          = chrome.FormatStatusBarLineLayout
+	FormatStatusBarLineHitboxes        = chrome.FormatStatusBarLineHitboxes
 	LayoutPrompt                       = chrome.LayoutPrompt
 	MovePromptVertical                 = chrome.MovePromptVertical
 	FilterSlashCommands                = chrome.FilterSlashCommands
 	RenderSlashMenuRows                = chrome.RenderSlashMenuRows
 	RenderQueueMenuRows                = chrome.RenderQueueMenuRows
+	RenderInlinePanelRows              = chrome.RenderInlinePanelRows
 )
 
 // Scrollback types and helpers.

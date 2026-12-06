@@ -15,6 +15,21 @@ type backgroundTasks struct {
 	NextTaskID    int
 	StreamingTask string
 	taskOutput    taskOutputState
+	taskChangeCh  chan struct{}
+}
+
+func (a *Agent) broadcastTaskChangeLocked() {
+	if a.taskChangeCh != nil {
+		close(a.taskChangeCh)
+		a.taskChangeCh = nil
+	}
+}
+
+func (a *Agent) taskChangeChanLocked() <-chan struct{} {
+	if a.taskChangeCh == nil {
+		a.taskChangeCh = make(chan struct{})
+	}
+	return a.taskChangeCh
 }
 
 // TasksMu protects the queue. One caller drains it outside all task locks,

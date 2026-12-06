@@ -132,16 +132,42 @@ func compactRuntimeMessages(messages []db.Message) []db.Message {
 					Action string `json:"action"`
 				}
 				_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
-				var state task.State
-				var report task.Report
-				if task.DecodeProgressReport(msg.Content, &state) == nil && state.Status != "" {
-					_ = task.DecodeProgressReport(msg.Content, &report)
-					if state.Objective != "" || len(state.Observations) > 0 || state.ID != "" {
-						advisory := report.Advisory
-						report = task.ProgressReport(&state, args.Action != "update")
-						report.Advisory = advisory
-					} else if args.Action == "update" {
-						report.Summary, report.Plan, report.Remaining = "", nil, nil
+				var raw struct {
+					task.State
+					Verification   json.RawMessage `json:"verification"`
+					Advisory       string          `json:"advisory"`
+					StepsCompleted int             `json:"steps_completed"`
+					StepsTotal     int             `json:"steps_total"`
+					Pending        int             `json:"pending"`
+				}
+				if task.DecodeProgressReport(msg.Content, &raw) == nil && raw.Status != "" {
+					var report task.Report
+					if raw.Objective != "" || len(raw.Observations) > 0 || raw.ID != "" {
+						_ = json.Unmarshal(raw.Verification, &raw.State.Verification)
+						report = task.ProgressReport(&raw.State, args.Action != "update")
+						report.Advisory = raw.Advisory
+					} else {
+						var verStr string
+						if json.Unmarshal(raw.Verification, &verStr) != nil {
+							var verObj task.Verification
+							if json.Unmarshal(raw.Verification, &verObj) == nil {
+								verStr = verObj.Stage
+							}
+						}
+						report = task.Report{
+							Advisory:       raw.Advisory,
+							Status:         raw.Status,
+							Summary:        raw.Summary,
+							Remaining:      raw.Remaining,
+							Plan:           raw.Plan,
+							StepsCompleted: raw.StepsCompleted,
+							StepsTotal:     raw.StepsTotal,
+							Pending:        raw.Pending,
+							Verification:   verStr,
+						}
+						if args.Action == "update" {
+							report.Summary, report.Plan, report.Remaining = "", nil, nil
+						}
 					}
 					if encoded, err := json.Marshal(report); err == nil {
 						msg.Content = string(encoded)

@@ -2,10 +2,12 @@ package agent
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"maps"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"loop/pkg/config"
@@ -23,6 +25,7 @@ func (a *Agent) SetActiveSessionID(sessionID string) {
 		a.sessionAutoApprove = false
 		a.sessionApprovedScopes = nil
 		a.sessionName, a.sessionNameKnown, a.sessionNameDirty = "", false, false
+		a.pendingTaskCompletions = nil
 	}
 	a.activeSessionID = sessionID
 	a.stateMu.Unlock()
@@ -75,6 +78,40 @@ func (a *Agent) TakePendingSystemEvent() string {
 	event := a.pendingSystemEvent
 	a.pendingSystemEvent = ""
 	return event
+}
+
+func (a *Agent) recordTaskCompletionNotice(id, status, command string) {
+	if a == nil || id == "" {
+		return
+	}
+	summary := strings.Join(strings.Fields(command), " ")
+	if len([]rune(summary)) > 80 {
+		summary = style.TruncateRunes(summary, 80)
+	}
+	line := fmt.Sprintf("- %s %s", id, status)
+	if summary != "" {
+		line = fmt.Sprintf("- %s %s (command: %s)", id, status, summary)
+	}
+	a.stateMu.Lock()
+	if len(a.pendingTaskCompletions) >= 32 {
+		a.pendingTaskCompletions = a.pendingTaskCompletions[1:]
+	}
+	a.pendingTaskCompletions = append(a.pendingTaskCompletions, line)
+	a.stateMu.Unlock()
+}
+
+func (a *Agent) TakePendingTaskCompletions() []string {
+	if a == nil {
+		return nil
+	}
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	if len(a.pendingTaskCompletions) == 0 {
+		return nil
+	}
+	out := append([]string(nil), a.pendingTaskCompletions...)
+	a.pendingTaskCompletions = nil
+	return out
 }
 
 func (a *Agent) GetExecutionEnv() map[string]string {
@@ -206,14 +243,18 @@ func (a *Agent) SetLastGenerationDuration(d time.Duration) {
 
 func (a *Agent) SetSuppressLiveWriter(suppressed bool) {
 	a.stateMu.Lock()
-	a.suppressLiveWriter = suppressed
+	if suppressed {
+		a.suppressLiveWriterDepth++
+	} else if a.suppressLiveWriterDepth > 0 {
+		a.suppressLiveWriterDepth--
+	}
 	a.stateMu.Unlock()
 }
 
 func (a *Agent) GetLiveWriter() io.Writer {
 	a.stateMu.Lock()
 	w := a.liveToolWriter
-	suppressed := a.suppressLiveWriter
+	suppressed := a.suppressLiveWriterDepth > 0
 	a.stateMu.Unlock()
 	if suppressed {
 		return nil

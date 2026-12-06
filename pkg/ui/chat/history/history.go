@@ -44,6 +44,7 @@ type ChatHistory struct {
 	slashExtraLoaded                                bool
 	queueMenuOpen                                   bool
 	queueMenuOpenAtomic                             atomic.Bool
+	queuePanelMode                                  inlinePanelMode
 	queueSelected, queueScroll                      int
 	queueHover                                      render.QueueMenuHover
 	queueMenuHeaderRow                              int

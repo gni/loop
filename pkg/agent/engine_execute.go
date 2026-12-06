@@ -292,22 +292,14 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 			continue
 		}
 
-		if strings.HasPrefix(plan.call.Function.Name, "subagent__") {
-			plan.started = true
-			rich, err := tool.ExecutePreparedResult(executionContext(e, a), plan.executor, plan.call.Function.Arguments)
-			plan.rich = rich
-			plan.output, plan.toolErr = e.applyAfterHook(plan.call, rich.Output, err)
-			ready <- i
-			continue
-		}
-
 		wg.Add(1)
 		go func(i int, p *callPlan) {
 			defer wg.Done()
 			defer func() { ready <- i }()
-			// Lightweight in-memory state updates (todo, task_state) do not do
-			// heavy I/O and should never wait behind slow sibling workers.
-			if !isBatchNonBlockingTool(p.call.Function.Name) {
+			// Lightweight state updates, background task waits, and delegated
+			// subagents do not do local disk I/O and must never starve sibling
+			// codebase reads or wait behind slow local workers.
+			if !bypassesParallelIOSem(p.call.Function.Name) {
 				select {
 				case sem <- struct{}{}:
 					defer func() { <-sem }()

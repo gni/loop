@@ -18,20 +18,27 @@ import (
 func renderTaskState(w io.Writer, output, arguments string, collapse bool, theme style.UITheme) bool {
 	var report struct {
 		task.State
-		StepsCompleted int `json:"steps_completed"`
-		StepsTotal     int `json:"steps_total"`
-		Pending        int `json:"pending"`
+		Verification   json.RawMessage `json:"verification"`
+		StepsCompleted int             `json:"steps_completed"`
+		StepsTotal     int             `json:"steps_total"`
+		Pending        int             `json:"pending"`
 	}
 	if task.DecodeProgressReport(output, &report) != nil || report.Status == "" {
 		return false
 	}
 	state := report.State
-	if state.Summary == "" {
+	if state.Summary == "" || len(state.Remaining) == 0 {
 		var args struct {
-			Summary string `json:"summary"`
+			Summary   string   `json:"summary"`
+			Remaining []string `json:"remaining"`
 		}
 		if json.Unmarshal([]byte(arguments), &args) == nil {
-			state.Summary = args.Summary
+			if state.Summary == "" {
+				state.Summary = args.Summary
+			}
+			if len(state.Remaining) == 0 && len(args.Remaining) > 0 {
+				state.Remaining = args.Remaining
+			}
 		}
 	}
 	if state.Status == task.Completed && (report.Pending > 0 || len(state.Pending()) > 0) {

@@ -100,6 +100,8 @@ func DrawStatusBarLocked(w io.Writer, theme UITheme) {
 	showCollapse := true
 	hoverCollapse := ui.HoverTarget == render.HoverCollapseBadge
 	hoverQueue := ui.HoverTarget == render.HoverQueueBadge
+	hoverPlan := ui.HoverTarget == render.HoverPlanBadge
+	hoverTasks := ui.HoverTarget == render.HoverTasksBadge
 	expandTooltips := true
 	nativeScroll := false
 	if ui.Config != nil {
@@ -111,16 +113,27 @@ func DrawStatusBarLocked(w io.Writer, theme UITheme) {
 		if nativeScroll {
 			hoverCollapse = false
 			hoverQueue = false
+			hoverPlan = false
+			hoverTasks = false
 		}
 	}
 	lastText := ui.LastStatusBarText
 	ui.StateMu.Unlock()
 
-	queueRow := height
+	badgeRow := height
 	if nativeScroll {
-		queueRow = 0
+		badgeRow = 0
 	}
-	newStatusBarText, queueHB := render.FormatStatusBarLineLayout(stateSnapshot, theme, width, queueRow, hoverQueue)
+	hoveredBadge := render.HoverNone
+	switch {
+	case hoverQueue:
+		hoveredBadge = render.HoverQueueBadge
+	case hoverPlan:
+		hoveredBadge = render.HoverPlanBadge
+	case hoverTasks:
+		hoveredBadge = render.HoverTasksBadge
+	}
+	newStatusBarText, badgeHitboxes := render.FormatStatusBarLineHitboxes(stateSnapshot, theme, width, badgeRow, hoveredBadge)
 	indicator := ""
 	if showCollapse {
 		indicator = "▾"
@@ -139,11 +152,19 @@ func DrawStatusBarLocked(w io.Writer, theme UITheme) {
 	if hoverQueue {
 		hoverTag += ":QH"
 	}
+	if hoverPlan {
+		hoverTag += ":PH"
+	}
+	if hoverTasks {
+		hoverTag += ":TH"
+	}
 	deltaKey := newStatusBarText + indicator + hoverTag
 
 	if deltaKey == lastText {
 		ui.StateMu.Lock()
-		ui.StatusQueueHitbox = queueHB
+		ui.StatusQueueHitbox = badgeHitboxes.Queue
+		ui.StatusPlanHitbox = badgeHitboxes.Plan
+		ui.StatusTasksHitbox = badgeHitboxes.Tasks
 		ui.StateMu.Unlock()
 		return
 	}
@@ -161,6 +182,8 @@ func DrawStatusBarLocked(w io.Writer, theme UITheme) {
 	hb := render.DrawStatusBarWithHover(agent.UnwrapWriter(w), theme, width, height, scrollBottom, indicator, collapse, hoverCollapse, expandTooltips, newStatusBarText)
 	ui.StateMu.Lock()
 	ui.StatusHitbox = hb
-	ui.StatusQueueHitbox = queueHB
+	ui.StatusQueueHitbox = badgeHitboxes.Queue
+	ui.StatusPlanHitbox = badgeHitboxes.Plan
+	ui.StatusTasksHitbox = badgeHitboxes.Tasks
 	ui.StateMu.Unlock()
 }

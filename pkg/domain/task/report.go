@@ -93,7 +93,8 @@ func NeedsProgress(state *State) bool {
 func ShowProgressNotice(output, arguments string) bool {
 	var report struct {
 		Report
-		Unchanged bool `json:"unchanged"`
+		Verification json.RawMessage `json:"verification"`
+		Unchanged    bool            `json:"unchanged"`
 	}
 	if DecodeProgressReport(output, &report) != nil {
 		return true

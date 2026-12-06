@@ -311,18 +311,29 @@ func (e *TurnEngine) canRunStateUpdateInParallel(tc db.ToolCall) bool {
 	}
 }
 
+func (e *TurnEngine) canRunSubagentInParallel(tc db.ToolCall) bool {
+	if !e.parallelExecutionAllowed() || e.needsInteractiveApproval(tc) {
+		return false
+	}
+	return strings.HasPrefix(tool.NormalizeName(tc.Function.Name), "subagent__")
+}
+
 // parallelBatchEnd returns the exclusive end index for a maximal contiguous
-// parallel batch starting at start. Read-only parallel tools batch together
-// (including at most one plan/state update such as todo, which never touches
-// workspace files), and disjoint-file edit/write calls batch together, without
-// mixing file reads and file mutations or overlapping on the same file.
+// parallel batch starting at start. Read-only parallel tools, distinct subagent
+// calls, and at most one plan/state update (such as todo, which never touches
+// workspace files) batch together; disjoint-file edit/write calls batch
+// together without mixing file reads and file mutations or overlapping files.
 func (e *TurnEngine) parallelBatchEnd(calls []db.ToolCall, start int) int {
 	if start < 0 || start >= len(calls) || !e.parallelExecutionAllowed() {
 		return start + 1
 	}
-	if e.canRunToolInParallel(calls[start]) || e.canRunStateUpdateInParallel(calls[start]) {
+	if e.canRunToolInParallel(calls[start]) || e.canRunStateUpdateInParallel(calls[start]) || e.canRunSubagentInParallel(calls[start]) {
 		batchBashDir := ""
 		hasStateUpdate := e.canRunStateUpdateInParallel(calls[start])
+		var seenSubagents map[string]bool
+		if e.canRunSubagentInParallel(calls[start]) {
+			seenSubagents = map[string]bool{tool.NormalizeName(calls[start].Function.Name): true}
+		}
 		if tool.NormalizeName(calls[start].Function.Name) == "bash" {
 			batchBashDir = bashtool.ExplicitDir(calls[start].Function.Arguments)
 		}
@@ -343,6 +354,18 @@ func (e *TurnEngine) parallelBatchEnd(calls []db.ToolCall, start int) int {
 			}
 			if !hasStateUpdate && e.canRunStateUpdateInParallel(calls[end]) {
 				hasStateUpdate = true
+				end++
+				continue
+			}
+			if e.canRunSubagentInParallel(calls[end]) {
+				subName := tool.NormalizeName(calls[end].Function.Name)
+				if seenSubagents[subName] {
+					break
+				}
+				if seenSubagents == nil {
+					seenSubagents = make(map[string]bool)
+				}
+				seenSubagents[subName] = true
 				end++
 				continue
 			}

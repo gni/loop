@@ -239,6 +239,22 @@ func ExtractToolTarget(toolName string, argsJSON string) string {
 		if p := getString(subagentKeys...); p != "" {
 			return p
 		}
+		if toolName == "get_task_status" {
+			for _, key := range []string{"task_ids", "ids", "tasks"} {
+				if raw, ok := argsMap[key].([]any); ok && len(raw) > 0 {
+					var ids []string
+					for _, item := range raw {
+						if s := strings.TrimSpace(fmt.Sprint(item)); s != "" {
+							ids = append(ids, s)
+						}
+					}
+					if len(ids) > 0 {
+						return strings.Join(ids, ", ")
+					}
+				}
+			}
+			return "all"
+		}
 	}
 
 	if strings.Contains(toolName, "todo") || strings.Contains(toolName, "plan") {

@@ -94,6 +94,7 @@ func (tw *taskWriter) Write(p []byte) (n int, err error) {
 		drain = tw.agent.queueTaskOutputLocked(tw.w, append([]byte(nil), tw.filtered.Bytes()...))
 	}
 	tw.filtered.Reset()
+	tw.agent.broadcastTaskChangeLocked()
 	tw.agent.TasksMu.Unlock()
 	if drain {
 		go tw.agent.drainTaskOutput()
@@ -287,6 +288,7 @@ func (a *Agent) SpawnTaskWithOptions(ctx context.Context, command string, w io.W
 		task.Pgid = cmd.Process.Pid
 	}
 	task.mu.Unlock()
+	a.syncTasksUI()
 
 	// Background subprocesses must not survive agent lifetime cancellation.
 	stopWatcher := make(chan struct{})
@@ -337,17 +339,20 @@ func (a *Agent) SpawnTaskWithOptions(ctx context.Context, command string, w io.W
 		if wasStreaming {
 			drain = a.queueTaskOutputLocked(w, fmt.Appendf(nil, "\n[task %s finished with status: %s]\n", task.ID, finalStatus))
 		}
+		a.broadcastTaskChangeLocked()
 		a.TasksMu.Unlock()
 		if drain {
 			go a.drainTaskOutput()
 		}
 
 		if tracked && a.checkTaskContext(context.Background(), sessionID, generation) == nil {
+			a.recordTaskCompletionNotice(task.ID, finalStatus, task.Command)
 			select {
 			case a.SystemEvents <- fmt.Sprintf("Background task %s finished: %s", task.ID, finalStatus):
 			default:
 			}
 		}
+		a.syncTasksUI()
 	}()
 
 	return id, nil
@@ -371,6 +376,15 @@ func (a *Agent) checkTaskContext(ctx context.Context, sessionID string, generati
 	return nil
 }
 
+func (a *Agent) syncTasksUI() {
+	if a == nil || a.UI == nil {
+		return
+	}
+	if updater, ok := a.UI.(interface{ UpdateTasksStatus(activeCount int) }); ok {
+		updater.UpdateTasksStatus(a.CountActiveTasks())
+	}
+}
+
 func (a *Agent) KillTask(id string) error {
 	resolvedID, task, err := a.lookupTask(id)
 	if err != nil {
@@ -378,21 +392,26 @@ func (a *Agent) KillTask(id string) error {
 	}
 
 	task.mu.Lock()
-	defer task.mu.Unlock()
-
 	if task.Status != "running" {
-		return fmt.Errorf("task %s is not running (status: %s)", resolvedID, task.Status)
+		status := task.Status
+		task.mu.Unlock()
+		return fmt.Errorf("task %s is not running (status: %s)", resolvedID, status)
 	}
 	killTaskProcessLocked(task)
+	task.mu.Unlock()
+
+	a.TasksMu.Lock()
+	a.broadcastTaskChangeLocked()
+	a.TasksMu.Unlock()
+	a.syncTasksUI()
 	return nil
 }
 
 func (a *Agent) RemoveTask(id string) error {
 	a.TasksMu.Lock()
-	defer a.TasksMu.Unlock()
-
 	resolvedID, task := a.findTaskLocked(id)
 	if task == nil {
+		a.TasksMu.Unlock()
 		return errors.New(RuntimeMessagef("task_not_found", "task %s not found", resolvedID))
 	}
 
@@ -406,6 +425,9 @@ func (a *Agent) RemoveTask(id string) error {
 	if a.StreamingTask == resolvedID {
 		a.StreamingTask = ""
 	}
+	a.broadcastTaskChangeLocked()
+	a.TasksMu.Unlock()
+	a.syncTasksUI()
 	return nil
 }
 
@@ -507,6 +529,108 @@ func (a *Agent) ListTasks() []TaskInfo {
 		return compareTaskID(list[i].ID, list[j].ID)
 	})
 	return list
+}
+
+// ListTaskIDs returns all tracked background task IDs in stable numeric order.
+func (a *Agent) ListTaskIDs() []string {
+	if a == nil {
+		return nil
+	}
+	a.TasksMu.Lock()
+	ids := make([]string, 0, len(a.Tasks))
+	for id := range a.Tasks {
+		ids = append(ids, id)
+	}
+	a.TasksMu.Unlock()
+	sort.Slice(ids, func(i, j int) bool {
+		return compareTaskID(ids[i], ids[j])
+	})
+	return ids
+}
+
+// WaitForTasks blocks until targeted background tasks satisfy the wait condition,
+// the timeout expires, or ctx is cancelled. When waitAll is false it wakes as
+// soon as any target task finishes or emits new output; when waitAll is true it
+// waits until none of the targeted tasks remain running.
+func (a *Agent) WaitForTasks(ctx context.Context, ids []string, waitAll bool, timeout time.Duration) error {
+	if a == nil || timeout <= 0 || len(ids) == 0 {
+		return nil
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	const maxTaskWait = 60 * time.Second
+	if timeout > maxTaskWait {
+		timeout = maxTaskWait
+	}
+
+	type taskProgress struct {
+		status string
+		bytes  int64
+		exists bool
+	}
+	snapshot := func() (map[string]taskProgress, <-chan struct{}) {
+		a.TasksMu.Lock()
+		defer a.TasksMu.Unlock()
+		state := make(map[string]taskProgress, len(ids))
+		for _, raw := range ids {
+			_, t := a.findTaskLocked(raw)
+			if t == nil {
+				state[raw] = taskProgress{}
+				continue
+			}
+			t.mu.Lock()
+			state[raw] = taskProgress{
+				status: t.Status,
+				bytes:  t.stdoutBytes + t.stderrBytes,
+				exists: true,
+			}
+			t.mu.Unlock()
+		}
+		return state, a.taskChangeChanLocked()
+	}
+
+	initial, ch := snapshot()
+	satisfied := func(cur map[string]taskProgress) bool {
+		if waitAll {
+			for _, id := range ids {
+				if p := cur[id]; p.exists && p.status == "running" {
+					return false
+				}
+			}
+			return true
+		}
+		for _, id := range ids {
+			p := cur[id]
+			if !p.exists || p.status != "running" {
+				return true
+			}
+			if p.bytes > initial[id].bytes {
+				return true
+			}
+		}
+		return false
+	}
+	if satisfied(initial) {
+		return nil
+	}
+
+	timer := time.NewTimer(timeout)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+			return nil
+		case <-ch:
+			cur, nextCh := snapshot()
+			ch = nextCh
+			if satisfied(cur) {
+				return nil
+			}
+		}
+	}
 }
 
 func parseTaskNumericID(id string) (int, bool) {
@@ -614,8 +738,15 @@ func (a *Agent) KillAllTasks() int {
 		return 0
 	}
 	a.TasksMu.Lock()
-	defer a.TasksMu.Unlock()
-	return a.killAllTasksLocked()
+	killed := a.killAllTasksLocked()
+	if killed > 0 {
+		a.broadcastTaskChangeLocked()
+	}
+	a.TasksMu.Unlock()
+	if killed > 0 {
+		a.syncTasksUI()
+	}
+	return killed
 }
 
 // The registry lock prevents tasks from being added while they are stopped.
@@ -638,7 +769,6 @@ func (a *Agent) ClearTasks() int {
 		return 0
 	}
 	a.TasksMu.Lock()
-	defer a.TasksMu.Unlock()
 	count := len(a.Tasks)
 	a.killAllTasksLocked()
 	a.stateMu.Lock()
@@ -651,6 +781,9 @@ func (a *Agent) ClearTasks() int {
 	a.taskOutput.bytes = 0
 	a.taskOutput.dropped = false
 	a.taskOutput.generation++
+	a.broadcastTaskChangeLocked()
+	a.TasksMu.Unlock()
+	a.syncTasksUI()
 	return count
 }
 

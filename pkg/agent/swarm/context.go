@@ -100,6 +100,29 @@ func (mac *multiAgentContext) SpawnTaskWithOptions(ctx context.Context, command 
 	return id, err
 }
 
+func (mac *multiAgentContext) WaitForTasks(ctx context.Context, ids []string, waitAll bool, timeout time.Duration) error {
+	waiter, ok := mac.AgentContext.(domaintool.TaskWaiter)
+	if !ok {
+		return nil
+	}
+	ownerContext := mac.Context()
+	if err := ownerContext.Err(); err != nil {
+		return err
+	}
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(ownerContext, cancel)
+	defer stop()
+	return waiter.WaitForTasks(waitCtx, ids, waitAll, timeout)
+}
+
+func (mac *multiAgentContext) ListTaskIDs() []string {
+	if lister, ok := mac.AgentContext.(domaintool.TaskIDsLister); ok {
+		return lister.ListTaskIDs()
+	}
+	return nil
+}
+
 func (mac *multiAgentContext) IsShellExecutionAllowed() bool {
 	gate, ok := mac.AgentContext.(domaintool.ShellExecutionGate)
 	return ok && gate.IsShellExecutionAllowed()

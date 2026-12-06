@@ -20,6 +20,7 @@ type MultiAgentManager struct {
 	Agents      map[string]*MultiAgent
 	ActiveAgent *MultiAgent
 	mu          sync.RWMutex
+	writeMu     sync.Mutex
 	w           io.Writer
 	theme       style.UITheme
 	agentsDir   string

@@ -171,11 +171,15 @@
     },
     "get_task_status": {
       "name": "get_task_status",
-      "description": "Fetch the status and buffered stdout/stderr of a background task.",
-      "snippet": "Check status and output of a background task",
+      "description": "Fetch status and buffered stdout/stderr for one, multiple, or all background tasks, optionally waiting for completion or new output.",
+      "snippet": "Check or wait on one, multiple, or all background tasks",
       "guidelines": [],
       "param_descriptions": {
-        "task_id": "ID of the background task (e.g., 'task_1')."
+        "task_id": "ID of a single background task (e.g., 'task_1'). Omit both task_id and task_ids to inspect all tasks.",
+        "task_ids": "Optional list of background task IDs to inspect or wait on together.",
+        "full": "Return the full buffered output instead of only new output.",
+        "wait_seconds": "Optional seconds (up to 60) to wait for completion or new output before returning.",
+        "wait_all": "When waiting on tasks, wait until all targeted tasks finish."
       }
     },
     "todo": {
