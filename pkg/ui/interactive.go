@@ -64,5 +64,6 @@ func AskForSubagentCancellation(w io.Writer, theme UITheme, agentName string) ag
 }
 
 var RunInteractiveConfig = isettings.RunInteractiveConfig
+var RunInteractiveLimitsConfig = isettings.RunInteractiveLimitsConfig
 var RunInteractiveProviderConfig = interactive.RunInteractiveProviderConfig
 var RunInteractiveMCPConfig = imcp.RunInteractiveMCPConfig

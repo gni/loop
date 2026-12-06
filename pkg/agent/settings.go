@@ -5,6 +5,7 @@ import (
 	"reflect"
 
 	"loop/pkg/config"
+	"loop/pkg/domain/limits"
 )
 
 // ConfigurationController coordinates changes with the session that owns execution.
@@ -72,6 +73,7 @@ type LiveSettingsSnapshot struct {
 	GuidedMode         bool
 	AutoApprove        bool
 	ParallelToolCalls  bool
+	BatchFailFast      bool
 	ShowTokens         bool
 	ShowWorkspace      bool
 	ShowSession        bool
@@ -112,6 +114,7 @@ func (a *Agent) LiveSettings() LiveSettingsSnapshot {
 		GuidedMode:         cfg.GuidedMode,
 		AutoApprove:        cfg.AutoApprove,
 		ParallelToolCalls:  cfg.ParallelToolCalls,
+		BatchFailFast:      cfg.BatchFailFast,
 		ShowTokens:         cfg.ShowTokens,
 		ShowWorkspace:      cfg.ShowWorkspace,
 		ShowSession:        cfg.ShowSession,
@@ -216,6 +219,7 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 		normalizedNext.ReasoningEffort = effort
 	}
 	normalizedNext.NormalizeSafety()
+	normalizedNext.Limits = limits.Resolve(normalizedNext.Limits)
 
 	a.LLMProviderMu.Lock()
 	if a.Config == nil {
@@ -240,6 +244,7 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	cur.GuidedMode = normalizedNext.GuidedMode
 	cur.AutoApprove = normalizedNext.AutoApprove
 	cur.ParallelToolCalls = normalizedNext.ParallelToolCalls
+	cur.BatchFailFast = normalizedNext.BatchFailFast
 	cur.ReasoningEffort = normalizedNext.ReasoningEffort
 	cur.Theme = normalizedNext.Theme
 	cur.SyntaxTheme = normalizedNext.SyntaxTheme
@@ -264,6 +269,7 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	cur.AskUserMode = normalizedNext.AskUserMode
 	cur.DirectCommands = normalizedNext.DirectCommands
 	cur.FileObservationGuard = normalizedNext.FileObservationGuard
+	cur.Limits = limits.Resolve(normalizedNext.Limits)
 	cur.NormalizeSafety()
 
 	hasStructural = !reflect.DeepEqual(cur, normalizedNext)
@@ -279,6 +285,7 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	}
 	a.LLMProviderMu.Unlock()
 	if applied {
+		limits.Set(cur.Limits)
 		if syncer, ok := uiSink.(interface{ SyncLiveConfig(*config.Config) }); ok {
 			syncer.SyncLiveConfig(cur)
 		}

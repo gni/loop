@@ -5,9 +5,11 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"io"
+	"sort"
 	"strings"
 
 	"loop/pkg/agent/tool"
+	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/limits"
@@ -31,6 +33,93 @@ func recordRenderedToolResult(sr StreamRenderer, index int, call db.ToolCall, ou
 			statsRecorder.RecordToolLineChanges(index, stats)
 		}
 	}
+}
+
+type batchFailureEntry struct {
+	index      int
+	label      string
+	syntaxOnly bool
+}
+
+func batchFailureLabel(tc db.ToolCall) string {
+	name := tool.NormalizeName(tc.Function.Name)
+	if name == "" {
+		name = tc.Function.Name
+	}
+	target := ""
+	switch name {
+	case "read", "edit", "write", "delete", "list_directory", "grep", "find_files":
+		target = strings.TrimSpace(filetool.ExtractFilePath(tc.Function.Arguments))
+	case "bash":
+		var args struct {
+			Command string `json:"command"`
+			Cmd     string `json:"cmd"`
+		}
+		if tool.ParseToolArguments(tc.Function.Arguments, &args, func(s string) { args.Command = s }) == nil {
+			raw := strings.TrimSpace(args.Command)
+			if raw == "" {
+				raw = strings.TrimSpace(args.Cmd)
+			}
+			target = strings.Join(strings.Fields(raw), " ")
+		}
+	}
+	if target == "" {
+		return name
+	}
+	const maxTarget = 48
+	if style.CellWidth(target) > maxTarget {
+		target = style.TruncateCells(target, maxTarget-1) + "…"
+	}
+	return fmt.Sprintf("%s (%s)", name, target)
+}
+
+func (e *TurnEngine) recordBatchFailure(idx int, tc db.ToolCall, syntaxOnly bool) {
+	e.batchFailures = append(e.batchFailures, batchFailureEntry{
+		index:      idx,
+		label:      batchFailureLabel(tc),
+		syntaxOnly: syntaxOnly,
+	})
+}
+
+func (e *TurnEngine) formatBatchFailureReminder(totalCalls int) string {
+	if totalCalls <= 1 || len(e.batchFailures) == 0 {
+		return ""
+	}
+	entries := append([]batchFailureEntry(nil), e.batchFailures...)
+	sort.Slice(entries, func(i, j int) bool {
+		return entries[i].index < entries[j].index
+	})
+	dedup := entries[:0]
+	for _, entry := range entries {
+		if len(dedup) > 0 && dedup[len(dedup)-1].index == entry.index {
+			continue
+		}
+		dedup = append(dedup, entry)
+	}
+	// If the only failure was the final call in the batch, its error is already
+	// the last message in context and needs no extra reminder.
+	if len(dedup) == 0 || dedup[0].index >= totalCalls-1 {
+		return ""
+	}
+	labels := make([]string, len(dedup))
+	allSyntax := true
+	for i, entry := range dedup {
+		labels[i] = entry.label
+		if !entry.syntaxOnly {
+			allSyntax = false
+		}
+	}
+	noun := "Earlier tool"
+	if len(dedup) > 1 {
+		noun = "Earlier tools"
+	}
+	if allSyntax {
+		return fmt.Sprintf("[Batch failure reminder] %s in this batch reported syntax errors while remaining calls continued: %s. Review the diagnostics above and fix them before continuing.", noun, strings.Join(labels, ", "))
+	}
+	if len(dedup) > 1 {
+		return fmt.Sprintf("[Batch failure reminder] %s in this batch failed while remaining calls continued: %s. Review the error results above and address them before continuing if needed.", noun, strings.Join(labels, ", "))
+	}
+	return fmt.Sprintf("[Batch failure reminder] %s in this batch failed while remaining calls continued: %s. Review the error result above and address it before continuing if needed.", noun, strings.Join(labels, ", "))
 }
 
 func isBatchNonBlockingTool(name string) bool {
@@ -78,6 +167,7 @@ func (e *TurnEngine) prepareRejectedToolResult(idx int, tc db.ToolCall, output s
 	if !dependencySkipped {
 		e.guard.RecordPostExecution(tc.Function.Name, tc.Function.Arguments, output, fmt.Errorf("tool rejected: %s", output))
 		e.recordRejectedState(output)
+		e.recordBatchFailure(idx, tc, false)
 		if !isBatchNonBlockingTool(tc.Function.Name) {
 			if e.batchFailure == "" {
 				e.batchFailure = tc.Function.Name
@@ -135,12 +225,15 @@ func (e *TurnEngine) prepareFinalizedToolResult(
 	rich tool.ToolResult,
 ) (db.Message, string) {
 	a := e.agent
-	if !isBatchNonBlockingTool(tc.Function.Name) && (toolErr != nil || rich.Evidence.HasErrors()) {
-		if e.batchFailure == "" {
-			e.batchFailure = tc.Function.Name
-		}
-		if tool.NormalizeName(tc.Function.Name) != "bash" {
-			e.batchFailureHard = true
+	if toolErr != nil || rich.Evidence.HasErrors() {
+		e.recordBatchFailure(idx, tc, toolErr == nil && rich.Evidence.HasErrors())
+		if !isBatchNonBlockingTool(tc.Function.Name) {
+			if e.batchFailure == "" {
+				e.batchFailure = tc.Function.Name
+			}
+			if tool.NormalizeName(tc.Function.Name) != "bash" {
+				e.batchFailureHard = true
+			}
 		}
 	}
 	if rich.Evidence == nil {

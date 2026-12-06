@@ -85,13 +85,15 @@ func (e *TurnEngine) prepareToolCallPlan(
 	}
 
 	bodyStreamed := !isParallel && sr.DidStreamToolBody(idx)
-	// Tool calls have no dependency graph. After a failed prerequisite, defer
-	// remaining mutating actions until the model has inspected the actual
-	// result. Read-only inspections always continue; after a non-zero bash exit
-	// (not a failed file edit or user rejection), independent verification checks
-	// also continue so the model sees all diagnostics in one pass.
-	if e.batchFailure != "" && !e.isBatchReadOnlyCall(tc) && (e.batchFailureHard || !e.isBatchVerificationCall(tc)) {
+	// When batch_fail_fast is enabled in config, defer remaining mutating
+	// actions after a failed prerequisite until the model inspects the failure.
+	// Read-only inspections always continue; after a non-zero bash exit (not a
+	// failed file edit or user rejection), independent verification checks also
+	// continue. When batch_fail_fast is disabled (default), all calls run and a
+	// concise runtime failure reminder is appended after the batch.
+	if e.batchFailFastEnabled() && e.batchFailure != "" && !e.isBatchReadOnlyCall(tc) && (e.batchFailureHard || !e.isBatchVerificationCall(tc)) {
 		plan.skipped, plan.dependencySkipped = true, true
+		e.batchDependencySkipped = true
 		plan.output = fmt.Sprintf("Not executed: earlier tool %s failed or reported syntax errors. Review its result, then issue any still-needed actions in a new turn. Read-only inspections may continue.", e.batchFailure)
 		return plan, false, false
 	}
@@ -202,6 +204,24 @@ func (e *TurnEngine) prepareToolCallPlan(
 	}
 
 	return plan, false, false
+}
+
+func (e *TurnEngine) batchFailFastEnabled() bool {
+	if e == nil {
+		return false
+	}
+	if e.agent != nil {
+		if e.agent.LiveSettings().BatchFailFast {
+			return true
+		}
+		e.agent.LLMProviderMu.RLock()
+		hasAgentCfg := e.agent.Config != nil
+		e.agent.LLMProviderMu.RUnlock()
+		if hasAgentCfg {
+			return false
+		}
+	}
+	return e.config != nil && e.config.BatchFailFast
 }
 
 func (e *TurnEngine) isBatchReadOnlyCall(tc db.ToolCall) bool {

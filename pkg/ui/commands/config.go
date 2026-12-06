@@ -31,6 +31,10 @@ func handleConfigCommand(
 	calcHistoryTokens func() (int, int, bool),
 ) {
 	if len(parts) > 1 && cmdName == "/config" && parts[1] == "show" {
+		if len(parts) > 2 && strings.EqualFold(parts[2], "limits") {
+			render.RenderConfigLimits(w, a.Config, *theme)
+			return
+		}
 		render.RenderConfig(w, a.Config, *theme)
 		return
 	}
@@ -39,12 +43,17 @@ func handleConfigCommand(
 		fmt.Fprintln(w, err)
 		return
 	}
-	modal := len(parts) <= 1
+	limitsModal := cmdName == "/config" && len(parts) == 2 && strings.EqualFold(parts[1], "limits")
+	modal := len(parts) <= 1 || limitsModal
 	if modal {
 		input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
 		defer cleanup()
 		ui.ShutdownStatusBar(os.Stderr)
-		next, err = isettings.RunInteractiveConfig(a.Config, *theme, input, output)
+		if limitsModal {
+			next, err = isettings.RunInteractiveLimitsConfig(a.Config, *theme, input, output)
+		} else {
+			next, err = isettings.RunInteractiveConfig(a.Config, *theme, input, output)
+		}
 		ui.InitStatusBar(os.Stderr)
 		if err != nil {
 			ui.RestoreAfterModal(w, a, kiReader)

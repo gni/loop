@@ -166,7 +166,7 @@ func (h *ChatHistory) dynamicSubcommands(query string) []render.SlashCommandItem
 	lower := strings.ToLower(query)
 	switch {
 	case strings.HasPrefix(lower, "/config set "):
-		keys := config.SettingKeys()
+		keys := config.EditableSettingKeys()
 		items := make([]render.SlashCommandItem, 0, len(keys))
 		for _, k := range keys {
 			items = append(items, render.SlashCommandItem{
@@ -178,7 +178,7 @@ func (h *ChatHistory) dynamicSubcommands(query string) []render.SlashCommandItem
 		}
 		return items
 	case strings.HasPrefix(lower, "/config "):
-		keys := config.SettingKeys()
+		keys := config.EditableSettingKeys()
 		items := make([]render.SlashCommandItem, 0, len(keys))
 		for _, k := range keys {
 			items = append(items, render.SlashCommandItem{

@@ -31,9 +31,13 @@ func (e *TurnEngine) ExecuteToolCalls(
 	}
 	e.batchFailure = ""
 	e.batchFailureHard = false
+	e.batchDependencySkipped = false
+	e.batchFailures = nil
 	defer func() {
 		e.batchFailure = ""
 		e.batchFailureHard = false
+		e.batchDependencySkipped = false
+		e.batchFailures = nil
 	}()
 	defer func() {
 		if marker, ok := sr.(PendingWritePresenter); ok {
@@ -64,6 +68,11 @@ func (e *TurnEngine) ExecuteToolCalls(
 			return halted, aborted
 		}
 		i++
+	}
+	if !e.batchDependencySkipped {
+		if reminder := e.formatBatchFailureReminder(len(calls)); reminder != "" {
+			sink.Append(db.Message{Role: "user", ContextKind: "runtime", Content: reminder})
+		}
 	}
 	return false, false
 }

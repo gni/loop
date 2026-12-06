@@ -95,7 +95,9 @@ func builtinSubcommands(cmd string) []SlashCommandItem {
 	case "/config":
 		return []SlashCommandItem{
 			{Name: "/config", Description: "open interactive settings menu"},
+			{Name: "/config limits", Description: "open interactive limits editor"},
 			{Name: "/config show", Description: "print all current configuration settings"},
+			{Name: "/config show limits", Description: "print all operational limits"},
 			{Name: "/config set", Args: "<key> <val>", Description: "set a configuration key and value", TakesArgs: true, HasSubs: true},
 		}
 	case "/attach":

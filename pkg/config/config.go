@@ -127,6 +127,7 @@ type SafetyConfig struct {
 	FileObservationGuard     bool     `json:"file_observation_guard"`
 	AskUserMode              string   `json:"ask_user_mode,omitempty"`
 	ParallelToolCalls        bool     `json:"parallel_tool_calls"`
+	BatchFailFast            bool     `json:"batch_fail_fast"`
 	ShellTimeout             int      `json:"shell_timeout,omitempty"`
 	ShellScanDefaults        bool     `json:"shell_scan_defaults"`
 	ExtensionTimeout         int      `json:"extension_timeout,omitempty"`

@@ -21,7 +21,7 @@ var baseAutocompleteCandidates = []string{
 	"/nostop", "/nostop setup", "/nostop eco ", "/nostop balanced ", "/nostop continuous ", "/nostop off", "/nostop status", "/loop",
 	"/guided", "/guided on", "/guided off", "/guided status", "/guided plan", "/guided approve",
 	"/plan", "/rollback", "/undo",
-	"/config ", "/config show", "/config set ",
+	"/config ", "/config limits", "/config show", "/config show limits", "/config set ",
 	"/theme", "/theme create ", "/theme edit ", "/theme delete ", "/theme reload", "/theme path", "/theme next", "/theme prev", "/theme list",
 	"/clear", "/skills", "/skills load ",
 	"/resume", "/new", "/sessions",
@@ -40,7 +40,7 @@ var baseAutocompleteCandidates = []string{
 	"/tools", "/tools list", "/tools disable ", "/tools enable ", "/tools toggle ", "/tools reset", "/tools menu", "/tool",
 }
 
-var configAutocompleteKeys = config.SettingKeys()
+var configAutocompleteKeys = config.EditableSettingKeys()
 
 func matchPrefixWithSpace(candidates []string, filter string, spaceSet map[string]bool) []string {
 	var out []string

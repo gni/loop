@@ -3,7 +3,6 @@ package commands
 import (
 	"fmt"
 	"io"
-	"strconv"
 
 	"loop/pkg/config"
 )
@@ -16,15 +15,6 @@ func setConfigValue(cfg *config.Config, key, value string, w io.Writer) bool {
 		return false
 	}
 	switch key {
-	case "compaction_reserve_tokens":
-		var reserve int
-		reserve, err = strconv.Atoi(value)
-		if err == nil && reserve <= 0 {
-			err = fmt.Errorf("compaction reserve tokens must be positive")
-		}
-		if err == nil {
-			cfg.Limits.CompactionReserveTokens = reserve
-		}
 	case "disabled_tools":
 		cfg.DisabledTools = config.ParseToolList(value)
 	default:

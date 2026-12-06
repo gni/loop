@@ -111,6 +111,8 @@ type TurnEngine struct {
 	compactionNoOpAt           int
 	batchFailure               string
 	batchFailureHard           bool
+	batchDependencySkipped     bool
+	batchFailures              []batchFailureEntry
 }
 
 func NewTurnEngine(a *Agent, policy EnginePolicy) *TurnEngine {

@@ -10,7 +10,12 @@ import (
 	"loop/pkg/ui/style"
 )
 
-func RenderConfig(w io.Writer, cfg *config.Config, theme style.UITheme) {
+type configKVPair struct {
+	key string
+	val string
+}
+
+func renderConfigBox(w io.Writer, title, tip string, pairs []configKVPair, keyColWidth int, theme style.UITheme) {
 	termW := markdown.RenderWidth(w)
 
 	borderStyle := style.NewStyle().
@@ -27,36 +32,8 @@ func RenderConfig(w io.Writer, cfg *config.Config, theme style.UITheme) {
 	keyStyle := style.NewStyle().
 		Foreground(theme.Secondary)
 
-	valStyle := style.NewStyle().
-		Foreground(theme.Text)
-
-	type kvPair struct {
-		key string
-		val string
-	}
-	pairs := make([]kvPair, 0, len(config.SettingKeys()))
-	for _, key := range config.SettingKeys() {
-		value, _ := cfg.SettingValue(key)
-		if key == "providers" {
-			value = fmt.Sprintf("%d configured", len(cfg.Providers))
-		}
-		if key == "mcp_servers" {
-			value = fmt.Sprintf("%d configured", len(cfg.MCPServers))
-		}
-		if key == "api_key" && value != "" {
-			value = "<set>"
-		}
-		value = strings.Join(strings.Fields(SanitizeTerminalText(value)), " ")
-		valueWidth := max(1, termW-38)
-		if termW >= 140 {
-			valueWidth = max(1, (termW-10)/2-30)
-		}
-		value = style.TruncateCells(value, valueWidth)
-		pairs = append(pairs, kvPair{key + ":", valStyle.Render(value)})
-	}
-
-	formatCell := func(p kvPair) string {
-		kPad := max(29-style.CellWidth(p.key), 1)
+	formatCell := func(p configKVPair) string {
+		kPad := max(keyColWidth-style.CellWidth(p.key), 1)
 		return fmt.Sprintf("%s%s%s", keyStyle.Render(p.key), strings.Repeat(" ", kPad), p.val)
 	}
 
@@ -87,10 +64,67 @@ func RenderConfig(w io.Writer, cfg *config.Config, theme style.UITheme) {
 	}
 
 	configStr := fmt.Sprintf(
-		"%s\n\n%s\ntip: change any setting via: /config <key> <value> (e.g. /guided on)",
-		titleStyle.Render("loop runtime settings"),
+		"%s\n\n%s\n%s",
+		titleStyle.Render(title),
 		rowsBuilder.String(),
+		tip,
 	)
 
 	fmt.Fprintln(w, borderStyle.Render(configStr))
+}
+
+func RenderConfig(w io.Writer, cfg *config.Config, theme style.UITheme) {
+	termW := markdown.RenderWidth(w)
+	valStyle := style.NewStyle().Foreground(theme.Text)
+
+	pairs := make([]configKVPair, 0, len(config.SettingKeys()))
+	for _, key := range config.SettingKeys() {
+		value, _ := cfg.SettingValue(key)
+		if key == "providers" {
+			value = fmt.Sprintf("%d configured", len(cfg.Providers))
+		}
+		if key == "mcp_servers" {
+			value = fmt.Sprintf("%d configured", len(cfg.MCPServers))
+		}
+		if key == "limits" {
+			value = config.FormatLimitsSummary(cfg.Limits)
+		}
+		if key == "api_key" && value != "" {
+			value = "<set>"
+		}
+		value = strings.Join(strings.Fields(SanitizeTerminalText(value)), " ")
+		valueWidth := max(1, termW-38)
+		if termW >= 140 {
+			valueWidth = max(1, (termW-10)/2-30)
+		}
+		value = style.TruncateCells(value, valueWidth)
+		pairs = append(pairs, configKVPair{key + ":", valStyle.Render(value)})
+	}
+
+	renderConfigBox(
+		w,
+		"loop runtime settings",
+		"tip: change any setting via /config <key> <value>, /config limits, or /config show limits",
+		pairs,
+		29,
+		theme,
+	)
+}
+
+func RenderConfigLimits(w io.Writer, cfg *config.Config, theme style.UITheme) {
+	valStyle := style.NewStyle().Foreground(theme.Text)
+	specs := config.LimitSettingSpecs()
+	pairs := make([]configKVPair, 0, len(specs))
+	for _, spec := range specs {
+		value, _ := cfg.LimitSettingValue(spec.Key)
+		pairs = append(pairs, configKVPair{spec.Key + ":", valStyle.Render(SanitizeTerminalText(value))})
+	}
+	renderConfigBox(
+		w,
+		"loop operational limits",
+		"tip: edit via /config limits (TUI) or /config set limits.<field> <value> (0 resets to default)",
+		pairs,
+		38,
+		theme,
+	)
 }

@@ -107,6 +107,7 @@ func buildConfigSettingItems(cloned *config.Config) []*interactive.SettingItem {
 		boolConfigItem("prompt_cache_breakpoints", "prompt cache breakpoints", "Send cache hints to providers that support them", cloned),
 		boolConfigItem("mcp", "MCP", "Permit configured MCP servers to connect and expose tools", cloned),
 		boolConfigItem("parallel_tool_calls", "parallel tool calls", "Execute multiple simultaneous model tool invocations concurrently", cloned),
+		boolConfigItem("batch_fail_fast", "batch fail fast", "Skip remaining mutating calls in a batch after an earlier tool fails; off runs remaining calls and adds a failure reminder", cloned),
 		boolConfigItem("collapse_results", "collapse results", "Visually collapse lengthy tool execution response text into previews", cloned),
 		intConfigItem("history_page_size", "history page size", "Number of rendered terminal lines loaded per scroll chunk and kept resident in memory", cloned),
 		boolConfigItem("show_tokens", "show tokens", "Render token count diagnostics in the status bar and turn stats", cloned),
@@ -160,6 +161,35 @@ func buildConfigSettingItems(cloned *config.Config) []*interactive.SettingItem {
 			Value:       func() string { value, _ := cloned.SettingValue(key); return value },
 			Description: "Change " + strings.ReplaceAll(key, "_", " "),
 			OnEdit:      func(value string) error { return cloned.SetValue(key, value) },
+		})
+	}
+	return items
+}
+
+// BuildLimitSettingItems builds interactive menu entries for every field in Config.Limits.
+func BuildLimitSettingItems(cloned *config.Config, withPrefix bool) []*interactive.SettingItem {
+	specs := config.LimitSettingSpecs()
+	items := make([]*interactive.SettingItem, 0, len(specs))
+	for _, spec := range specs {
+		key := spec.Key
+		name := spec.Name
+		if withPrefix {
+			name = "limits: " + name
+		}
+		items = append(items, &interactive.SettingItem{
+			ID:          key,
+			Name:        name,
+			Description: spec.Description,
+			Value: func() string {
+				v, _ := cloned.LimitSettingValue(key)
+				return v
+			},
+			OnEdit: func(newVal string) error {
+				if strings.TrimSpace(newVal) == "" {
+					return nil
+				}
+				return cloned.SetLimitValue(key, newVal)
+			},
 		})
 	}
 	return items
