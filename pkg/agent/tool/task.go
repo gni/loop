@@ -195,7 +195,7 @@ func (t *taskStatusTool) Definition() Tool {
 		"get_task_status",
 		FormatToolDescription("get_task_status", "Retrieve background command status and new stdout/stderr since the previous poll. Pass task_id for one task, task_ids for multiple tasks, or omit both to inspect all tasks. Set wait_seconds (up to 60) to wait for completion or new output; set wait_all=true to wait for all targeted tasks to finish. Use full=true to reread the complete buffer."),
 		map[string]SchemaProp{
-			"task_id":      StringProp(FormatParamDescription("get_task_status", "task_id", "ID of a single background task (e.g. 'task_1'). Optional when task_ids is provided or omitted to inspect all tasks.")),
+			"task_id":      StringProp(FormatParamDescription("get_task_status", "task_id", "ID of a single background task (e.g. 'go-test-pkg-ui'). Optional when task_ids is provided or omitted to inspect all tasks.")),
 			"task_ids":     {Type: "array", Description: FormatParamDescription("get_task_status", "task_ids", "Optional list of background task IDs to inspect or wait on together."), Items: &SchemaProp{Type: "string"}},
 			"full":         {Type: "boolean", Description: FormatParamDescription("get_task_status", "full", "Return the full buffered output instead of only new output.")},
 			"wait_seconds": NumberProp(FormatParamDescription("get_task_status", "wait_seconds", "Optional seconds (up to 60) to wait for completion or new output before returning.")),
@@ -299,7 +299,7 @@ func (t *taskStatusTool) ExecuteResult(ctx AgentContext, arguments string) (Tool
 			}
 		} else {
 			result.IsError = true
-			return result, errors.New(RuntimeMessage("task_missing_arg_status", "missing required argument 'task_id'. Provide the ID of the background task (e.g. 'task_1')."))
+			return result, errors.New(RuntimeMessage("task_missing_arg_status", "missing required argument 'task_id'. Provide the ID of the background task (e.g. 'go-test-pkg-ui')."))
 		}
 	}
 
@@ -372,7 +372,7 @@ func (t *taskKillTool) Definition() Tool {
 }
 
 func (t *taskKillTool) Execute(ctx AgentContext, arguments string) (string, error) {
-	taskID, err := resolveTaskIDArg(ctx, arguments, "task_missing_arg_kill", "missing required argument 'task_id'. Provide the ID of the background task to kill (e.g. 'task_1').")
+	taskID, err := resolveTaskIDArg(ctx, arguments, "task_missing_arg_kill", "missing required argument 'task_id'. Provide the ID of the background task to kill (e.g. 'go-test-pkg-ui').")
 	if err != nil {
 		return "", err
 	}

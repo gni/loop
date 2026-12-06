@@ -285,6 +285,10 @@ func (h *ChatHistory) snapshotPanelItems(mode inlinePanelMode) ([]render.QueueMe
 		}
 		items := make([]render.QueueMenuItem, len(tasks))
 		running := 0
+		cmdMax := 64
+		if h.buffer != nil && h.buffer.Width > 0 {
+			cmdMax = max(16, h.buffer.Width-22)
+		}
 		for i, t := range tasks {
 			status := strings.TrimSpace(t.Status)
 			if status == "" {
@@ -295,13 +299,16 @@ func (h *ChatHistory) snapshotPanelItems(mode inlinePanelMode) ([]render.QueueMe
 			}
 			cmd := strings.Join(strings.Fields(t.Command), " ")
 			if cmd == "" {
-				cmd = "(command)"
+				cmd = t.ID
+			}
+			if style.CellWidth(cmd) > cmdMax {
+				cmd = style.TruncateCells(cmd, max(1, cmdMax-1)) + "…"
 			}
 			dur := t.Duration.Round(time.Second)
 			items[i] = render.QueueMenuItem{
 				ID:     uint64(i + 1),
 				Key:    t.ID,
-				Text:   fmt.Sprintf("%s · %s · %s", t.ID, dur, cmd),
+				Text:   fmt.Sprintf("%s · %s", cmd, dur),
 				Status: status,
 			}
 		}

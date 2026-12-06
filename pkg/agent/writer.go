@@ -373,6 +373,7 @@ func (f *FallbackStreamRenderer) GetReasoningDuration() float64              { r
 func (f *FallbackStreamRenderer) SetPrompt(string)                           {}
 
 type CustomTeeWriter struct {
+	mu     sync.Mutex
 	screen io.Writer
 	buffer io.Writer
 }
@@ -382,6 +383,8 @@ func NewCustomTeeWriter(screen, buffer io.Writer) *CustomTeeWriter {
 }
 
 func (c *CustomTeeWriter) Write(p []byte) (n int, err error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	n, err = c.screen.Write(p)
 	if err == nil {
 		_, _ = c.buffer.Write(p)

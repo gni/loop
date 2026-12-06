@@ -9,6 +9,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -25,6 +26,7 @@ import (
 
 type Task struct {
 	ID             string
+	Seq            int
 	Command        string
 	Status         string
 	Stdout         *bytes.Buffer
@@ -44,6 +46,7 @@ type Task struct {
 
 type TaskInfo struct {
 	ID       string
+	Seq      int
 	Command  string
 	Status   string
 	Duration time.Duration
@@ -123,14 +126,274 @@ func appendTaskOutput(buffer *bytes.Buffer, data []byte) {
 	buffer.Next(start)
 }
 
+const maxTaskSlugLen = 32
+
+func isEnvAssignmentToken(tok string) bool {
+	eq := strings.IndexByte(tok, '=')
+	if eq <= 0 {
+		return false
+	}
+	for i := 0; i < eq; i++ {
+		c := tok[i]
+		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
+		isDigit := c >= '0' && c <= '9'
+		if i == 0 && !isLetter {
+			return false
+		}
+		if i > 0 && !isLetter && !isDigit {
+			return false
+		}
+	}
+	return true
+}
+
+func isRedirectToken(tok string) bool {
+	if tok == "" {
+		return false
+	}
+	if strings.HasPrefix(tok, ">") || strings.HasPrefix(tok, "<") || strings.HasPrefix(tok, "&>") {
+		return true
+	}
+	if len(tok) >= 2 && tok[0] >= '0' && tok[0] <= '9' && (tok[1] == '>' || tok[1] == '<') {
+		return true
+	}
+	return false
+}
+
+func isStandaloneRedirectOperator(tok string) bool {
+	switch tok {
+	case ">", ">>", "<", "1>", "1>>", "2>", "2>>", "&>", "&>>":
+		return true
+	default:
+		return false
+	}
+}
+
+func sanitizeSlugSegment(raw string) string {
+	var b strings.Builder
+	lastDash := true
+	for _, r := range strings.ToLower(raw) {
+		switch {
+		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
+			b.WriteRune(r)
+			lastDash = false
+		default:
+			if !lastDash {
+				b.WriteByte('-')
+				lastDash = true
+			}
+		}
+	}
+	return strings.Trim(b.String(), "-")
+}
+
+func shrinkSlug(seg string, limit int) string {
+	if len(seg) <= limit {
+		return seg
+	}
+	if limit <= 0 {
+		return ""
+	}
+	cut := seg[:limit]
+	if idx := strings.LastIndexByte(cut, '-'); idx >= limit/2 {
+		cut = cut[:idx]
+	}
+	return strings.TrimRight(cut, "-")
+}
+
+func unwrapLeadingCd(cmd string) (string, bool) {
+	lower := strings.ToLower(cmd)
+	if !strings.HasPrefix(lower, "cd ") && !strings.HasPrefix(lower, "cd\t") {
+		return cmd, false
+	}
+	idxAnd := strings.Index(cmd, "&&")
+	idxSemi := strings.IndexByte(cmd, ';')
+	sepIdx, sepLen := -1, 0
+	if idxAnd >= 0 && (idxSemi < 0 || idxAnd < idxSemi) {
+		sepIdx, sepLen = idxAnd, 2
+	} else if idxSemi >= 0 {
+		sepIdx, sepLen = idxSemi, 1
+	}
+	if sepIdx < 0 {
+		return cmd, false
+	}
+	rest := strings.TrimSpace(cmd[sepIdx+sepLen:])
+	if rest == "" {
+		return cmd, false
+	}
+	return rest, true
+}
+
+// taskSlugFromCommand derives a concise, human-readable, whitespace-free task
+// name from a shell command, shrinking long commands and paths cleanly.
+func taskSlugFromCommand(command string, seq int) string {
+	cmd := ""
+	for line := range strings.SplitSeq(command, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		cmd = trimmed
+		break
+	}
+
+	for range 4 {
+		changed := false
+		for {
+			next, ok := unwrapLeadingCd(cmd)
+			if !ok {
+				break
+			}
+			cmd = next
+			changed = true
+		}
+		tokens := strings.Fields(cmd)
+		stripped := 0
+		for stripped < len(tokens)-1 {
+			tok := tokens[stripped]
+			if tok == "nohup" || tok == "env" || isEnvAssignmentToken(tok) {
+				stripped++
+				continue
+			}
+			break
+		}
+		if stripped > 0 {
+			cmd = strings.Join(tokens[stripped:], " ")
+			tokens = tokens[stripped:]
+			changed = true
+		}
+		if len(tokens) >= 3 && (tokens[0] == "sh" || tokens[0] == "bash") && (tokens[1] == "-c" || tokens[1] == "-lc") {
+			inner := strings.TrimSpace(strings.Trim(strings.Join(tokens[2:], " "), "'\""))
+			if inner != "" {
+				cmd = inner
+				changed = true
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+
+	tokens := strings.Fields(cmd)
+	var parts []string
+	totalLen := 0
+	skipNext := false
+	for i, tok := range tokens {
+		if skipNext {
+			skipNext = false
+			continue
+		}
+		if tok == "&&" || tok == "||" || tok == "|" || tok == ";" || tok == "&" {
+			if len(parts) > 0 {
+				break
+			}
+			continue
+		}
+		if isRedirectToken(tok) {
+			if isStandaloneRedirectOperator(tok) {
+				skipNext = true
+			}
+			continue
+		}
+		cleanedTok := strings.Trim(tok, "'\"")
+		if i == 0 && strings.Contains(cleanedTok, "/") {
+			if base := filepath.Base(cleanedTok); base != "" && base != "." && base != "/" {
+				cleanedTok = base
+			}
+		}
+		seg := sanitizeSlugSegment(cleanedTok)
+		if seg == "" {
+			continue
+		}
+		sep := 0
+		if len(parts) > 0 {
+			sep = 1
+		}
+		rem := maxTaskSlugLen - totalLen - sep
+		if rem <= 0 {
+			break
+		}
+		if len(seg) > rem {
+			if strings.Contains(cleanedTok, "/") {
+				if baseSeg := sanitizeSlugSegment(filepath.Base(cleanedTok)); baseSeg != "" && len(baseSeg) <= rem {
+					seg = baseSeg
+				}
+			}
+		}
+		if len(seg) > rem {
+			if len(parts) == 0 {
+				seg = shrinkSlug(seg, rem)
+				if seg != "" {
+					parts = append(parts, seg)
+				}
+			} else if rem >= 6 {
+				seg = shrinkSlug(seg, rem)
+				if seg != "" {
+					parts = append(parts, seg)
+				}
+			}
+			break
+		}
+		parts = append(parts, seg)
+		totalLen += sep + len(seg)
+	}
+	slug := strings.Join(parts, "-")
+	if slug == "" {
+		if seq > 0 {
+			return fmt.Sprintf("task_%d", seq)
+		}
+		return "task"
+	}
+	return slug
+}
+
+func (a *Agent) uniqueTaskIDLocked(base string) string {
+	if _, exists := a.Tasks[base]; !exists {
+		return base
+	}
+	for suffix := 2; ; suffix++ {
+		candidate := fmt.Sprintf("%s-%d", base, suffix)
+		if _, exists := a.Tasks[candidate]; !exists {
+			return candidate
+		}
+	}
+}
+
+func parseTaskSeqAlias(id string) (int, bool) {
+	trimmed := strings.TrimSpace(id)
+	if trimmed == "" {
+		return 0, false
+	}
+	if rest, ok := strings.CutPrefix(strings.ToLower(trimmed), "task_"); ok {
+		trimmed = rest
+	}
+	n, err := strconv.Atoi(trimmed)
+	if err != nil || n <= 0 {
+		return 0, false
+	}
+	return n, true
+}
+
 func (a *Agent) findTaskLocked(id string) (string, *Task) {
 	if task, exists := a.Tasks[id]; exists {
 		return id, task
 	}
-	if !strings.HasPrefix(id, "task_") {
-		prefixed := "task_" + id
-		if task, exists := a.Tasks[prefixed]; exists {
-			return prefixed, task
+	trimmed := strings.TrimSpace(id)
+	if trimmed != id {
+		if task, exists := a.Tasks[trimmed]; exists {
+			return trimmed, task
+		}
+	}
+	for key, task := range a.Tasks {
+		if strings.EqualFold(key, trimmed) {
+			return key, task
+		}
+	}
+	if seq, ok := parseTaskSeqAlias(trimmed); ok {
+		for key, task := range a.Tasks {
+			if task.Seq == seq {
+				return key, task
+			}
 		}
 	}
 	return id, nil
@@ -236,20 +499,28 @@ func (a *Agent) SpawnTaskWithOptions(ctx context.Context, command string, w io.W
 		a.TasksMu.Unlock()
 		return "", err
 	}
-	id := fmt.Sprintf("task_%d", a.NextTaskID)
+	if a.Tasks == nil {
+		a.Tasks = make(map[string]*Task)
+	}
+	if len(a.Tasks) >= maxTasks {
+		a.pruneFinishedTasksLocked(maxTasks - 1)
+	}
+	if a.NextTaskID <= 0 {
+		a.NextTaskID = 1
+	}
+	seq := a.NextTaskID
 	a.NextTaskID++
+	id := a.uniqueTaskIDLocked(taskSlugFromCommand(command, seq))
 
 	task := &Task{
 		ID:             id,
+		Seq:            seq,
 		Command:        command,
 		Status:         "running",
 		Stdout:         new(bytes.Buffer),
 		Stderr:         new(bytes.Buffer),
 		StartTime:      time.Now(),
 		LastOutputTime: time.Now(),
-	}
-	if a.Tasks == nil {
-		a.Tasks = make(map[string]*Task)
 	}
 	a.Tasks[id] = task
 	a.pruneFinishedTasksLocked(maxTasks)
@@ -517,6 +788,7 @@ func (a *Agent) ListTasks() []TaskInfo {
 		}
 		list = append(list, TaskInfo{
 			ID:       t.ID,
+			Seq:      t.Seq,
 			Command:  t.Command,
 			Status:   t.Status,
 			Duration: end.Sub(t.StartTime),
@@ -526,25 +798,39 @@ func (a *Agent) ListTasks() []TaskInfo {
 	}
 
 	sort.Slice(list, func(i, j int) bool {
+		if list[i].Seq != list[j].Seq && list[i].Seq > 0 && list[j].Seq > 0 {
+			return list[i].Seq < list[j].Seq
+		}
 		return compareTaskID(list[i].ID, list[j].ID)
 	})
 	return list
 }
 
-// ListTaskIDs returns all tracked background task IDs in stable numeric order.
+// ListTaskIDs returns all tracked background task IDs in creation order.
 func (a *Agent) ListTaskIDs() []string {
 	if a == nil {
 		return nil
 	}
+	type taskEntry struct {
+		id  string
+		seq int
+	}
 	a.TasksMu.Lock()
-	ids := make([]string, 0, len(a.Tasks))
-	for id := range a.Tasks {
-		ids = append(ids, id)
+	entries := make([]taskEntry, 0, len(a.Tasks))
+	for id, t := range a.Tasks {
+		entries = append(entries, taskEntry{id: id, seq: t.Seq})
 	}
 	a.TasksMu.Unlock()
-	sort.Slice(ids, func(i, j int) bool {
-		return compareTaskID(ids[i], ids[j])
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].seq != entries[j].seq && entries[i].seq > 0 && entries[j].seq > 0 {
+			return entries[i].seq < entries[j].seq
+		}
+		return compareTaskID(entries[i].id, entries[j].id)
 	})
+	ids := make([]string, len(entries))
+	for i, e := range entries {
+		ids[i] = e.id
+	}
 	return ids
 }
 

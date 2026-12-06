@@ -123,6 +123,13 @@ func (mac *multiAgentContext) ListTaskIDs() []string {
 	return nil
 }
 
+func (mac *multiAgentContext) ResolveTaskID(id string) string {
+	if resolver, ok := mac.AgentContext.(interface{ ResolveTaskID(string) string }); ok {
+		return resolver.ResolveTaskID(id)
+	}
+	return id
+}
+
 func (mac *multiAgentContext) IsShellExecutionAllowed() bool {
 	gate, ok := mac.AgentContext.(domaintool.ShellExecutionGate)
 	return ok && gate.IsShellExecutionAllowed()
