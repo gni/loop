@@ -74,8 +74,18 @@ func (e ReplaceEdit) EffectiveNewText() string {
 }
 
 var (
-	pathKeyRegex = regexp.MustCompile(`"(?i)(?:path|filePath|file_path|targetFile|target_file|TargetFile|fileName|file_name|filename|file|target|AbsolutePath|absolute_path|write_path|writePath)"\s*:\s*"([^"]+)"`)
-	pathMapKeys  = []string{
+	pathKeyRegex    = regexp.MustCompile(`"(?i)(?:path|filePath|file_path|targetFile|target_file|TargetFile|fileName|file_name|filename|file|target|AbsolutePath|absolute_path|write_path|writePath)"\s*:\s*"([^"]+)"`)
+	leakedPathMarks = []string{
+		"</parameter>",
+		"</function>",
+		"</tool_call>",
+		"<tool_call>",
+		"<function=",
+		"<parameter=",
+		"</think>",
+		"<think>",
+	}
+	pathMapKeys = []string{
 		"path", "Path", "file_path", "filePath", "FilePath",
 		"target_file", "targetFile", "TargetFile",
 		"filename", "fileName", "FileName", "file_name",
@@ -150,9 +160,96 @@ func IsFilePathKey(key string) bool {
 	return false
 }
 
+// HasLeakedToolMarkup reports whether s contains raw model XML tool-call or
+// thinking tags that can never appear in a real file path.
+func HasLeakedToolMarkup(s string) bool {
+	return earliestLeakedToolMarkup(s) >= 0
+}
+
+func earliestLeakedToolMarkup(s string) int {
+	if !strings.Contains(s, "<") {
+		return -1
+	}
+	lower := strings.ToLower(s)
+	earliest := -1
+	for _, mark := range leakedPathMarks {
+		if idx := strings.Index(lower, mark); idx >= 0 && (earliest < 0 || idx < earliest) {
+			earliest = idx
+		}
+	}
+	return earliest
+}
+
+// SanitizeLeakedToolPath strips leaked XML tool-call or thinking markup from a
+// path/scalar argument produced by a broken server-side XML tool parser (for
+// example: `languages/pyproject.toml"\n</parameter></think><tool_call>...`).
+// Returns the cleaned value and whether any leaked markup was removed.
+func SanitizeLeakedToolPath(raw string) (string, bool) {
+	idx := earliestLeakedToolMarkup(raw)
+	if idx < 0 {
+		return raw, false
+	}
+	prefix := strings.TrimSpace(raw[:idx])
+	if nl := strings.IndexAny(prefix, "\r\n"); nl >= 0 {
+		prefix = strings.TrimSpace(prefix[:nl])
+	}
+	prefix = trimStrayBoundaryQuotes(prefix)
+	return prefix, true
+}
+
+func trimStrayBoundaryQuotes(s string) string {
+	for s != "" {
+		trimmed := strings.TrimSpace(s)
+		if len(trimmed) >= 2 {
+			first, last := trimmed[0], trimmed[len(trimmed)-1]
+			if (first == '"' && last == '"') || (first == '\'' && last == '\'') || (first == '`' && last == '`') {
+				s = strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+				continue
+			}
+		}
+		if strings.HasSuffix(trimmed, "\"") && !strings.HasPrefix(trimmed, "\"") {
+			s = strings.TrimSpace(strings.TrimSuffix(trimmed, "\""))
+			continue
+		}
+		if strings.HasSuffix(trimmed, "'") && !strings.HasPrefix(trimmed, "'") {
+			s = strings.TrimSpace(strings.TrimSuffix(trimmed, "'"))
+			continue
+		}
+		if strings.HasPrefix(trimmed, "\"") && !strings.HasSuffix(trimmed, "\"") {
+			s = strings.TrimSpace(strings.TrimPrefix(trimmed, "\""))
+			continue
+		}
+		if strings.HasPrefix(trimmed, "'") && !strings.HasSuffix(trimmed, "'") {
+			s = strings.TrimSpace(strings.TrimPrefix(trimmed, "'"))
+			continue
+		}
+		return trimmed
+	}
+	return ""
+}
+
+// SanitizeErrorPathSnippet formats a path safely for single-line diagnostics.
+func SanitizeErrorPathSnippet(path string, maxRunes int) string {
+	cleaned := strings.Join(strings.Fields(path), " ")
+	if maxRunes <= 0 {
+		return cleaned
+	}
+	runes := []rune(cleaned)
+	if len(runes) > maxRunes {
+		return string(runes[:maxRunes]) + "..."
+	}
+	return cleaned
+}
+
 func ExtractFilePath(rawJSON string, candidatePaths ...string) string {
 	for _, p := range candidatePaths {
 		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			if cleaned, leaked := SanitizeLeakedToolPath(trimmed); leaked {
+				if cleaned != "" {
+					return cleaned
+				}
+				continue
+			}
 			return trimmed
 		}
 	}
@@ -166,24 +263,36 @@ func ExtractFilePath(rawJSON string, candidatePaths ...string) string {
 	if len(genericSlice) > 0 {
 		if firstItem, ok := genericSlice[0].(map[string]any); ok {
 			if p := findPathInGenericMap(firstItem); p != "" {
+				if cleaned, leaked := SanitizeLeakedToolPath(p); leaked {
+					return cleaned
+				}
 				return p
 			}
 		}
 	}
 	if genericMap != nil {
 		if p := findPathInGenericMap(genericMap); p != "" {
+			if cleaned, leaked := SanitizeLeakedToolPath(p); leaked {
+				return cleaned
+			}
 			return p
 		}
 	}
 
 	if matches := pathKeyRegex.FindStringSubmatch(trimmedJSON); len(matches) > 1 {
 		if res := strings.TrimSpace(matches[1]); res != "" {
+			if cleaned, leaked := SanitizeLeakedToolPath(res); leaked {
+				return cleaned
+			}
 			return res
 		}
 	}
 
 	if !strings.HasPrefix(trimmedJSON, "{") && !strings.HasPrefix(trimmedJSON, "[") {
 		cleaned := strings.Trim(trimmedJSON, "\"'` \t\r\n")
+		if stripped, leaked := SanitizeLeakedToolPath(cleaned); leaked {
+			cleaned = stripped
+		}
 		if cleaned != "" && !strings.ContainsAny(cleaned, "\n\r{}[]") {
 			return cleaned
 		}

@@ -101,10 +101,11 @@ func (tl *turnLoader) run(ctx context.Context) {
 				tl.hasDots = true
 			}
 			frame := ""
-			waitingLabel := tl.statusLabel
+			waitingLabel := ""
 			if tl.hasDots {
 				frame = tl.currentFrame()
 				tl.frameIndex++
+				waitingLabel = tl.statusLabel
 				if waitingLabel == "" && tl.receivedContent && sinceFeed >= 1500*time.Millisecond {
 					waitingLabel = "generating"
 				}
@@ -182,6 +183,7 @@ func (tl *turnLoader) Resume() {
 	tl.mu.Lock()
 	tl.paused = false
 	tl.hasDots = true
+	tl.statusLabel = ""
 	tl.lastFeed = time.Now()
 	frame := tl.currentFrame()
 	tl.frameIndex++

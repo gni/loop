@@ -181,7 +181,11 @@ func (d *streamedDraft) appendJSON(fragment string) {
 					d.key.Reset()
 				}
 				if d.readingPath {
-					d.path = d.pathBuf.String()
+					rawPath := d.pathBuf.String()
+					if cleaned, leaked := filetool.SanitizeLeakedToolPath(rawPath); leaked {
+						rawPath = cleaned
+					}
+					d.path = rawPath
 					d.pathBuf.Reset()
 				}
 				d.readingPath = false
@@ -385,8 +389,20 @@ func (d *streamedDraft) appendDecoded(r rune) {
 		d.appendVisible(r)
 	}
 	if d.readingPath && d.pathBuf.Len() < streamPathBytes {
+		if r == '\n' || r == '\r' {
+			// A real file path/identifier never spans multiple lines; stop here
+			// so server-side XML tool-call bleeds do not pollute the live header.
+			d.readingPath = false
+			return
+		}
 		d.pathBuf.WriteRune(r)
-		d.path = d.pathBuf.String()
+		rawPath := d.pathBuf.String()
+		if cleaned, leaked := filetool.SanitizeLeakedToolPath(rawPath); leaked {
+			d.path = cleaned
+			d.readingPath = false
+			return
+		}
+		d.path = rawPath
 	}
 }
 

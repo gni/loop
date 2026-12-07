@@ -406,16 +406,15 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 					presenter.EndLiveToolContent()
 				})
 				if loader != nil {
-					toolStream.SetProgressCallback(func(index int, name, _ string, size int) {
-						if name == "" {
+					toolStream.SetProgressCallback(func(index int, name, _ string, _ int) {
+						fields := strings.Fields(name)
+						if len(fields) == 0 {
 							return
 						}
-						label := fmt.Sprintf("streaming %s", name)
+						toolName := fields[0]
+						label := "streaming " + toolName
 						if index > 0 {
-							label = fmt.Sprintf("streaming #%d %s", index+1, name)
-						}
-						if size > 0 {
-							label = fmt.Sprintf("%s (%dB)", label, size)
+							label = fmt.Sprintf("streaming %s (%d calls)", toolName, index+1)
 						}
 						loader.SetStatusLabel(label)
 					})

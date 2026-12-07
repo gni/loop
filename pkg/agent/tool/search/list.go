@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"loop/pkg/agent/tool/file"
+	"loop/pkg/domain/diagnostic"
 	"loop/pkg/domain/limits"
 	domaintool "loop/pkg/domain/tool"
 )
@@ -63,6 +64,23 @@ func (t *listTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 	}
 
 	targetPath := domaintool.FirstNonEmpty(args.Path, args.Dir, args.DirPath, ".")
+	if cleaned, leaked := file.SanitizeLeakedToolPath(targetPath); leaked {
+		if cleaned == "" {
+			return "", &diagnostic.Error{
+				Code:   diagnostic.InvalidArguments,
+				Target: "list_directory",
+				Cause:  fmt.Errorf("invalid path: argument contained raw tool-call markup; pass a single clean directory path"),
+			}
+		}
+		targetPath = cleaned
+	}
+	if file.HasLeakedToolMarkup(targetPath) || strings.ContainsAny(targetPath, "\r\n") {
+		return "", &diagnostic.Error{
+			Code:   diagnostic.InvalidArguments,
+			Target: "list_directory",
+			Cause:  fmt.Errorf("invalid path: argument contains embedded newlines or raw tool-call markup; pass a single clean directory path"),
+		}
+	}
 
 	depth, err := domaintool.IntegerArgument("depth", args.Depth)
 	if err != nil {
@@ -91,7 +109,8 @@ func (t *listTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 		return "", err
 	}
 	if strings.ContainsAny(targetPath, "*?") {
-		return "", fmt.Errorf("path '%s' contains glob wildcards. The 'list_directory' tool only accepts directory paths; use the 'find_files' tool instead to search files by glob pattern (e.g. find_files(pattern: '%s'))", targetPath, targetPath)
+		displayPath := file.SanitizeErrorPathSnippet(targetPath, 120)
+		return "", fmt.Errorf("path '%s' contains glob wildcards. The 'list_directory' tool only accepts directory paths; use the 'find_files' tool instead to search files by glob pattern (e.g. find_files(pattern: '%s'))", displayPath, displayPath)
 	}
 
 	info, err := os.Stat(safePath)

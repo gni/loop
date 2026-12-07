@@ -50,8 +50,11 @@ func sanitizeRequestMessagesWithOptions(inputMsgs []db.Message, preserveReasonin
 		if !preserveReasoning || msg.Role != "assistant" {
 			msg.ReasoningContent = ""
 		}
-		if msg.Role == "tool" && msg.Name != "" {
-			msg.Name = tool.NormalizeName(msg.Name)
+		if msg.Role == "tool" {
+			if msg.Name != "" {
+				msg.Name = tool.NormalizeName(msg.Name)
+			}
+			msg.Content = sanitizeHistoricalToolError(msg.Content, msg.IsError)
 		}
 
 		if msg.Role == "assistant" {
@@ -70,6 +73,9 @@ func sanitizeRequestMessagesWithOptions(inputMsgs []db.Message, preserveReasonin
 							// without forwarding malformed JSON to the provider.
 							normalisedTCs[i].Function.Arguments = `{"_tool_call_error":"Invalid JSON tool arguments in the earlier assistant message"}`
 						}
+					}
+					if cleaned, changed := sanitizeToolCallArguments(normalisedTCs[i].Function.Name, normalisedTCs[i].Function.Arguments); changed {
+						normalisedTCs[i].Function.Arguments = cleaned
 					}
 				}
 				msg.ToolCalls = normalisedTCs

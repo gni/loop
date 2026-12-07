@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"loop/pkg/domain/diagnostic"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/limits"
 	"loop/pkg/domain/message"
@@ -146,8 +147,16 @@ func (t *readTool) executeRead(ctx domaintool.AgentContext, arguments string, bl
 	if err != nil {
 		return "", err
 	}
+	if HasLeakedToolMarkup(targetPath) || strings.ContainsAny(targetPath, "\r\n") {
+		return "", &diagnostic.Error{
+			Code:   diagnostic.InvalidArguments,
+			Target: "read",
+			Cause:  fmt.Errorf("invalid path: argument contains embedded newlines or raw tool-call markup; pass a single clean file path"),
+		}
+	}
 	if strings.ContainsAny(targetPath, "*?") {
-		return "", fmt.Errorf("path '%s' contains glob wildcards. The 'read' tool requires a specific file path; use the 'find_files' tool instead to search files matching this pattern (e.g. find_files(pattern: '%s'))", targetPath, targetPath)
+		displayPath := SanitizeErrorPathSnippet(targetPath, 120)
+		return "", fmt.Errorf("path '%s' contains glob wildcards. The 'read' tool requires a specific file path; use the 'find_files' tool instead to search files matching this pattern (e.g. find_files(pattern: '%s'))", displayPath, displayPath)
 	}
 
 	safePath, info, entryHeader, err := resolveReadTarget(ctx, targetPath)

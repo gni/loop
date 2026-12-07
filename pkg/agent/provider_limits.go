@@ -65,5 +65,6 @@ func validateProviderCalls(calls map[int]*db.ToolCall) error {
 			return fmt.Errorf("invalid or incomplete arguments for tool %q: %w", call.Function.Name, ErrIncompleteResponse)
 		}
 	}
+	sanitizeProviderCalls(calls)
 	return nil
 }
