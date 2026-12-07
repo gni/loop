@@ -133,8 +133,33 @@ func RenderCollapsedNotice(w io.Writer, lineCount int, theme style.UITheme) {
 	if lineCount == 1 {
 		unit = "line"
 	}
-	msg := fmt.Sprintf("%s%d %s hidden · Ctrl+O to expand", collapseMarker, lineCount, unit)
+	msg := fmt.Sprintf("%s%d %s hidden · Ctrl+O to expand (or click)", collapseMarker, lineCount, unit)
 	fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render(msg))
+}
+
+func toolOutputIsCollapsible(toolName, argsJSON, output string, isError bool) bool {
+	toolName = domaintool.NormalizeName(toolName)
+	if isError {
+		return strings.TrimSpace(output) != ""
+	}
+	switch toolName {
+	case "task_state":
+		return taskStateIsCollapsible(output, argsJSON)
+	case "todo":
+		return strings.Contains(strings.TrimRight(output, "\r\n"), "\n")
+	case "write":
+		content, ok := filetool.ExtractFileContent(argsJSON)
+		return ok && content != ""
+	case "get_task_status", "stop_task":
+		return strings.Contains(output, "Output:\n")
+	}
+	if toolName == "bash" || IsCommandLikeTool(toolName) {
+		target := strings.ReplaceAll(strings.ReplaceAll(ExtractToolTarget(toolName, argsJSON), "\r\n", "\n"), "\r", "\n")
+		if strings.Contains(strings.TrimSpace(target), "\n") {
+			return true
+		}
+	}
+	return strings.TrimRight(output, "\r\n") != ""
 }
 
 func RenderToolOutput(w io.Writer, output string, isError bool, collapse bool, theme style.UITheme, toolName string, argsJSON string, bodyWasStreamed bool) {

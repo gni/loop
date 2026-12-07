@@ -25,6 +25,13 @@ func handlePromptEditKey(line string, pos int, key rune, a *agent.Agent, history
 			return text, len(text), true
 		}
 		return line, pos, true
+	case interceptor.PromptSetCursorKey:
+		if runePos, ok := reader.TakePendingCursorPos(); ok {
+			runes := []rune(line)
+			runePos = min(max(0, runePos), len(runes))
+			return line, len(string(runes[:runePos])), true
+		}
+		return line, pos, true
 	case interceptor.PromptNewlineKey:
 		reader.ResetHistoryIndex()
 		return line[:pos] + "\n" + line[pos:], pos + 1, true

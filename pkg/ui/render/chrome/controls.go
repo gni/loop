@@ -13,27 +13,28 @@ import (
 // ConsoleControls describes one input frame. Hooks update cursor bookkeeping
 // and compose the pinned footer without exposing global UI state.
 type ConsoleControls struct {
-	Width, Height   int
-	Theme           style.UITheme
-	PromptPrefix    string
-	QueueLength     int
-	QueueHovered    bool
-	InputLine       string
-	InputPosition   int
-	MaxInputRows    int
-	DrawPrompt      bool
-	InApproval      bool
-	NativeScroll    bool
-	ManagedViewport bool
-	NativePrintLine int
-	OldPasteOffset  int
-	Hint            string
-	SetPasteOffset  func(int)
-	SetCursor       func(row, column int)
-	SetQueueHitbox  func(*Hitbox)
-	OnScroll        func(int)
-	DrawFooter      func(io.Writer)
-	PaintViewport   func(io.Writer)
+	Width, Height    int
+	Theme            style.UITheme
+	PromptPrefix     string
+	QueueLength      int
+	QueueHovered     bool
+	InputLine        string
+	InputPosition    int
+	MaxInputRows     int
+	DrawPrompt       bool
+	InApproval       bool
+	NativeScroll     bool
+	ManagedViewport  bool
+	NativePrintLine  int
+	OldPasteOffset   int
+	Hint             string
+	SetPasteOffset   func(int)
+	SetCursor        func(row, column int)
+	SetQueueHitbox   func(*Hitbox)
+	SetPromptMetrics func(PromptLayoutMetrics)
+	OnScroll         func(int)
+	DrawFooter       func(io.Writer)
+	PaintViewport    func(io.Writer)
 }
 
 func DrawConsoleControls(w io.Writer, options ConsoleControls) {
@@ -176,6 +177,17 @@ func DrawConsoleControls(w io.Writer, options ConsoleControls) {
 		}
 	}
 	maxPromptRow := max(top, min(height, height-2))
+	if options.SetPromptMetrics != nil {
+		options.SetPromptMetrics(PromptLayoutMetrics{
+			TopRow:        top,
+			BottomRow:     maxPromptRow,
+			StartRowIndex: start,
+			PrefixCells:   prefixLen,
+			Columns:       promptColumns,
+			Width:         termW,
+			Height:        height,
+		})
+	}
 	indent := strings.Repeat(" ", min(prefixLen, max(0, termW-1)))
 	for i := 0; i < rows; i++ {
 		rowNum := top + i

@@ -160,7 +160,7 @@ func FormatThinkingSummary(theme style.UITheme, seconds float64, active bool, li
 	}
 	label += fmt.Sprintf(" · %d %s hidden", lines, unit)
 	if !active {
-		label += " · Ctrl+O to expand"
+		label += " · Ctrl+O to expand (or click)"
 	}
 	return style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render(label)
 }

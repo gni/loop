@@ -36,6 +36,8 @@ type KeyInterceptorReader struct {
 	CurrentInputPos          int
 	PendingLineReplace       string
 	HasPendingLineReplace    bool
+	PendingCursorPos         int
+	HasPendingCursorPos      bool
 	Messages                 *[]db.Message
 	PasteRemaining           []byte
 	InputRemaining           []byte // Unprocessed input after a completed paste frame.
@@ -148,6 +150,31 @@ func (ki *KeyInterceptorReader) TakePendingLineReplace() (string, bool) {
 	ki.PendingLineReplace = ""
 	ki.HasPendingLineReplace = false
 	return text, true
+}
+
+func (ki *KeyInterceptorReader) SetPendingCursorPos(runePos int) {
+	if ki == nil {
+		return
+	}
+	ki.DraftMu.Lock()
+	ki.PendingCursorPos = max(0, runePos)
+	ki.HasPendingCursorPos = true
+	ki.DraftMu.Unlock()
+}
+
+func (ki *KeyInterceptorReader) TakePendingCursorPos() (int, bool) {
+	if ki == nil {
+		return 0, false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	if !ki.HasPendingCursorPos {
+		return 0, false
+	}
+	pos := ki.PendingCursorPos
+	ki.PendingCursorPos = 0
+	ki.HasPendingCursorPos = false
+	return pos, true
 }
 
 func (ki *KeyInterceptorReader) GetPastedText() string {
@@ -369,6 +396,8 @@ func (ki *KeyInterceptorReader) ResetEditorState() {
 	ki.DraftMu.Lock()
 	ki.PendingLineReplace = ""
 	ki.HasPendingLineReplace = false
+	ki.PendingCursorPos = 0
+	ki.HasPendingCursorPos = false
 	ki.DraftMu.Unlock()
 	ki.PendingPastes = nil
 	ki.PastedLiterals = nil

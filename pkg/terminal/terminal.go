@@ -60,6 +60,8 @@ const (
 	// PointerShapePointer sets the OS mouse pointer to a pointing hand via OSC 22
 	// (supported by Kitty, Ghostty, WezTerm, Foot, and compatible terminals).
 	PointerShapePointer = "\x1b]22;pointer\x1b\\"
+	// PointerShapeText sets the OS mouse pointer to an I-beam text selection cursor via OSC 22.
+	PointerShapeText = "\x1b]22;text\x1b\\"
 	// PointerShapeReset restores the terminal's default mouse pointer via OSC 22.
 	PointerShapeReset = "\x1b]22;\x1b\\"
 
@@ -220,8 +222,9 @@ func (t *Terminal) resetPointerShapeLocked(w io.Writer) {
 }
 
 // SetPointerShape updates the terminal mouse pointer shape via OSC 22
-// (for example "pointer" for a hand cursor over clickable buttons, or "" to
-// restore the default pointer). Repeated calls with the same shape are no-ops.
+// (for example "pointer" for a hand cursor over clickable buttons, "text" for
+// an I-beam text selection cursor over input fields, or "" to restore the
+// default pointer). Repeated calls with the same shape are no-ops.
 func (t *Terminal) SetPointerShape(w io.Writer, shape string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()

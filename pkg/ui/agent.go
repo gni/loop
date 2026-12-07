@@ -86,6 +86,7 @@ type AgentUIImpl struct {
 	HoverTarget          render.HoverTarget
 	SlashMenuOpen        bool
 	PromptHitboxes       []render.Hitbox
+	PromptMetrics        render.PromptLayoutMetrics
 	QueueHitbox          *render.Hitbox
 	StatusHitbox         *render.Hitbox
 	StatusQueueHitbox    *render.Hitbox

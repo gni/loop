@@ -175,7 +175,10 @@ func (h *ChatHistory) prepareOlderPage(job *historyPageJob, source displayHistor
 			break
 		}
 		chunk := page.NewHistoryPage()
-		render.PrintSessionHistory(historyPageWriter{chunk, job.stop}, messages, theme, cfg, false, cfg.CollapseResults, hooks)
+		rec := newCollapsibleRecorder(chunk, nil)
+		chunkHooks := hooks
+		chunkHooks.OnCollapsibleSection = rec.onSection
+		render.PrintSessionHistory(historyPageWriter{chunk, job.stop}, messages, theme, cfg, false, cfg.CollapseResults, chunkHooks)
 		select {
 		case <-job.stop:
 			p.err = io.ErrClosedPipe
@@ -199,6 +202,7 @@ func (h *ChatHistory) prepareOlderPage(job *historyPageJob, source displayHistor
 			_ = chunk.Close()
 			continue
 		}
+		chunkSpans := rec.finish(chunk.HistoryRowCount())
 
 		needed := targetPageSize - page.HistoryRowCount()
 		chunkRows := chunk.HistoryRowCount()
@@ -209,7 +213,15 @@ func (h *ChatHistory) prepareOlderPage(job *historyPageJob, source displayHistor
 				turn.start += count
 				turn.end += count
 			}
-			turn := &displayTurn{start: 0, end: count, messages: messages, appearance: appearance}
+			turn := &displayTurn{
+				start:              0,
+				end:                count,
+				messages:           messages,
+				appearance:         appearance,
+				collapsibles:       chunkSpans,
+				collapsiblesWidth:  page.Width,
+				collapsiblesSynced: true,
+			}
 			if err := h.archiveTurnTo(turn, job.file); err != nil {
 				p.err = err
 			}
@@ -222,7 +234,13 @@ func (h *ChatHistory) prepareOlderPage(job *historyPageJob, source displayHistor
 				turn.start += count
 				turn.end += count
 			}
-			root := &displayTurn{messages: messages, appearance: appearance}
+			root := &displayTurn{
+				messages:           messages,
+				appearance:         appearance,
+				collapsibles:       chunkSpans,
+				collapsiblesWidth:  page.Width,
+				collapsiblesSynced: true,
+			}
 			if err := h.archiveTurnTo(root, job.file); err != nil {
 				p.err = err
 			}
@@ -356,6 +374,9 @@ func (h *ChatHistory) mergeHistoryFragmentsLocked() {
 		if root != nil && turn.fragmentHead && turn.fragmentTail {
 			turn.messages, turn.offset, turn.size = root.messages, root.offset, root.size
 			turn.appearance = root.appearance
+			turn.collapsibles = root.collapsibles
+			turn.collapsiblesWidth = root.collapsiblesWidth
+			turn.collapsiblesSynced = root.collapsiblesSynced
 			turn.fragment = nil
 		}
 	}

@@ -2,6 +2,7 @@ package history
 
 import (
 	"fmt"
+	"maps"
 	"strings"
 
 	"loop/pkg/domain/message"
@@ -10,18 +11,21 @@ import (
 )
 
 type cachedTurnLayout struct {
-	key              string
-	rows             *render.Scrollback
-	archived, failed bool
+	key                string
+	rows               *render.Scrollback
+	collapsibles       []render.CollapsibleSpan
+	collapsiblesSynced bool
+	archived, failed   bool
 }
 
 type turnLayoutJob struct {
 	historyPageJob
-	turn      *displayTurn
-	key       string
-	width     int
-	alternate *cachedTurnLayout
-	cancelled bool
+	turn         *displayTurn
+	key          string
+	width        int
+	alternate    *cachedTurnLayout
+	collapsibles []render.CollapsibleSpan
+	cancelled    bool
 }
 
 func (h *ChatHistory) cachedLayoutReady(turn *displayTurn, key string) bool {
@@ -31,9 +35,9 @@ func (h *ChatHistory) cachedLayoutReady(turn *displayTurn, key string) bool {
 // Finished turns are rebuilt ahead of the reader, never under ui.TerminalMu.
 // One alternate per turn makes repeated collapse/expand a row-index swap.
 func (h *ChatHistory) scheduleLayoutsLocked() {
-	key := h.appearanceKey()
+	h.syncGlobalCollapseChangeLocked()
 	if job := h.layoutJob; job != nil {
-		if job.alternate == nil && (job.key != key || job.width != h.buffer.Width) && !job.cancelled {
+		if job.alternate == nil && (job.key != h.turnAppearanceKey(job.turn) || job.width != h.buffer.Width) && !job.cancelled {
 			close(job.stop)
 			job.cancelled = true
 		}
@@ -47,12 +51,14 @@ func (h *ChatHistory) scheduleLayoutsLocked() {
 		top = h.buffer.Base()
 	}
 	var target *displayTurn
+	var targetKey string
 	best := int(^uint(0) >> 1)
 	var archiveTurn *displayTurn
 	for _, turn := range h.turns {
 		if turn.alternate != nil && !turn.alternate.archived && !turn.alternate.failed {
 			archiveTurn = turn
 		}
+		key := h.turnAppearanceKey(turn)
 		if turn.fragment != nil || turn == h.active || turn.appearance == key || turn.failedLayout == key || h.cachedLayoutReady(turn, key) {
 			continue
 		}
@@ -73,7 +79,7 @@ func (h *ChatHistory) scheduleLayoutsLocked() {
 			continue
 		}
 		if score < best {
-			target, best = turn, score
+			target, targetKey, best = turn, key, score
 		}
 	}
 	if archiveTurn != nil && (target == nil || best > 0) {
@@ -97,10 +103,11 @@ func (h *ChatHistory) scheduleLayoutsLocked() {
 		h.historyErr = err
 		return
 	}
-	job := &turnLayoutJob{historyPageJob: historyPageJob{stop: make(chan struct{}), file: h.turnFile}, turn: target, key: key, width: h.buffer.Width}
+	job := &turnLayoutJob{historyPageJob: historyPageJob{stop: make(chan struct{}), file: h.turnFile}, turn: target, key: targetKey, width: h.buffer.Width}
 	h.layoutJob = job
 	rows := h.buffer.NewHistoryPage()
 	messages := message.CloneAll(target.messages)
+	overrides := maps.Clone(target.collapseOverrides)
 	offset, size := target.offset, target.size
 	theme := ui.GetConfiguredTheme(cfg)
 	go func() {
@@ -109,12 +116,17 @@ func (h *ChatHistory) scheduleLayoutsLocked() {
 			messages, err = h.readTurnMessagesFromFile(job.file, offset, size)
 		}
 		if err == nil {
-			hooks := render.HistoryRenderHooks{}
+			rec := newCollapsibleRecorder(rows, nil)
+			hooks := render.HistoryRenderHooks{
+				CollapseOverrides:    overrides,
+				OnCollapsibleSection: rec.onSection,
+			}
 			if !cfg.MarkdownRender {
 				hooks.RenderMarkdown = render.RenderRawMarkdownContent
 			}
 			render.PrintSessionHistory(historyPageWriter{rows, job.stop}, messages, theme, cfg, false, cfg.CollapseResults, hooks)
 			rows.FinishTurnLayout()
+			job.collapsibles = rec.finish(rows.HistoryRowCount())
 			err = rows.ArchiveHistory(job.stop)
 		}
 		ui.TerminalMu.Lock()
@@ -163,9 +175,9 @@ func (h *ChatHistory) finishLayoutJobLocked(job *turnLayoutJob, rows *render.Scr
 				break
 			}
 		}
-		if index >= 0 && turn != h.active && job.key == h.appearanceKey() && job.width == h.buffer.Width && turn.appearance != job.key {
+		if index >= 0 && turn != h.active && job.key == h.turnAppearanceKey(turn) && job.width == h.buffer.Width && turn.appearance != job.key {
 			live := turn.end > h.buffer.Base()
-			h.restoreTurnLayoutLocked(index, rows, job.key)
+			h.restoreTurnLayoutLocked(index, rows, job.key, job.collapsibles, true)
 			redraw = h.browsing || live
 			if live && h.active == nil {
 				h.syncHistoryWriterLocked()
@@ -189,22 +201,33 @@ func (h *ChatHistory) finishLayoutJobLocked(job *turnLayoutJob, rows *render.Scr
 	h.scheduleLayoutsLocked()
 }
 
-func (h *ChatHistory) restoreTurnLayoutLocked(index int, rows *render.Scrollback, key string) {
+func (h *ChatHistory) restoreTurnLayoutLocked(index int, rows *render.Scrollback, key string, collapsibles []render.CollapsibleSpan, collapsiblesSynced bool) {
 	turn := h.turns[index]
 	oldKey, start, end := turn.appearance, turn.start, turn.end
+	oldCollapsibles := turn.collapsibles
+	oldCollapsiblesSynced := turn.collapsiblesSynced && !turn.liveStreamed
 	if turn.alternate != nil && turn.alternate.rows != rows {
 		_ = turn.alternate.rows.Close()
 	}
 	old, delta, padding := h.buffer.SwapHistoryRange(start, end, rows)
 	_ = rows.Close()
 	if oldKey != "" {
-		turn.alternate = &cachedTurnLayout{key: oldKey, rows: old}
+		turn.alternate = &cachedTurnLayout{
+			key:                oldKey,
+			rows:               old,
+			collapsibles:       oldCollapsibles,
+			collapsiblesSynced: oldCollapsiblesSynced,
+		}
 	} else {
 		_ = old.Close()
 		turn.alternate = nil
 	}
 	turn.start, turn.end = start+padding, end+delta+padding
 	turn.appearance, turn.failedLayout = key, ""
+	turn.collapsibles = append([]render.CollapsibleSpan(nil), collapsibles...)
+	turn.collapsiblesWidth = h.buffer.Width
+	turn.collapsiblesSynced = collapsiblesSynced
+	turn.liveStreamed = false
 	h.historyStart += padding
 	for _, earlier := range h.turns[:index] {
 		earlier.start += padding
@@ -242,9 +265,10 @@ func (h *ChatHistory) syncHistoryWriterLocked() {
 // Keep scroll intent at a stale block until its background layout arrives.
 // Cached blocks pass immediately, and navigation/typing remain responsive.
 func (h *ChatHistory) limitLayoutScrollLocked(from, to int) int {
-	key := h.appearanceKey()
+	h.syncGlobalCollapseChangeLocked()
 	limited := to
 	for _, turn := range h.turns {
+		key := h.turnAppearanceKey(turn)
 		if turn.fragment != nil || turn == h.active || (len(turn.messages) == 0 && turn.size == 0) || turn.appearance == key || turn.failedLayout == key || h.cachedLayoutReady(turn, key) {
 			continue
 		}

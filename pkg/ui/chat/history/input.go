@@ -56,15 +56,121 @@ func isClickableChromeTarget(t render.HoverTarget) bool {
 	}
 }
 
-func (h *ChatHistory) setHoverPointer(clickable bool) {
+func (h *ChatHistory) setHoverPointerShape(shape string) {
 	if h.reader == nil || h.reader.W == nil {
 		return
 	}
-	shape := ""
-	if clickable {
-		shape = "pointer"
-	}
 	terminal.Default().SetPointerShape(h.reader.W, shape)
+}
+
+func (h *ChatHistory) setHoverPointer(clickable bool) {
+	if clickable {
+		h.setHoverPointerShape("pointer")
+		return
+	}
+	h.setHoverPointerShape("")
+}
+
+func (h *ChatHistory) promptAreaMetrics() (render.PromptLayoutMetrics, bool) {
+	width, height := ui.GetTerminalSize()
+	if width <= 0 || height < 4 {
+		return render.PromptLayoutMetrics{}, false
+	}
+	state := ui.GetUI()
+	state.StateMu.Lock()
+	metrics := state.PromptMetrics
+	offset := max(0, state.PasteLinesOffset)
+	state.StateMu.Unlock()
+	if height < 6 {
+		offset = 0
+	}
+	expectedTop := max(1, height-2-offset)
+	expectedBottom := height - 2
+	if metrics.TopRow == expectedTop && metrics.BottomRow == expectedBottom && metrics.Width == width && metrics.Height == height && metrics.Columns > 0 {
+		return metrics, true
+	}
+	prefix := ui.GetPromptSymbol(nil)
+	if h != nil && h.reader != nil && h.reader.MAM != nil {
+		if name := h.reader.MAM.ActiveAgentName(); name != "" {
+			prefix = "[" + name + "]" + prefix
+		}
+	}
+	qLen := 0
+	if h != nil && h.reader != nil {
+		qLen = h.reader.QueueLen()
+	}
+	_, fullPrefix := style.FormatPromptWithQueue(style.UITheme{}, prefix, qLen)
+	prefixCells := style.CellWidth(fullPrefix)
+	return render.PromptLayoutMetrics{
+		TopRow:        expectedTop,
+		BottomRow:     expectedBottom,
+		StartRowIndex: 0,
+		PrefixCells:   prefixCells,
+		Columns:       max(1, width-prefixCells-1),
+		Width:         width,
+		Height:        height,
+	}, true
+}
+
+func (h *ChatHistory) isHoverOverPromptArea(x, y int) bool {
+	if h == nil || h.closed.Load() || h.isNativeScroll() {
+		return false
+	}
+	metrics, ok := h.promptAreaMetrics()
+	if !ok {
+		return false
+	}
+	return x >= 1 && x <= metrics.Width && y >= metrics.TopRow && y <= metrics.BottomRow
+}
+
+func (h *ChatHistory) isHoverOverSearchBar(x, y int) bool {
+	if h == nil || h.closed.Load() || h.isNativeScroll() || !h.searchEditingAtomic.Load() {
+		return false
+	}
+	width, height := ui.GetTerminalSize()
+	if width <= 0 || height < 6 || x < 1 || x > width {
+		return false
+	}
+	ui.TerminalMu.Lock()
+	statsRow := 0
+	if h.buffer != nil {
+		statsRow = h.buffer.Height + style.ActivityGapLines + 1
+	}
+	ui.TerminalMu.Unlock()
+	if statsRow <= 0 {
+		offset := max(0, ui.GetUI().GetPasteLinesOffset())
+		statsRow = height - 4 - offset
+	}
+	return y == statsRow
+}
+
+func (h *ChatHistory) handlePromptClick(x, y int) (bool, []byte) {
+	if h == nil || h.reader == nil || h.closed.Load() || h.isNativeScroll() || h.searchEditingAtomic.Load() {
+		return false, nil
+	}
+	metrics, ok := h.promptAreaMetrics()
+	if !ok || x < 1 || x > metrics.Width || y < metrics.TopRow || y > metrics.BottomRow {
+		return false, nil
+	}
+	if !h.reader.IsAtMainPrompt.Load() || h.reader.ActiveTurn.Load() {
+		return true, nil
+	}
+	ui.GetUI().StateMu.Lock()
+	activeOp := ui.GetUI().ActiveCancelFunc != nil
+	ui.GetUI().StateMu.Unlock()
+	if activeOp {
+		return true, nil
+	}
+	draft, curPos := h.reader.GetPromptDraft()
+	if draft == "" {
+		return true, nil
+	}
+	targetPos, hit := render.PromptRuneIndexAt(draft, curPos, metrics, x, y)
+	if !hit {
+		return false, nil
+	}
+	h.reader.SetPendingCursorPos(targetPos)
+	return true, []byte(string(interceptor.PromptSetCursorKey))
 }
 
 func (h *ChatHistory) handleHoverMotion(x, y int) {
@@ -98,7 +204,16 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 	if !tooltips && !isClickableChromeTarget(next) {
 		next = render.HoverNone
 	}
-	h.setHoverPointer(isClickableChromeTarget(next))
+	shape := ""
+	switch {
+	case isClickableChromeTarget(next):
+		shape = "pointer"
+	case next == render.HoverNone && h.isHoverOverCollapsible(x, y):
+		shape = "pointer"
+	case next == render.HoverNone && (h.isHoverOverPromptArea(x, y) || h.isHoverOverSearchBar(x, y)):
+		shape = "text"
+	}
+	h.setHoverPointerShape(shape)
 	changed, prev := state.SetHoverTarget(next)
 	if !changed {
 		return
@@ -336,6 +451,11 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 					if h.handleQueueMenuClick(mx, my) {
 						return nil
 					}
+					if btn&28 == 0 {
+						if handled, emit := h.handlePromptClick(mx, my); handled {
+							return emit
+						}
+					}
 				case 64:
 					if h.handleSlashMenuWheel(-1, mx, my) || h.handleQueueMenuWheel(-1, mx, my) {
 						return nil
@@ -374,6 +494,11 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 					}
 					if h.handleQueueMenuClick(mx, my) {
 						return nil
+					}
+					if rawBtn&28 == 0 {
+						if handled, emit := h.handlePromptClick(mx, my); handled {
+							return emit
+						}
 					}
 				case 64:
 					if h.handleSlashMenuWheel(-1, mx, my) || h.handleQueueMenuWheel(-1, mx, my) {
@@ -482,6 +607,8 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 						} else {
 							action = "prev_question"
 						}
+					} else if !approval && h.handleCollapsibleClickLocked(x, y) {
+						return nil
 					}
 				}
 				switch button & 0xc3 {
@@ -505,6 +632,8 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 					} else {
 						action = "prev_question"
 					}
+				} else if !approval && h.handleCollapsibleClickLocked(clickX, clickY) {
+					return nil
 				}
 			}
 			switch btn {

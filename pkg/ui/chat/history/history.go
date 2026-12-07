@@ -87,6 +87,7 @@ type ChatHistory struct {
 	turns                                           []*displayTurn
 	active                                          *displayTurn
 	appearance                                      string
+	lastCollapseResults                             bool
 	replayPending, allowActiveReplay                bool
 	notice                                          string
 	nativeHasOutput                                 bool
@@ -110,6 +111,11 @@ type displayTurn struct {
 	appearance                 string
 	alternate                  *cachedTurnLayout
 	failedLayout               string
+	collapseOverrides          map[string]bool
+	collapsibles               []render.CollapsibleSpan
+	collapsiblesWidth          int
+	collapsiblesSynced         bool
+	liveStreamed               bool
 }
 
 func (h *ChatHistory) isNativeScroll() bool {
@@ -245,8 +251,15 @@ func (h *ChatHistory) FinishTurn(messages []db.Message) {
 		if messages != nil {
 			h.active.messages = message.CloneAll(messages)
 		}
-		h.active.end = h.buffer.Base() + h.writer.PrintLineLocked()
+		end := h.buffer.Base() + h.writer.PrintLineLocked()
+		if !h.writer.PendingLineFeedLocked() && h.writer.PrintColLocked() == 1 && end > h.active.start {
+			end--
+		}
+		h.active.end = end
 		h.active.appearance = h.appearanceKey()
+		h.active.liveStreamed = true
+		h.active.collapsibles = nil
+		h.active.collapsiblesSynced = false
 		if err := h.archiveTurn(h.active); err != nil {
 			h.historyErr = err
 		}
@@ -288,6 +301,9 @@ func (h *ChatHistory) sealActiveStep() bool {
 	}
 	turn.end = end
 	turn.appearance = h.appearanceKey()
+	turn.liveStreamed = true
+	turn.collapsibles = nil
+	turn.collapsiblesSynced = false
 	if h.writer != nil && h.writer.ConsumeSyntaxRefreshLocked() {
 		turn.appearance = ""
 	}
@@ -325,6 +341,8 @@ func (h *ChatHistory) resizeLocked(width, height int) {
 				_ = turn.alternate.rows.Close()
 				turn.alternate = nil
 			}
+			turn.collapsibles = nil
+			turn.collapsiblesSynced = false
 		}
 	}
 	anchors := []*int{&h.historyStart}
@@ -654,6 +672,7 @@ func (h *ChatHistory) repaintActiveTurnLocked() {
 
 func (h *ChatHistory) repaintTurnsLocked() {
 	h.resizeLocked(ui.GetTerminalSize())
+	h.syncGlobalCollapseChangeLocked()
 	live := h.a.LiveSettings()
 	theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 	cfgSnapshot, cfgErr := h.a.Configuration()
@@ -679,7 +698,8 @@ func (h *ChatHistory) repaintTurnsLocked() {
 		i := -1
 		for candidate, turn := range h.turns {
 			visible := turn == h.active || (turn.end > viewTop && turn.start < viewTop+h.buffer.Height)
-			if visible && turn.fragment == nil && turn.appearance != key && !attempted[turn] {
+			turnKey := h.turnAppearanceKey(turn)
+			if visible && turn.fragment == nil && turn.appearance != turnKey && !attempted[turn] {
 				if turn == h.active && h.reader.ActiveTurn.Load() && !h.allowActiveReplay {
 					h.replayPending = true
 					continue
@@ -692,10 +712,11 @@ func (h *ChatHistory) repaintTurnsLocked() {
 			break
 		}
 		turn := h.turns[i]
+		turnKey := h.turnAppearanceKey(turn)
 		attempted[turn] = true
 		if turn != h.active {
-			if cached := turn.alternate; cached != nil && cached.key == key && cached.rows.Width == h.buffer.Width {
-				h.restoreTurnLayoutLocked(i, cached.rows, key)
+			if cached := turn.alternate; cached != nil && cached.key == turnKey && cached.rows.Width == h.buffer.Width {
+				h.restoreTurnLayoutLocked(i, cached.rows, turnKey, cached.collapsibles, cached.collapsiblesSynced)
 				changed = true
 				continue
 			}
@@ -711,6 +732,7 @@ func (h *ChatHistory) repaintTurnsLocked() {
 		}
 		rows := h.buffer.NewHistoryPage()
 		out := &turnReplayWriter{historyPageWriter: historyPageWriter{rows: rows}}
+		rec := newCollapsibleRecorder(rows, func() int { return out.newlines })
 		var activeIDs map[string]bool
 		if turn == h.active && h.a != nil {
 			var liveResults []db.Message
@@ -732,7 +754,7 @@ func (h *ChatHistory) repaintTurnsLocked() {
 			}
 		}
 		if len(messages) > 0 {
-			ui.PrintSessionHistoryWithActiveCalls(out, messages, theme, cfgSnapshot, activeIDs)
+			ui.PrintSessionHistoryWithOptions(out, messages, theme, cfgSnapshot, activeIDs, turn.collapseOverrides, rec.onSection)
 		}
 		if turn == h.active && replay != nil {
 			if len(messages) == 0 || messages[len(messages)-1].Role == "user" {
@@ -745,6 +767,7 @@ func (h *ChatHistory) repaintTurnsLocked() {
 			_ = rows.Close()
 			continue
 		}
+		newSpans := rec.finish(rows.HistoryRowCount())
 		changed = true
 		start, end := turn.start, turn.end
 		old, delta, padding := h.buffer.SwapHistoryRange(start, end, rows)
@@ -752,7 +775,11 @@ func (h *ChatHistory) repaintTurnsLocked() {
 		_ = rows.Close()
 		turn.start += padding
 		turn.end = end + delta + padding
-		turn.appearance = key
+		turn.appearance = turnKey
+		turn.collapsibles = newSpans
+		turn.collapsiblesWidth = h.buffer.Width
+		turn.collapsiblesSynced = turn != h.active
+		turn.liveStreamed = false
 		for _, earlier := range h.turns[:i] {
 			earlier.start += padding
 			earlier.end += padding

@@ -18,11 +18,49 @@ import (
 	"loop/pkg/ui/style"
 )
 
+// CollapsiblePhase marks row boundaries for an individually toggleable block.
+type CollapsiblePhase uint8
+
+const (
+	CollapsibleStart CollapsiblePhase = iota
+	CollapsibleHeaderEnd
+	CollapsibleFooterStart
+	CollapsibleEnd
+)
+
+// CollapsibleSpan records the 0-based row bounds [StartRow, EndRow) of one
+// collapsible element within a rendered turn.
+type CollapsibleSpan struct {
+	ID          string
+	StartRow    int
+	HeaderEnd   int
+	FooterStart int
+	EndRow      int
+	Collapsed   bool
+}
+
 type HistoryRenderHooks struct {
-	RenderMarkdown    func(w io.Writer, content string, theme style.UITheme)
-	RenderReasoning   func(w io.Writer, content string, theme style.UITheme)
-	RenderError       func(w io.Writer, content string, theme style.UITheme)
-	ActiveToolCallIDs map[string]bool
+	RenderMarkdown       func(w io.Writer, content string, theme style.UITheme)
+	RenderReasoning      func(w io.Writer, content string, theme style.UITheme)
+	RenderError          func(w io.Writer, content string, theme style.UITheme)
+	ActiveToolCallIDs    map[string]bool
+	CollapseOverrides    map[string]bool
+	OnCollapsibleSection func(id string, collapsed bool, phase CollapsiblePhase)
+}
+
+func effectiveCollapse(globalCollapse bool, id string, overrides map[string]bool) bool {
+	if overrides != nil {
+		if override, ok := overrides[id]; ok {
+			return override
+		}
+	}
+	return globalCollapse
+}
+
+func notifyCollapsible(hooks HistoryRenderHooks, id string, collapsed bool, phase CollapsiblePhase) {
+	if hooks.OnCollapsibleSection != nil && id != "" {
+		hooks.OnCollapsibleSection(id, collapsed, phase)
+	}
 }
 
 // RunningToolStatusLabel returns a compact per-tool running label shown
@@ -114,6 +152,7 @@ func PrintSessionHistory(
 			hooks.RenderReasoning = markdown.RenderReasoningMarkdownContent
 		}
 	}
+	customErrorRenderer := hooks.RenderError
 	if hooks.RenderError == nil {
 		hooks.RenderError = func(w io.Writer, message string, theme style.UITheme) {
 			RenderFailure(w, message, collapseResults, theme)
@@ -175,8 +214,17 @@ func PrintSessionHistory(
 					fmt.Fprintln(w)
 				}
 				rawCmdLines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(cmdStr, "\r\n", "\n"), "\r", "\n"), "\n")
+				trimmedOut := strings.TrimRight(output, "\r\n")
+				hasHiddenOut := trimmedOut != "" && !manualShellHasError(trimmedOut) && ManualShellOutputLineCount(trimmedOut) > 0
+				collapsible := len(rawCmdLines) > 1 || hasHiddenOut
+				shellID := fmt.Sprintf("shell:%d", i)
+				itemCollapse := collapse
+				if collapsible {
+					itemCollapse = effectiveCollapse(collapse, shellID, hooks.CollapseOverrides)
+					notifyCollapsible(hooks, shellID, itemCollapse, CollapsibleStart)
+				}
 				hiddenCmdLines := 0
-				if collapse && len(rawCmdLines) > 1 {
+				if itemCollapse && len(rawCmdLines) > 1 {
 					hiddenCmdLines = len(rawCmdLines) - 1
 					rawCmdLines = rawCmdLines[:1]
 				}
@@ -206,9 +254,11 @@ func PrintSessionHistory(
 						}
 					}
 				}
+				if collapsible {
+					notifyCollapsible(hooks, shellID, itemCollapse, CollapsibleHeaderEnd)
+				}
 				if output != "" {
-					trimmedOut := strings.TrimRight(output, "\r\n")
-					if collapse && trimmedOut != "" && !manualShellHasError(trimmedOut) {
+					if itemCollapse && trimmedOut != "" && !manualShellHasError(trimmedOut) {
 						if count := ManualShellOutputLineCount(trimmedOut); count > 0 {
 							RenderCollapsedNotice(w, count, theme)
 						}
@@ -217,6 +267,9 @@ func PrintSessionHistory(
 					} else {
 						fmt.Fprint(w, output)
 					}
+				}
+				if collapsible {
+					notifyCollapsible(hooks, shellID, itemCollapse, CollapsibleEnd)
 				}
 				lastRole = "user"
 				continue
@@ -265,11 +318,16 @@ func PrintSessionHistory(
 				if strings.TrimSpace(cleanReasoning) != "" {
 					effort := strings.ToLower(strings.TrimSpace(cfg.ReasoningEffort))
 					if cfg.ShowThinking && effort != "off" && effort != "none" {
-						if collapse {
+						thoughtID := fmt.Sprintf("thought:%d", i)
+						itemCollapse := effectiveCollapse(collapse, thoughtID, hooks.CollapseOverrides)
+						notifyCollapsible(hooks, thoughtID, itemCollapse, CollapsibleStart)
+						if itemCollapse {
 							fmt.Fprintln(w, FormatThinkingSummary(theme, msg.ReasoningDuration, false, ThinkingLineCount(cleanReasoning), cfg.ShowMicroseconds))
+							notifyCollapsible(hooks, thoughtID, itemCollapse, CollapsibleHeaderEnd)
 						} else {
 							hooks.RenderReasoning(w, strings.Trim(cleanReasoning, "\r\n"), theme)
 							fmt.Fprintln(w)
+							notifyCollapsible(hooks, thoughtID, itemCollapse, CollapsibleFooterStart)
 							labelStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
 							if msg.ReasoningDuration > 0 {
 								fmt.Fprintf(w, "%s\n", labelStyle.Render("thought ("+style.FormatElapsedDuration(time.Duration(msg.ReasoningDuration*float64(time.Second)), cfg.ShowMicroseconds)+")"))
@@ -277,6 +335,7 @@ func PrintSessionHistory(
 								fmt.Fprintf(w, "%s\n", labelStyle.Render("thought"))
 							}
 						}
+						notifyCollapsible(hooks, thoughtID, itemCollapse, CollapsibleEnd)
 						hasPrintedAnything = true
 					}
 				}
@@ -338,10 +397,23 @@ func PrintSessionHistory(
 					if isError {
 						status = ToolStatusError
 					}
-					if toolName != "task_state" {
-						renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor, collapse)
+					toolID := fmt.Sprintf("tool:%d:%d", i, callIndex)
+					collapsible := toolOutputIsCollapsible(toolName, argsJSON, toolMsg.Content, isError)
+					itemCollapse := collapse
+					if collapsible {
+						itemCollapse = effectiveCollapse(collapse, toolID, hooks.CollapseOverrides)
+						notifyCollapsible(hooks, toolID, itemCollapse, CollapsibleStart)
 					}
-					RenderToolOutputWithStats(w, toolMsg.Content, isError, collapse, theme, toolName, argsJSON, false, bashSyntaxColor, messageLineChanges(toolMsg))
+					if toolName != "task_state" {
+						renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor, itemCollapse)
+					}
+					if collapsible {
+						notifyCollapsible(hooks, toolID, itemCollapse, CollapsibleHeaderEnd)
+					}
+					RenderToolOutputWithStats(w, toolMsg.Content, isError, itemCollapse, theme, toolName, argsJSON, false, bashSyntaxColor, messageLineChanges(toolMsg))
+					if collapsible {
+						notifyCollapsible(hooks, toolID, itemCollapse, CollapsibleEnd)
+					}
 					renderedToolBlockCount++
 					continue
 				}
@@ -413,16 +485,43 @@ func PrintSessionHistory(
 					fmt.Fprintln(w)
 				}
 			}
-			if toolName != "task_state" {
-				renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor, collapse)
+			toolID := fmt.Sprintf("tool:%d", i)
+			collapsible := toolOutputIsCollapsible(toolName, argsJSON, msg.Content, isError)
+			itemCollapse := collapse
+			if collapsible {
+				itemCollapse = effectiveCollapse(collapse, toolID, hooks.CollapseOverrides)
+				notifyCollapsible(hooks, toolID, itemCollapse, CollapsibleStart)
 			}
-			RenderToolOutputWithStats(w, msg.Content, isError, collapse, theme, toolName, argsJSON, false, bashSyntaxColor, messageLineChanges(msg))
+			if toolName != "task_state" {
+				renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor, itemCollapse)
+			}
+			if collapsible {
+				notifyCollapsible(hooks, toolID, itemCollapse, CollapsibleHeaderEnd)
+			}
+			RenderToolOutputWithStats(w, msg.Content, isError, itemCollapse, theme, toolName, argsJSON, false, bashSyntaxColor, messageLineChanges(msg))
+			if collapsible {
+				notifyCollapsible(hooks, toolID, itemCollapse, CollapsibleEnd)
+			}
 
 		case "error":
 			if lastRole != "" {
 				fmt.Fprintln(w)
 			}
-			hooks.RenderError(w, msg.Content, theme)
+			errorID := fmt.Sprintf("error:%d", i)
+			collapsible := strings.TrimSpace(msg.Content) != ""
+			itemCollapse := collapse
+			if collapsible {
+				itemCollapse = effectiveCollapse(collapse, errorID, hooks.CollapseOverrides)
+				notifyCollapsible(hooks, errorID, itemCollapse, CollapsibleStart)
+			}
+			if customErrorRenderer != nil {
+				customErrorRenderer(w, msg.Content, theme)
+			} else {
+				RenderFailure(w, msg.Content, itemCollapse, theme)
+			}
+			if collapsible {
+				notifyCollapsible(hooks, errorID, itemCollapse, CollapsibleEnd)
+			}
 		}
 		lastRole = msg.Role
 	}

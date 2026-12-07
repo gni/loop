@@ -24,6 +24,7 @@ const (
 	PromptKillToEndKey
 	PromptKillToStartKey
 	PromptReplaceLineKey
+	PromptSetCursorKey
 	PromptSentinelKey
 )
 

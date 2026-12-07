@@ -79,20 +79,34 @@ func (h *ChatHistory) refreshHistoryPage(job *historyPageJob, old *preparedHisto
 			messages = decoded
 		}
 		chunk := rows.NewHistoryPage()
-		render.PrintSessionHistory(historyPageWriter{chunk, job.stop}, messages, theme, cfg, false, cfg.CollapseResults, hooks)
+		rec := newCollapsibleRecorder(chunk, nil)
+		chunkHooks := hooks
+		chunkHooks.OnCollapsibleSection = rec.onSection
+		render.PrintSessionHistory(historyPageWriter{chunk, job.stop}, messages, theme, cfg, false, cfg.CollapseResults, chunkHooks)
 		chunk.FinishHistoryPage()
 		if err := chunk.Err(); err != nil {
 			p.err = err
 			_ = chunk.Close()
 			break
 		}
+		chunkSpans := rec.finish(chunk.HistoryRowCount())
 		count := rows.InsertPrepared(0, chunk)
 		_ = chunk.Close()
 		for _, turn := range p.turns {
 			turn.start += count
 			turn.end += count
 		}
-		turn := &displayTurn{start: 0, end: count, offset: previous.offset, size: previous.size, messages: previous.messages, appearance: key}
+		turn := &displayTurn{
+			start:              0,
+			end:                count,
+			offset:             previous.offset,
+			size:               previous.size,
+			messages:           previous.messages,
+			appearance:         key,
+			collapsibles:       chunkSpans,
+			collapsiblesWidth:  rows.Width,
+			collapsiblesSynced: true,
+		}
 		p.turns = append([]*displayTurn{turn}, p.turns...)
 	}
 	select {

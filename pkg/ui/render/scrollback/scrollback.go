@@ -215,6 +215,31 @@ func (b *Scrollback) Dropped() int { return b.dropped }
 
 func (b *Scrollback) Base() int { return b.base }
 
+// CurrentRow returns the 0-based document row where the next write lands.
+func (b *Scrollback) CurrentRow() int {
+	if b == nil {
+		return 0
+	}
+	return b.base + b.y
+}
+
+// CurrentCol returns the 0-based cursor column on the current row.
+func (b *Scrollback) CurrentCol() int {
+	if b == nil {
+		return 0
+	}
+	return b.x
+}
+
+// RowPlainText returns the ANSI-stripped text of one loaded scrollback row.
+func (b *Scrollback) RowPlainText(row int) string {
+	if b == nil || row < 0 || row >= len(b.rows) {
+		return ""
+	}
+	b.loadPage(row)
+	return style.StripAnsi(b.rows[row].String())
+}
+
 func (b *Scrollback) View(top int) []string {
 	b.loadPage(top)
 	lines := make([]string, b.Height)

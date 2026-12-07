@@ -35,7 +35,8 @@ func New(a *agent.Agent, reader *interceptor.KeyInterceptorReader, writer *ui.Pr
 	pasteOffset := ui.GetUI().GetPasteLinesOffset()
 	nativeScroll := a != nil && a.LiveSettings().NativeScroll
 	h := &ChatHistory{a: a, reader: reader, writer: writer, captureOnly: true,
-		buffer: render.NewScrollback(width, style.ConsoleScrollBottom(height, pasteOffset))}
+		lastCollapseResults: a != nil && a.LiveSettings().CollapseResults,
+		buffer:              render.NewScrollback(width, style.ConsoleScrollBottom(height, pasteOffset))}
 	var err error
 	if !nativeScroll {
 		paged, pageErr := render.NewPagedScrollback(width, h.buffer.Height)
@@ -179,6 +180,9 @@ func (h *ChatHistory) ResetSession(id string, initial []db.Message) error {
 	h.writer.ResetAfterRedrawLocked(height)
 	h.sessionID = id
 	h.appearance = h.appearanceKey()
+	if h.a != nil {
+		h.lastCollapseResults = h.a.LiveSettings().CollapseResults
+	}
 	notice := h.notice
 	h.notice = ""
 	if h.isNativeScroll() {

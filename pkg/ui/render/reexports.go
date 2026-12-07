@@ -13,18 +13,19 @@ var WrapSyncFrame = terminal.WrapSyncFrame
 
 // Chrome types and helpers.
 type (
-	ConsoleControls    = chrome.ConsoleControls
-	HoverTarget        = chrome.HoverTarget
-	Hitbox             = chrome.Hitbox
-	InlinePanelOptions = chrome.InlinePanelOptions
-	QueueMenuHover     = chrome.QueueMenuHover
-	QueueMenuHoverKind = chrome.QueueMenuHoverKind
-	QueueMenuItem      = chrome.QueueMenuItem
-	QueueMenuLayout    = chrome.QueueMenuLayout
-	QueueMenuRowHit    = chrome.QueueMenuRowHit
-	SlashCommandItem   = chrome.SlashCommandItem
-	StatusBarHitboxes  = chrome.StatusBarHitboxes
-	StatusBarState     = chrome.StatusBarState
+	ConsoleControls     = chrome.ConsoleControls
+	HoverTarget         = chrome.HoverTarget
+	Hitbox              = chrome.Hitbox
+	InlinePanelOptions  = chrome.InlinePanelOptions
+	PromptLayoutMetrics = chrome.PromptLayoutMetrics
+	QueueMenuHover      = chrome.QueueMenuHover
+	QueueMenuHoverKind  = chrome.QueueMenuHoverKind
+	QueueMenuItem       = chrome.QueueMenuItem
+	QueueMenuLayout     = chrome.QueueMenuLayout
+	QueueMenuRowHit     = chrome.QueueMenuRowHit
+	SlashCommandItem    = chrome.SlashCommandItem
+	StatusBarHitboxes   = chrome.StatusBarHitboxes
+	StatusBarState      = chrome.StatusBarState
 )
 
 const (
@@ -59,6 +60,7 @@ var (
 	FormatStatusBarLineHitboxes        = chrome.FormatStatusBarLineHitboxes
 	LayoutPrompt                       = chrome.LayoutPrompt
 	MovePromptVertical                 = chrome.MovePromptVertical
+	PromptRuneIndexAt                  = chrome.PromptRuneIndexAt
 	FilterSlashCommands                = chrome.FilterSlashCommands
 	RenderSlashMenuRows                = chrome.RenderSlashMenuRows
 	RenderQueueMenuRows                = chrome.RenderQueueMenuRows

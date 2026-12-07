@@ -136,6 +136,11 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 			}
 			state.StateMu.Unlock()
 		},
+		SetPromptMetrics: func(metrics render.PromptLayoutMetrics) {
+			state.StateMu.Lock()
+			state.PromptMetrics = metrics
+			state.StateMu.Unlock()
+		},
 		DrawPrompt: drawPrompt, InApproval: inApproval, NativeScroll: live.NativeScroll,
 		ManagedViewport: managedViewport, NativePrintLine: nativePrintLine,
 		OldPasteOffset: oldOffset, Hint: hint,
@@ -232,9 +237,23 @@ func ResetPromptAfterSubmit(w io.Writer, a *agent.Agent, ppWriter *PromptPreserv
 	}
 	state.StateMu.Unlock()
 	promptStr, fullPrefix := style.FormatPromptWithQueue(theme, promptPrefix, qLen)
+	prefixCells := style.CellWidth(fullPrefix)
+	if height >= 4 {
+		state.StateMu.Lock()
+		state.PromptMetrics = render.PromptLayoutMetrics{
+			TopRow:        height - 2,
+			BottomRow:     height - 2,
+			StartRowIndex: 0,
+			PrefixCells:   prefixCells,
+			Columns:       max(1, termW-prefixCells-1),
+			Width:         termW,
+			Height:        height,
+		}
+		state.StateMu.Unlock()
+	}
 	fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s", height-2, promptStr)
 	if ppWriter != nil {
-		ppWriter.SetPromptPositionLocked(height-2, 1+style.CellWidth(fullPrefix))
+		ppWriter.SetPromptPositionLocked(height-2, 1+prefixCells)
 	}
 	DrawStatusBarLocked(wrappedFrame, theme)
 	if seq := state.ResetCursorBlinkSeqLocked(); seq != "" {

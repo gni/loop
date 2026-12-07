@@ -14,6 +14,28 @@ import (
 	"loop/pkg/ui/style"
 )
 
+// taskStateIsCollapsible reports whether a task_state progress report has
+// details hidden in collapsed mode (plan steps or truncated remaining items).
+func taskStateIsCollapsible(output, arguments string) bool {
+	var report struct {
+		task.State
+		Pending int `json:"pending"`
+	}
+	if task.DecodeProgressReport(output, &report) != nil || report.Status == "" {
+		return strings.TrimRight(output, "\r\n") != ""
+	}
+	state := report.State
+	if len(state.Remaining) == 0 {
+		var args struct {
+			Remaining []string `json:"remaining"`
+		}
+		if json.Unmarshal([]byte(arguments), &args) == nil && len(args.Remaining) > 0 {
+			state.Remaining = args.Remaining
+		}
+	}
+	return len(state.Plan) > 0 || len(state.Remaining) > 3
+}
+
 // Presentation only: the tool's JSON stays unchanged in model and saved history.
 func renderTaskState(w io.Writer, output, arguments string, collapse bool, theme style.UITheme) bool {
 	var report struct {
@@ -106,7 +128,7 @@ func renderTaskState(w io.Writer, output, arguments string, collapse bool, theme
 			text(item, "• ", theme.Text)
 		}
 		if limit < len(state.Remaining) {
-			text(fmt.Sprintf("%d more · Ctrl+O to expand", len(state.Remaining)-limit), "", theme.TextMuted)
+			text(fmt.Sprintf("%d more · Ctrl+O to expand (or click)", len(state.Remaining)-limit), "", theme.TextMuted)
 		}
 	}
 	return true

@@ -62,5 +62,5 @@ func renderStructuredSummary(w io.Writer, value any, theme style.UITheme) {
 	default:
 		line("", value)
 	}
-	fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Render("   Ctrl+O to inspect full result"))
+	fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Render("   Ctrl+O to inspect full result (or click)"))
 }

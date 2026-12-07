@@ -17,6 +17,18 @@ func PrintSessionHistory(w io.Writer, messages []db.Message, theme UITheme, cfg 
 }
 
 func PrintSessionHistoryWithActiveCalls(w io.Writer, messages []db.Message, theme UITheme, cfg *config.Config, activeToolCallIDs map[string]bool) {
+	PrintSessionHistoryWithOptions(w, messages, theme, cfg, activeToolCallIDs, nil, nil)
+}
+
+func PrintSessionHistoryWithOptions(
+	w io.Writer,
+	messages []db.Message,
+	theme UITheme,
+	cfg *config.Config,
+	activeToolCallIDs map[string]bool,
+	collapseOverrides map[string]bool,
+	onCollapsible func(id string, collapsed bool, phase render.CollapsiblePhase),
+) {
 	ui := getUI()
 	isGen := false
 	collapse := false
@@ -27,9 +39,11 @@ func PrintSessionHistoryWithActiveCalls(w io.Writer, messages []db.Message, them
 		ui.StateMu.Unlock()
 	}
 	hooks := render.HistoryRenderHooks{
-		RenderMarkdown:    render.RenderMarkdownContent,
-		RenderReasoning:   render.RenderReasoningMarkdownContent,
-		ActiveToolCallIDs: activeToolCallIDs,
+		RenderMarkdown:       render.RenderMarkdownContent,
+		RenderReasoning:      render.RenderReasoningMarkdownContent,
+		ActiveToolCallIDs:    activeToolCallIDs,
+		CollapseOverrides:    collapseOverrides,
+		OnCollapsibleSection: onCollapsible,
 	}
 	if cfg != nil && !cfg.MarkdownRender {
 		hooks.RenderMarkdown = render.RenderRawMarkdownContent
