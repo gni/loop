@@ -407,11 +407,30 @@ func (b *Scrollback) SwapHistoryRange(start, end int, page *Scrollback) (old *Sc
 	old.rows = append([]*scrollRow(nil), b.rows[start:end]...)
 	old.base = max(0, len(old.rows)-1)
 	adopted := b.adoptRows(page.rows)
+	tail := b.rows[end:]
+	// Drop excess unused viewport blank rows below a growing trailing turn so
+	// expanding an active turn on a short screen never scrolls content above
+	// phantom empty rows at the bottom.
+	if len(tail) > 0 && start+len(adopted)+len(tail) > b.Height {
+		allBlank := true
+		for _, r := range tail {
+			if r != nil && (r.size > 0 || strings.TrimSpace(style.StripAnsi(r.String())) != "") {
+				allBlank = false
+				break
+			}
+		}
+		if allBlank {
+			keep := max(0, b.Height-(start+len(adopted)))
+			if keep < len(tail) {
+				tail = tail[:keep]
+			}
+		}
+	}
 	delta = len(adopted) - (end - start)
-	rows := make([]*scrollRow, 0, len(b.rows)+delta)
+	rows := make([]*scrollRow, 0, start+len(adopted)+len(tail))
 	rows = append(rows, b.rows[:start]...)
 	rows = append(rows, adopted...)
-	rows = append(rows, b.rows[end:]...)
+	rows = append(rows, tail...)
 	padding = max(0, b.Height-len(rows))
 	if padding > 0 {
 		blank := make([]*scrollRow, padding)

@@ -688,6 +688,7 @@ func (h *ChatHistory) repaintTurnsLocked() {
 
 	changed := false
 	replayedActive := false
+	activeTrailingNewlines := 0
 	key := h.appearanceKey()
 	attempted := make(map[*displayTurn]bool)
 	for {
@@ -762,6 +763,9 @@ func (h *ChatHistory) repaintTurnsLocked() {
 			}
 			replay(out, live.CollapseResults, theme)
 		}
+		if turn == h.active {
+			activeTrailingNewlines = out.newlines
+		}
 		if err := errors.Join(rows.Err(), out.err); err != nil {
 			h.historyErr = fmt.Errorf("rebuild display turn: %w", err)
 			_ = rows.Close()
@@ -812,12 +816,45 @@ func (h *ChatHistory) repaintTurnsLocked() {
 	}
 	// The stream continues at the end of its block. Local output after a finished
 	// block stays in place and remains the writer's current tail.
-	transcript := []byte(strings.Join(h.buffer.View(h.buffer.Base()), "\r\n"))
-	h.writer.ResetAfterReplayLocked(h.writer.Height(), transcript)
-	if counter, ok := h.a.CurrentWriter().(interface{ ResetAfterReplay([]byte) }); ok {
-		counter.ResetAfterReplay(transcript)
-	}
+	h.syncAfterReplayLocked(activeTrailingNewlines)
 	h.appearance = h.appearanceKey()
+}
+
+func (h *ChatHistory) syncAfterReplayLocked(trailingNewlines int) {
+	view := h.buffer.View(h.buffer.Base())
+	if h.active != nil {
+		relEnd := h.active.end - h.buffer.Base()
+		if relEnd > 0 && relEnd < len(view) {
+			allBlank := true
+			for _, row := range view[relEnd:] {
+				if strings.TrimSpace(style.StripAnsi(row)) != "" {
+					allBlank = false
+					break
+				}
+			}
+			if allBlank {
+				view = view[:relEnd]
+			}
+		}
+	}
+	transcript := []byte(strings.Join(view, "\r\n"))
+	counterTranscript := transcript
+	if trailingNewlines > 0 {
+		if len(view) < h.buffer.Height {
+			transcript = append(transcript, '\r', '\n')
+			counterTranscript = transcript
+			h.writer.ResetAfterReplayLocked(h.writer.Height(), transcript)
+		} else {
+			h.writer.ResetAfterReplayLocked(h.writer.Height(), transcript)
+			h.writer.SetDeferredLineFeedLocked(trailingNewlines)
+			counterTranscript = append(append([]byte(nil), transcript...), '\r', '\n')
+		}
+	} else {
+		h.writer.ResetAfterReplayLocked(h.writer.Height(), transcript)
+	}
+	if counter, ok := h.a.CurrentWriter().(interface{ ResetAfterReplay([]byte) }); ok {
+		counter.ResetAfterReplay(counterTranscript)
+	}
 }
 
 // RedrawLocked repaints the existing document rather than reconstructing it.

@@ -3,7 +3,6 @@ package history
 import (
 	"fmt"
 	"maps"
-	"strings"
 
 	"loop/pkg/domain/message"
 	"loop/pkg/ui"
@@ -255,11 +254,11 @@ func (h *ChatHistory) restoreTurnLayoutLocked(index int, rows *render.Scrollback
 }
 
 func (h *ChatHistory) syncHistoryWriterLocked() {
-	transcript := []byte(strings.Join(h.buffer.View(h.buffer.Base()), "\r\n"))
-	h.writer.ResetAfterReplayLocked(h.writer.Height(), transcript)
-	if counter, ok := h.a.CurrentWriter().(interface{ ResetAfterReplay([]byte) }); ok {
-		counter.ResetAfterReplay(transcript)
+	trailing := 0
+	if h.writer != nil && h.writer.PendingLineFeedLocked() {
+		trailing = max(1, h.writer.TrailingNewlinesLocked())
 	}
+	h.syncAfterReplayLocked(trailing)
 }
 
 // Keep scroll intent at a stale block until its background layout arrives.

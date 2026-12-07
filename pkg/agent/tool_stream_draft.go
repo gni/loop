@@ -36,6 +36,11 @@ type streamedDraft struct {
 	readingPath      bool
 	pathBuf          strings.Builder
 	path             string
+	readingTodoField string
+	todoFieldBuf     strings.Builder
+	todoAction       string
+	todoTaskID       string
+	todoStatus       string
 	edit             bool
 	linePrefix       string
 	lineStart        bool
@@ -188,6 +193,19 @@ func (d *streamedDraft) appendJSON(fragment string) {
 					d.path = rawPath
 					d.pathBuf.Reset()
 				}
+				if d.readingTodoField != "" {
+					val := strings.TrimSpace(d.todoFieldBuf.String())
+					switch d.readingTodoField {
+					case "action":
+						d.todoAction = val
+					case "task_id":
+						d.todoTaskID = val
+					case "status":
+						d.todoStatus = val
+					}
+					d.todoFieldBuf.Reset()
+					d.readingTodoField = ""
+				}
 				d.readingPath = false
 				d.readingKey = false
 				d.readingBody = false
@@ -302,7 +320,21 @@ func (d *streamedDraft) appendJSON(fragment string) {
 				d.bodyNeedsNewline = true
 			}
 
-			allowPathUpdate := d.objDepth <= 1
+			allowPathUpdate := d.objDepth <= 1 || (d.objDepth == 2 && isWrapperObjectContainer(d.containerStack))
+			d.readingTodoField = ""
+			if normTool == "todo" && d.valueNext && d.objDepth <= 1 {
+				switch key {
+				case "action", "op", "operation", "command":
+					d.readingTodoField = "action"
+					d.todoFieldBuf.Reset()
+				case "task_id", "taskid", "id":
+					d.readingTodoField = "task_id"
+					d.todoFieldBuf.Reset()
+				case "status", "state":
+					d.readingTodoField = "status"
+					d.todoFieldBuf.Reset()
+				}
+			}
 			d.readingPath = d.valueNext && allowPathUpdate && normTool != "todo" && (key == "path" || key == "file_path" || key == "filename" || key == "pattern" || key == "query" || key == "url" || key == "name" || key == "task_id" || key == "agent_name" || key == "subagent_name")
 			if normTool == "write" || normTool == "edit" {
 				d.readingPath = d.valueNext && allowPathUpdate && filetool.IsFilePathKey(key)
@@ -388,6 +420,13 @@ func (d *streamedDraft) appendDecoded(r rune) {
 	if d.readingBody {
 		d.appendVisible(r)
 	}
+	if d.readingTodoField != "" && d.todoFieldBuf.Len() < streamPathBytes {
+		if r == '\n' || r == '\r' {
+			d.readingTodoField = ""
+		} else {
+			d.todoFieldBuf.WriteRune(r)
+		}
+	}
 	if d.readingPath && d.pathBuf.Len() < streamPathBytes {
 		if r == '\n' || r == '\r' {
 			// A real file path/identifier never spans multiple lines; stop here
@@ -404,6 +443,37 @@ func (d *streamedDraft) appendDecoded(r rune) {
 		}
 		d.path = rawPath
 	}
+}
+
+func isWrapperObjectContainer(stack []containerFrame) bool {
+	if len(stack) < 2 || stack[len(stack)-1].kind != '{' {
+		return false
+	}
+	switch strings.ToLower(stack[len(stack)-1].key) {
+	case "input", "parameters", "arguments", "edit", "write", "read", "params", "tool_input":
+		return true
+	default:
+		return false
+	}
+}
+
+func (d *streamedDraft) todoTargetLabel() string {
+	id := strings.TrimSpace(d.todoTaskID)
+	status := strings.TrimSpace(d.todoStatus)
+	action := strings.ToLower(strings.TrimSpace(d.todoAction))
+	if id != "" {
+		if status != "" {
+			return id + " -> " + status
+		}
+		if action != "" {
+			return action + " " + id
+		}
+		return id
+	}
+	if status != "" {
+		return status
+	}
+	return ""
 }
 
 func (d *streamedDraft) preview() string { return string(d.tail) }

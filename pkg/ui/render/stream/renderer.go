@@ -142,17 +142,17 @@ func (sr *StreamRenderer) InvalidateTrackedRows() {
 	sr.trackedRowsInvalidated = true
 	sr.reasoningSummaryLine = -1
 	if sr.inThinking {
-		sr.reasoningCollapsed = sr.liveCollapse
-		if sr.liveCollapse {
+		sr.reasoningCollapsed = sr.liveCollapse && sr.reasoningHasText
+		if sr.liveCollapse && sr.reasoningHasText {
 			sr.reasoningSummaryLines = sr.reasoningLineCount
 			if position := GetNewlineCount(sr.w); position > 0 {
 				sr.reasoningSummaryLine = position - 1
 			}
 			sr.reasoningEndedWithNewline = true
 			sr.liveThinking.ResetAtLineStart()
-		} else if sr.markdownEnabled {
+		} else if !sr.liveCollapse && sr.markdownEnabled {
 			sr.rehydrateLiveThinkingLocked()
-		} else if len(sr.liveReplayEvents) > 0 {
+		} else if !sr.liveCollapse && len(sr.liveReplayEvents) > 0 {
 			last := sr.liveReplayEvents[len(sr.liveReplayEvents)-1]
 			sr.reasoningEndedWithNewline = strings.HasSuffix(last.text, "\n")
 		}

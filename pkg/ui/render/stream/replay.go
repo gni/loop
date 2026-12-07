@@ -46,6 +46,7 @@ type liveReplayCall struct {
 	lineChanges                 *evidence.LineChanges
 	bytes, index                int
 	completed, failed           bool
+	streamComplete              bool
 	resultRecorded              bool
 }
 
@@ -68,6 +69,7 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 			result:   v.result, bytes: v.receivedBytes, index: i,
 			completed: v.completed, failed: v.failed,
 			arguments: v.arguments, output: v.output, lineChanges: statsCopy,
+			streamComplete: v.streamComplete,
 			resultRecorded: v.resultRecorded,
 		}
 	}
@@ -198,16 +200,21 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 					fmt.Fprintln(w, line)
 				}
 			} else if !call.failed && ((collapsed && call.name != "bash" && call.name != "todo" && (call.name == "write" || call.bytes > 0)) || call.name == "edit") {
-				// Match the compact live progress format while receiving.
-				clean := safeLiveLabel(strings.Join(strings.Fields(call.content), " "))
-				maxExcerpt := 72
-				if viewportWidth > 0 && viewportWidth < 100 {
-					maxExcerpt = max(0, viewportWidth-28)
-				}
-				clean = render.TailCells(clean, maxExcerpt)
-				label := fmt.Sprintf("↳ receiving %s #%d (%d bytes)", call.name, call.index+1, call.bytes)
-				if clean != "" && maxExcerpt > 0 {
-					label = fmt.Sprintf("↳ receiving %s #%d: %s", call.name, call.index+1, clean)
+				var label string
+				if call.streamComplete {
+					label = formatQueuedLiveCallLabel(call.name, call.index, call.bytes, call.editDiff)
+				} else {
+					// Match the compact live progress format while receiving.
+					clean := safeLiveLabel(strings.Join(strings.Fields(call.content), " "))
+					maxExcerpt := 72
+					if viewportWidth > 0 && viewportWidth < 100 {
+						maxExcerpt = max(0, viewportWidth-28)
+					}
+					clean = render.TailCells(clean, maxExcerpt)
+					label = fmt.Sprintf("↳ receiving %s #%d (%d bytes)", call.name, call.index+1, call.bytes)
+					if clean != "" && maxExcerpt > 0 {
+						label = fmt.Sprintf("↳ receiving %s #%d: %s", call.name, call.index+1, clean)
+					}
 				}
 				if !call.completed {
 					fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Render(label))

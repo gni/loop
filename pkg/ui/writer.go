@@ -855,6 +855,24 @@ func (p *PromptPreservingWriter) PendingLineFeedLocked() bool {
 	return p.pendingLineFeed
 }
 
+// TrailingNewlinesLocked returns the tracked trailing newline count (caller holds TerminalMu).
+func (p *PromptPreservingWriter) TrailingNewlinesLocked() int {
+	return p.trailingNewlines
+}
+
+// SetDeferredLineFeedLocked marks a deferred trailing newline at the scroll
+// boundary after a viewport replay whose last visible row ended with a newline.
+func (p *PromptPreservingWriter) SetDeferredLineFeedLocked(trailingNewlines int) {
+	if trailingNewlines <= 0 {
+		return
+	}
+	p.pendingLineFeed = true
+	p.printCol = 1
+	p.trailingNewlines = min(trailingNewlines, style.ActivityGapLines+1)
+	p.autoWrapPending = false
+	p.autoWrapDetached = false
+}
+
 // AutoWrapPendingLocked reports whether VT100 pending wrap is active (caller holds TerminalMu).
 func (p *PromptPreservingWriter) AutoWrapPendingLocked() bool {
 	return p.autoWrapPending

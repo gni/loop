@@ -169,7 +169,11 @@ func (s *toolStreamSequencer) progress(index int, state *toolStreamState) {
 		preview = state.draft.livePreview()
 	}
 	name := state.name
-	if path := state.draft.path; path != "" && name != "" {
+	path := state.draft.path
+	if path == "" && tool.NormalizeName(name) == "todo" {
+		path = state.draft.todoTargetLabel()
+	}
+	if path != "" && name != "" {
 		name += " " + path
 	}
 	s.onProgress(index, name, preview, state.arguments.Len())
@@ -293,20 +297,30 @@ func (s *toolStreamSequencer) presentLive(force bool) {
 		}
 		s.presentLiveCall(s.active, state)
 		s.notifyReady(s.active, state)
-		if !state.complete && !force {
+		next := s.calls[s.active+1]
+		// If a prior call already closed its outer JSON object (for example a
+		// model quirk where json.Valid rejected a control char or trailing
+		// comma) or was superseded by a completed next call or third call, do
+		// not stall subsequent write/edit previews behind it.
+		superseded := next != nil && next.name != "" &&
+			((state.jsonStarted && len(state.jsonStack) == 0 && next.arguments.Len() > 0) ||
+				next.complete ||
+				s.calls[s.active+2] != nil)
+		if !state.complete && !superseded && !force {
 			return
 		}
+		normName := tool.NormalizeName(state.name)
 		editCanAdvance := state.editDiffShown
-		if !editCanAdvance && state.name == "edit" {
+		if !editCanAdvance && normName == "edit" {
 			if cl, ok := s.renderer.(interface{ IsLiveCollapsed() bool }); ok && cl.IsLiveCollapsed() {
 				editCanAdvance = true
 			}
 		}
-		readOnlyCanAdvance := s.previewReadOnlyMany && (isReadOnlyParallelPreviewTool(state.name) || tool.NormalizeName(state.name) == "todo")
-		if s.deferFollowing && state.name != "write" && (state.name != "edit" || !editCanAdvance) && !readOnlyCanAdvance {
+		nextIsFilePreview := next != nil && (tool.NormalizeName(next.name) == "write" || tool.NormalizeName(next.name) == "edit")
+		readOnlyCanAdvance := s.previewReadOnlyMany && (isReadOnlyParallelPreviewTool(normName) || normName == "todo" || nextIsFilePreview)
+		if s.deferFollowing && normName != "write" && normName != "task_state" && (normName != "edit" || !editCanAdvance) && !readOnlyCanAdvance {
 			return
 		}
-		next := s.calls[s.active+1]
 		if next == nil || next.name == "" {
 			return
 		}
@@ -330,6 +344,9 @@ func isReadOnlyParallelPreviewTool(name string) bool {
 func (s *toolStreamSequencer) presentLiveCall(index int, state *toolStreamState) {
 	delta := state.draft.takeDelta()
 	path := state.draft.path
+	if path == "" && tool.NormalizeName(state.name) == "todo" {
+		path = state.draft.todoTargetLabel()
+	}
 	if (state.name == "write" || state.name == "edit") && state.draft.readingPath {
 		// Wait for the complete filename instead of rewriting a split path.
 		path = ""

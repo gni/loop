@@ -42,6 +42,7 @@ type liveCallView struct {
 	arguments        string
 	lineChanges      *evidence.LineChanges
 	resultRecorded   bool
+	streamComplete   bool
 	completed        bool
 	failed           bool
 }
@@ -875,8 +876,45 @@ func (sr *StreamRenderer) EndLiveToolContent() {
 // endLiveCallLocked reserves a single completion row for a streamed write
 // or edit. The engine replaces this row with a verified summary, not a second
 // copy of the edit diff. Failed operations still show their full error.
+func countEditDiffChanges(diff string) (added, removed int) {
+	if diff == "" {
+		return 0, 0
+	}
+	for line := range strings.SplitSeq(diff, "\n") {
+		switch {
+		case strings.HasPrefix(line, "\x1b[32m"):
+			added++
+		case strings.HasPrefix(line, "\x1b[31m"):
+			removed++
+		default:
+			plain := style.StripAnsi(line)
+			if strings.HasPrefix(plain, "+") && !strings.HasPrefix(plain, "+++") {
+				added++
+			} else if strings.HasPrefix(plain, "-") && !strings.HasPrefix(plain, "---") {
+				removed++
+			}
+		}
+	}
+	return added, removed
+}
+
+func formatQueuedLiveCallLabel(name string, index, receivedBytes int, editDiff string) string {
+	if name == "edit" && editDiff != "" {
+		added, removed := countEditDiffChanges(editDiff)
+		if added > 0 || removed > 0 {
+			return fmt.Sprintf("↳ queued edit #%d (+%d -%d)", index+1, added, removed)
+		}
+	}
+	return fmt.Sprintf("↳ queued %s #%d (%d bytes)", name, index+1, receivedBytes)
+}
+
 func (sr *StreamRenderer) endLiveCallLocked(index int, view *liveCallView) {
+	view.streamComplete = true
 	if view.compactLine != -1 && (view.name == "write" || view.name == "edit") {
+		if view.compactLine >= 0 && !view.completed && !view.failed {
+			queued := style.NewStyle().Foreground(sr.theme.TextMuted).Render(formatQueuedLiveCallLabel(view.name, index, view.receivedBytes, view.editDiff))
+			_ = ReplaceTrackedStreamLine(sr.w, view.compactLine, queued)
+		}
 		// The compact progress row becomes this call's verified result.
 		// Reusing it avoids a spare row between progress and completion,
 		// and lets the engine skip its normal inter-tool spacing here.
