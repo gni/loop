@@ -19,8 +19,11 @@ func init() {
 			return err
 		}
 		applyFlagOverrides(cmd, cfg)
-		report := diagnostics.Run(cmd.Context(), cfg, configPath, workspace, offline)
-		report.Write(cmd.OutOrStdout())
+		out := cmd.OutOrStdout()
+		fmt.Fprintln(out, "Loop health check")
+		report := diagnostics.RunWithProgress(cmd.Context(), cfg, configPath, workspace, offline, func(c diagnostics.Check) {
+			diagnostics.WriteCheck(out, c)
+		})
 		if report.Failed() {
 			return fmt.Errorf("doctor found issues that need attention")
 		}

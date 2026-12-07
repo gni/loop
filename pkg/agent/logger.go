@@ -1,9 +1,12 @@
 package agent
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -12,13 +15,16 @@ import (
 	"loop/pkg/db"
 )
 
-// DebugLogger records metadata only; prompt, reasoning, arguments, outputs,
-// paths, and error messages must never be persisted in debug traces.
+// DebugLogger records execution traces to an opt-in file.
+// By default it writes metadata only (zero prompts, arguments, outputs, or wire
+// JSON bodies on disk). Setting debug_log_payloads=true or LOOP_DEBUG_PAYLOADS=1
+// enables full wire API JSON request/response logging with auth headers redacted.
 type DebugLogger struct {
-	mu             sync.Mutex
-	filePath       string
-	file           *os.File
-	fileReadCounts map[string]int
+	mu              sync.Mutex
+	filePath        string
+	file            *os.File
+	includePayloads bool
+	fileReadCounts  map[string]int
 }
 
 func isDisabledDebugTarget(target string) bool {
@@ -42,10 +48,30 @@ func ResolveDebugTarget(customPath string) string {
 	return target
 }
 
+// ResolveDebugPayloads reports whether full payload and wire JSON logging is
+// enabled via config or LOOP_DEBUG_PAYLOADS.
+func ResolveDebugPayloads(cfgEnabled bool) bool {
+	if cfgEnabled {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(os.Getenv("LOOP_DEBUG_PAYLOADS"))) {
+	case "1", "true", "yes", "on":
+		return true
+	default:
+		return false
+	}
+}
+
 // NewDebugLogger enables metadata-only execution tracing for an explicit target.
 // Set debug_log_file or LOOP_DEBUG_FILE to a path to opt in.
 func NewDebugLogger(_ string, customPath string) *DebugLogger {
-	logger, err := openDebugLogger(customPath)
+	return NewDebugLoggerWithOptions(customPath, false)
+}
+
+// NewDebugLoggerWithOptions opens a debug logger with optional wire JSON and
+// payload capture.
+func NewDebugLoggerWithOptions(customPath string, includePayloads bool) *DebugLogger {
+	logger, err := openDebugLoggerWithOptions(customPath, includePayloads)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "debug logging disabled: %v\n", err)
 	}
@@ -53,6 +79,10 @@ func NewDebugLogger(_ string, customPath string) *DebugLogger {
 }
 
 func openDebugLogger(customPath string) (*DebugLogger, error) {
+	return openDebugLoggerWithOptions(customPath, false)
+}
+
+func openDebugLoggerWithOptions(customPath string, includePayloads bool) (*DebugLogger, error) {
 	target := ResolveDebugTarget(customPath)
 	if target == "" {
 		return nil, nil
@@ -71,13 +101,19 @@ func openDebugLogger(customPath string) (*DebugLogger, error) {
 		_ = f.Close()
 		return nil, err
 	}
+	payloadMode := ResolveDebugPayloads(includePayloads)
 	dl := &DebugLogger{
-		filePath:       target,
-		file:           f,
-		fileReadCounts: make(map[string]int),
+		filePath:        target,
+		file:            f,
+		includePayloads: payloadMode,
+		fileReadCounts:  make(map[string]int),
 	}
 
-	if _, err := f.WriteString(fmt.Sprintf("\n%s\n[SESSION START: %s]\nMetadata logging only\n%s\n", strings.Repeat("=", 80), nowDebugTimestamp(), strings.Repeat("=", 80))); err != nil {
+	modeLine := "Metadata logging only (enable debug_log_payloads=true or LOOP_DEBUG_PAYLOADS=1 for wire API JSON)"
+	if payloadMode {
+		modeLine = "Full API wire JSON and payload logging enabled (auth headers redacted)"
+	}
+	if _, err := f.WriteString(fmt.Sprintf("\n%s\n[SESSION START: %s]\n%s\n%s\n", strings.Repeat("=", 80), nowDebugTimestamp(), modeLine, strings.Repeat("=", 80))); err != nil {
 		_ = f.Close()
 		return nil, err
 	}
@@ -99,12 +135,53 @@ func (dl *DebugLogger) FilePath() string {
 	return dl.filePath
 }
 
+// IncludePayloads reports whether full payload and wire JSON logging is active.
+func (dl *DebugLogger) IncludePayloads() bool {
+	if dl == nil {
+		return false
+	}
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	return dl.includePayloads
+}
+
+// SetIncludePayloads switches payload logging mode on an open debug logger.
+func (dl *DebugLogger) SetIncludePayloads(enabled bool) {
+	if dl == nil {
+		return
+	}
+	resolved := ResolveDebugPayloads(enabled)
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	if dl.includePayloads == resolved {
+		return
+	}
+	dl.includePayloads = resolved
+	mode := "metadata-only"
+	if resolved {
+		mode = "full-payloads"
+	}
+	dl.writeRaw(fmt.Sprintf("[%s] DEBUG MODE CHANGED mode=%s\n", nowDebugTimestamp(), mode))
+}
+
 func (dl *DebugLogger) writeRaw(content string) {
 	if dl == nil || dl.file == nil {
 		return
 	}
 	_, _ = dl.file.WriteString(content)
 	_ = dl.file.Sync()
+}
+
+func prettyJSONBytes(raw []byte) string {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 {
+		return ""
+	}
+	var pretty bytes.Buffer
+	if err := json.Indent(&pretty, trimmed, "", "  "); err == nil {
+		return pretty.String()
+	}
+	return string(trimmed)
 }
 
 // ResetTurnCounts resets per-turn counters (such as file reread trackers).
@@ -125,10 +202,15 @@ func (dl *DebugLogger) LogUserCommand(sessionID string, prompt string) {
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
 	dl.fileReadCounts = make(map[string]int)
-	dl.writeRaw(fmt.Sprintf("[%s] USER COMMAND session=%s prompt_bytes=%d [content omitted]\n", nowDebugTimestamp(), sessionID, len(prompt)))
+	if !dl.includePayloads {
+		dl.writeRaw(fmt.Sprintf("[%s] USER COMMAND session=%s prompt_bytes=%d [content omitted]\n", nowDebugTimestamp(), sessionID, len(prompt)))
+		return
+	}
+	dl.writeRaw(fmt.Sprintf("[%s] USER COMMAND session=%s prompt_bytes=%d\n%s\n", nowDebugTimestamp(), sessionID, len(prompt), prompt))
 }
 
-// LogLLMRequest records the payload and tool loadout sent to the LLM.
+// LogLLMRequest records pre-serialization message and tool counts.
+// When debug_log_payloads is enabled, exact wire JSON is logged by LogWireRequest.
 func (dl *DebugLogger) LogLLMRequest(sessionID string, iter int, model, endpoint string, messages []db.Message, tools []tool.Tool) {
 	if dl == nil {
 		return
@@ -140,7 +222,80 @@ func (dl *DebugLogger) LogLLMRequest(sessionID string, iter int, model, endpoint
 		contentBytes += len(m.Content) + len(m.ReasoningContent)
 		toolCalls += len(m.ToolCalls)
 	}
-	dl.writeRaw(fmt.Sprintf("[%s] LLM REQUEST session=%s iteration=%d messages=%d content_bytes=%d tool_calls=%d offered_tools=%d [payload omitted]\n", nowDebugTimestamp(), sessionID, iter, len(messages), contentBytes, toolCalls, len(tools)))
+	if !dl.includePayloads {
+		dl.writeRaw(fmt.Sprintf("[%s] LLM REQUEST session=%s iteration=%d messages=%d content_bytes=%d tool_calls=%d offered_tools=%d [payload omitted]\n", nowDebugTimestamp(), sessionID, iter, len(messages), contentBytes, toolCalls, len(tools)))
+		return
+	}
+	dl.writeRaw(fmt.Sprintf("[%s] LLM REQUEST session=%s iteration=%d model=%s messages=%d content_bytes=%d tool_calls=%d offered_tools=%d\n", nowDebugTimestamp(), sessionID, iter, model, len(messages), contentBytes, toolCalls, len(tools)))
+}
+
+// LogWireRequest records the exact HTTP request dispatched to the API endpoint.
+func (dl *DebugLogger) LogWireRequest(ex WireExchange) {
+	if dl == nil {
+		return
+	}
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	if !dl.includePayloads {
+		dl.writeRaw(fmt.Sprintf("[%s] API WIRE REQUEST id=%d api=%s method=%s url=%s body_bytes=%d [payload omitted; enable debug_log_payloads for JSON]\n",
+			nowDebugTimestamp(), ex.ID, ex.API, ex.Method, ex.URL, len(ex.Body)))
+		return
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "\n%s\n[%s] API WIRE REQUEST id=%d api=%s model=%s %s %s (%d bytes)\n",
+		strings.Repeat("-", 80), nowDebugTimestamp(), ex.ID, ex.API, ex.Model, ex.Method, ex.URL, len(ex.Body))
+	if len(ex.Headers) > 0 {
+		keys := make([]string, 0, len(ex.Headers))
+		for k := range ex.Headers {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		sb.WriteString("Headers:\n")
+		for _, k := range keys {
+			fmt.Fprintf(&sb, "  %s: %s\n", k, ex.Headers[k])
+		}
+	}
+	sb.WriteString("Body JSON:\n")
+	sb.WriteString(prettyJSONBytes(ex.Body))
+	sb.WriteString("\n")
+	sb.WriteString(strings.Repeat("-", 80))
+	sb.WriteString("\n")
+	dl.writeRaw(sb.String())
+}
+
+// LogWireResponse records HTTP status, latency, server error body, and parsed response.
+func (dl *DebugLogger) LogWireResponse(id int, statusCode int, duration time.Duration, err error, errorBody string, msg *db.Message) {
+	if dl == nil {
+		return
+	}
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	if !dl.includePayloads {
+		errType := "none"
+		if err != nil {
+			errType = fmt.Sprintf("%T", err)
+		}
+		dl.writeRaw(fmt.Sprintf("[%s] API WIRE RESPONSE id=%d status=%d duration=%v error_type=%s\n",
+			nowDebugTimestamp(), id, statusCode, duration.Round(time.Millisecond), errType))
+		return
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "[%s] API WIRE RESPONSE id=%d status=%d duration=%v",
+		nowDebugTimestamp(), id, statusCode, duration.Round(time.Millisecond))
+	if msg != nil {
+		fmt.Fprintf(&sb, " stop_reason=%q prompt_tokens=%d completion_tokens=%d cache_read=%d cache_write=%d tool_calls=%d",
+			msg.StopReason, msg.PromptTokens, msg.CompletionTokens, msg.CacheReadTokens, msg.CacheWriteTokens, len(msg.ToolCalls))
+	}
+	if err != nil {
+		fmt.Fprintf(&sb, " error=%q", err.Error())
+	}
+	sb.WriteString("\n")
+	if strings.TrimSpace(errorBody) != "" {
+		sb.WriteString("Error Body:\n")
+		sb.WriteString(prettyJSONBytes([]byte(errorBody)))
+		sb.WriteString("\n")
+	}
+	dl.writeRaw(sb.String())
 }
 
 // LogLLMResponse records the LLM completion response, reasoning thoughts, and proposed tool calls.
@@ -150,11 +305,27 @@ func (dl *DebugLogger) LogLLMResponse(sessionID string, iter int, msg *db.Messag
 	}
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
-	dl.writeRaw(fmt.Sprintf("[%s] LLM RESPONSE session=%s iteration=%d duration=%v content_bytes=%d reasoning_bytes=%d tool_calls=%d [content omitted]\n", nowDebugTimestamp(), sessionID, iter, duration.Round(time.Millisecond), len(msg.Content), len(msg.ReasoningContent), len(msg.ToolCalls)))
+	if !dl.includePayloads {
+		dl.writeRaw(fmt.Sprintf("[%s] LLM RESPONSE session=%s iteration=%d duration=%v content_bytes=%d reasoning_bytes=%d tool_calls=%d [content omitted]\n", nowDebugTimestamp(), sessionID, iter, duration.Round(time.Millisecond), len(msg.Content), len(msg.ReasoningContent), len(msg.ToolCalls)))
+		return
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "[%s] LLM RESPONSE session=%s iteration=%d duration=%v content_bytes=%d reasoning_bytes=%d tool_calls=%d\n",
+		nowDebugTimestamp(), sessionID, iter, duration.Round(time.Millisecond), len(msg.Content), len(msg.ReasoningContent), len(msg.ToolCalls))
+	if msg.ReasoningContent != "" {
+		fmt.Fprintf(&sb, "Reasoning:\n%s\n", msg.ReasoningContent)
+	}
+	if msg.Content != "" {
+		fmt.Fprintf(&sb, "Content:\n%s\n", msg.Content)
+	}
+	for i, tc := range msg.ToolCalls {
+		fmt.Fprintf(&sb, "ToolCall[%d] id=%s name=%s args=%s\n", i, tc.ID, tc.Function.Name, tc.Function.Arguments)
+	}
+	dl.writeRaw(sb.String())
 }
 
-// LogToolExecution records a function execution with exact arguments, return result,
-// duration, and detects repetitive file inspection patterns.
+// LogToolExecution records a function execution with arguments, return result,
+// duration, and repetitive file inspection counters.
 func (dl *DebugLogger) LogToolExecution(sessionID string, iter int, toolName string, arguments string, output string, err error, duration time.Duration) {
 	if dl == nil {
 		return
@@ -166,10 +337,23 @@ func (dl *DebugLogger) LogToolExecution(sessionID string, iter int, toolName str
 		status = "error"
 	}
 	if toolName == "read" {
-		// Count reads without persisting paths or other sensitive arguments.
 		dl.fileReadCounts["read"]++
 	}
-	dl.writeRaw(fmt.Sprintf("[%s] TOOL session=%s iteration=%d tool=%s status=%s duration=%v argument_bytes=%d output_bytes=%d [payload omitted]\n", nowDebugTimestamp(), sessionID, iter, toolName, status, duration.Round(time.Millisecond), len(arguments), len(output)))
+	if !dl.includePayloads {
+		dl.writeRaw(fmt.Sprintf("[%s] TOOL session=%s iteration=%d tool=%s status=%s duration=%v argument_bytes=%d output_bytes=%d [payload omitted]\n", nowDebugTimestamp(), sessionID, iter, toolName, status, duration.Round(time.Millisecond), len(arguments), len(output)))
+		return
+	}
+	var sb strings.Builder
+	fmt.Fprintf(&sb, "[%s] TOOL session=%s iteration=%d tool=%s status=%s duration=%v\n",
+		nowDebugTimestamp(), sessionID, iter, toolName, status, duration.Round(time.Millisecond))
+	fmt.Fprintf(&sb, "  Args: %s\n", arguments)
+	if err != nil {
+		fmt.Fprintf(&sb, "  Error: %s\n", err.Error())
+	}
+	if output != "" {
+		fmt.Fprintf(&sb, "  Output:\n%s\n", output)
+	}
+	dl.writeRaw(sb.String())
 }
 
 // LogRepetition records an alert when the loop breaker detects repetitive calls.
@@ -179,7 +363,11 @@ func (dl *DebugLogger) LogRepetition(sessionID string, toolName string, argument
 	}
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
-	dl.writeRaw(fmt.Sprintf("[%s] REPETITION session=%s tool=%s count=%d [arguments and detail omitted]\n", nowDebugTimestamp(), sessionID, toolName, count))
+	if !dl.includePayloads {
+		dl.writeRaw(fmt.Sprintf("[%s] REPETITION session=%s tool=%s count=%d [arguments and detail omitted]\n", nowDebugTimestamp(), sessionID, toolName, count))
+		return
+	}
+	dl.writeRaw(fmt.Sprintf("[%s] REPETITION session=%s tool=%s count=%d args=%s detail=%s\n", nowDebugTimestamp(), sessionID, toolName, count, arguments, detail))
 }
 
 // LogError records a persistence/config-save failure that the caller cannot surface to
@@ -190,7 +378,11 @@ func (dl *DebugLogger) LogError(sessionID string, op string, err error) {
 	}
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
-	dl.writeRaw(fmt.Sprintf("[%s] ERROR session=%s operation=%s error_type=%T [message omitted]\n", nowDebugTimestamp(), sessionID, op, err))
+	if !dl.includePayloads {
+		dl.writeRaw(fmt.Sprintf("[%s] ERROR session=%s operation=%s error_type=%T [message omitted]\n", nowDebugTimestamp(), sessionID, op, err))
+		return
+	}
+	dl.writeRaw(fmt.Sprintf("[%s] ERROR session=%s operation=%s error=%q\n", nowDebugTimestamp(), sessionID, op, err.Error()))
 }
 
 // Close flushes and closes the underlying debug log file.

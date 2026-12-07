@@ -3,12 +3,12 @@ package db
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"os"
 	"slices"
 	"time"
 
+	"loop/pkg/crypt"
 	"loop/pkg/domain/message"
 	"loop/pkg/domain/session"
 	"loop/pkg/storage"
@@ -30,14 +30,25 @@ type cachedFile struct {
 	identity    os.FileInfo
 	changeStamp int64
 	stampKnown  bool
+	vaultEpoch  uint64
 }
 
 func cacheFile(info os.FileInfo) cachedFile {
 	stamp, known := storage.FileChangeStamp(info)
-	return cachedFile{size: info.Size(), modified: info.ModTime(), identity: info, changeStamp: stamp, stampKnown: known}
+	return cachedFile{
+		size:        info.Size(),
+		modified:    info.ModTime(),
+		identity:    info,
+		changeStamp: stamp,
+		stampKnown:  known,
+		vaultEpoch:  crypt.VaultStateEpoch(),
+	}
 }
 
 func (c cachedFile) matches(info os.FileInfo) bool {
+	if c.vaultEpoch != crypt.VaultStateEpoch() {
+		return false
+	}
 	if c.size != info.Size() || !c.modified.Equal(info.ModTime()) || c.identity == nil || !os.SameFile(c.identity, info) {
 		return false
 	}
@@ -176,7 +187,7 @@ func (s *JSONLStore) appendStateContext(ctx context.Context, id string) (cachedE
 			continue
 		}
 		var entry session.Record
-		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
+		if err := decodeSessionRecord(s.core.dir, scanner.Bytes(), &entry); err != nil {
 			return cachedEntries{}, fmt.Errorf("session record %d is corrupt: %w", line, err)
 		}
 		if entry.Type == "session" {

@@ -50,7 +50,7 @@ var builtinSlashCommands = []SlashCommandItem{
 	{Name: "/theme", Args: "[name|create|edit|list]", Description: "pick, create, or edit UI color themes", HasSubs: true},
 	{Name: "/skills", Description: "filter and pick a skill, list, or reload", HasSubs: true},
 	{Name: "/provider", Description: "manage AI endpoints, keys, and models", HasSubs: true},
-	{Name: "/model", Args: "[name]", Description: "view or set active AI model"},
+	{Name: "/model", Args: "[name|find|list]", Description: "view, discover from API, or switch active AI model", HasSubs: true},
 	{Name: "/session", Description: "manage persistent conversation sessions", HasSubs: true},
 	{Name: "/resume", Args: "[id]", Description: "filter and resume a previous conversation"},
 	{Name: "/new", Description: "start a new conversation session"},
@@ -84,7 +84,8 @@ var builtinSlashCommands = []SlashCommandItem{
 	{Name: "/plugins", Description: "list registered custom tool plugins"},
 	{Name: "/extensions", Description: "list custom slash command extensions"},
 	{Name: "/reload", Description: "hot-reload plugins and extensions"},
-	{Name: "/debug", Description: "view path and status of debug log"},
+	{Name: "/debug", Args: "[last|list|save|on|off|payloads]", Description: "inspect exact API wire JSON and configure debug log", HasSubs: true},
+	{Name: "/crypt", Args: "[status|auth|seal|lock|totp|encrypt|decrypt|sign|verify]", Description: "post-quantum hybrid encryption, vault, and authenticator app", HasSubs: true},
 	{Name: "/hotkeys", Description: "display interactive keyboard shortcuts"},
 	{Name: "/help", Description: "display full slash commands reference"},
 	{Name: "/exit", Description: "exit loop cleanly"},
@@ -96,8 +97,10 @@ func builtinSubcommands(cmd string) []SlashCommandItem {
 		return []SlashCommandItem{
 			{Name: "/config", Description: "open interactive settings menu"},
 			{Name: "/config limits", Description: "open interactive limits editor"},
+			{Name: "/config crypt", Description: "open interactive PQC crypt settings editor"},
 			{Name: "/config show", Description: "print all current configuration settings"},
 			{Name: "/config show limits", Description: "print all operational limits"},
+			{Name: "/config show crypt", Description: "print post-quantum crypt settings"},
 			{Name: "/config set", Args: "<key> <val>", Description: "set a configuration key and value", TakesArgs: true, HasSubs: true},
 		}
 	case "/attach":
@@ -141,6 +144,14 @@ func builtinSubcommands(cmd string) []SlashCommandItem {
 			{Name: "/provider model", Args: "<name>", Description: "set model for active provider", TakesArgs: true},
 			{Name: "/provider timeout", Args: "<sec>", Description: "set HTTP timeout for active provider", TakesArgs: true},
 			{Name: "/provider remove", Args: "<name>", Description: "remove a saved provider profile", TakesArgs: true, HasSubs: true},
+		}
+	case "/model":
+		return []SlashCommandItem{
+			{Name: "/model", Description: "show current model or open session model picker"},
+			{Name: "/model find", Args: "[filter]", Description: "discover available models from the active remote API"},
+			{Name: "/model list", Args: "[filter]", Description: "list models discovered for this session"},
+			{Name: "/model clear", Description: "clear discovered session models"},
+			{Name: "/model set", Args: "<name>", Description: "switch active AI model explicitly", TakesArgs: true, HasSubs: true},
 		}
 	case "/session", "/sessions":
 		return []SlashCommandItem{
@@ -223,6 +234,34 @@ func builtinSubcommands(cmd string) []SlashCommandItem {
 		return []SlashCommandItem{
 			{Name: "/doctor", Description: "run full environment and provider diagnostics"},
 			{Name: "/doctor offline", Description: "run local diagnostics without network calls"},
+		}
+	case "/debug":
+		return []SlashCommandItem{
+			{Name: "/debug", Description: "show debug log status and captured API request summary"},
+			{Name: "/debug last", Description: "pretty-print exact wire JSON of the last API request"},
+			{Name: "/debug last meta", Description: "show URL, headers, status, and top-level JSON fields of last request"},
+			{Name: "/debug last messages", Description: "show only the messages array from the last API request JSON"},
+			{Name: "/debug last tools", Description: "show only the tools array from the last API request JSON"},
+			{Name: "/debug last raw", Description: "print exact compact wire JSON bytes of the last API request"},
+			{Name: "/debug list", Description: "list recent captured API wire requests in memory"},
+			{Name: "/debug save", Args: "[path]", Description: "save exact last API request JSON to a workspace file", TakesArgs: true},
+			{Name: "/debug on", Args: "[path]", Description: "enable debug_log_file (default: loop_debug.log)", TakesArgs: true},
+			{Name: "/debug off", Description: "disable debug_log_file"},
+			{Name: "/debug payloads on", Description: "record full API wire JSON and payloads in debug_log_file"},
+			{Name: "/debug payloads off", Description: "switch debug_log_file back to metadata-only mode"},
+		}
+	case "/crypt":
+		return []SlashCommandItem{
+			{Name: "/crypt status", Description: "show PQC suite, vault status, sealed files, and observed TLS PQC handshakes"},
+			{Name: "/crypt auth", Description: "run live hybrid Ed25519 + FIPS 204 ML-DSA challenge-response check"},
+			{Name: "/crypt seal", Description: "encrypt plaintext auth.json, providers.json, and mcp.json"},
+			{Name: "/crypt lock", Description: "lock PQC vault and wipe decrypted private keys from RAM"},
+			{Name: "/crypt totp qr", Description: "display authenticator app QR code and manual Base32 secret"},
+			{Name: "/crypt totp verify", Args: "<code>", Description: "verify a 6-digit authenticator app code", TakesArgs: true},
+			{Name: "/crypt encrypt", Args: "<file> [out]", Description: "encrypt and hybrid-sign a workspace file", TakesArgs: true},
+			{Name: "/crypt decrypt", Args: "<file> [out]", Description: "verify signatures and decrypt a .pqc file", TakesArgs: true},
+			{Name: "/crypt sign", Args: "<file> [sig]", Description: "create detached hybrid Ed25519 + ML-DSA file signature", TakesArgs: true},
+			{Name: "/crypt verify", Args: "<file> <sig>", Description: "verify detached hybrid Ed25519 + ML-DSA file signature", TakesArgs: true},
 		}
 	case "/copy", "/clip":
 		return []SlashCommandItem{

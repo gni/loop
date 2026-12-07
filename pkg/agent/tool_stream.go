@@ -110,6 +110,20 @@ func (s *toolStreamSequencer) SetLiveContentCallback(callback func(int, string, 
 	s.onLiveContent = callback
 }
 
+// SetProgressCallback receives live argument-size and preview updates for both
+// active and deferred tool calls while the model is streaming JSON.
+func (s *toolStreamSequencer) SetProgressCallback(callback func(index int, name, preview string, size int)) {
+	s.onProgress = callback
+}
+
+// ToolStreamSequencer exposes the tool-call streaming pipeline for subagent loops.
+type ToolStreamSequencer = toolStreamSequencer
+
+// NewToolStreamSequencer instantiates a tool-call stream sequencer bound to renderer.
+func NewToolStreamSequencer(renderer StreamRenderer, enabled bool) *ToolStreamSequencer {
+	return newToolStreamSequencer(renderer, enabled)
+}
+
 // SetOnReady is called once when a named tool's complete arguments form
 // valid JSON. Incomplete arguments cannot be scheduled for execution.
 // The caller must still use the normal engine validation and approval path.
@@ -239,6 +253,9 @@ func (s *toolStreamSequencer) feedIndexed(chunk StreamChunk) {
 	}
 	if s.livePreview {
 		s.presentLive(false)
+		if index > s.active && s.onProgress != nil {
+			s.progress(index, state)
+		}
 		return
 	}
 

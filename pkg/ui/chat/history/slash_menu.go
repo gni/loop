@@ -1,6 +1,7 @@
 package history
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"sort"
@@ -8,6 +9,7 @@ import (
 	"time"
 
 	"loop/pkg/config"
+	"loop/pkg/domain/model"
 	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/resources"
 	"loop/pkg/ui"
@@ -207,6 +209,28 @@ func (h *ChatHistory) dynamicSubcommands(query string) []render.SlashCommandItem
 			})
 		}
 		return items
+	case strings.HasPrefix(lower, "/model ") && h.a != nil:
+		// Strictly opt-in: SessionModels only returns entries after /model find.
+		sessionModels := h.a.SessionModels()
+		if len(sessionModels) == 0 {
+			return nil
+		}
+		spaceIdx := strings.IndexByte(query, ' ')
+		cmdPrefix := query[:spaceIdx+1]
+		rest := strings.ToLower(query[spaceIdx+1:])
+		activeModel := h.a.LiveSettings().Model
+		itemPrefix := cmdPrefix
+		if strings.HasPrefix(rest, "set ") {
+			itemPrefix = cmdPrefix + "set "
+		}
+		items := make([]render.SlashCommandItem, 0, len(sessionModels))
+		for _, m := range sessionModels {
+			items = append(items, render.SlashCommandItem{
+				Name:        itemPrefix + m.ID,
+				Description: describeSessionModelItem(m, strings.EqualFold(m.ID, activeModel)),
+			})
+		}
+		return items
 	case (strings.HasPrefix(lower, "/provider ") || strings.HasPrefix(lower, "/providers ") || strings.HasPrefix(lower, "/p ")) && h.a != nil:
 		spaceIdx := strings.IndexByte(query, ' ')
 		cmdPrefix := query[:spaceIdx+1]
@@ -295,6 +319,45 @@ func (h *ChatHistory) dynamicSubcommands(query string) []render.SlashCommandItem
 		}
 	}
 	return nil
+}
+
+func describeSessionModelItem(m model.Model, isActive bool) string {
+	var parts []string
+	if isActive {
+		parts = append(parts, "active")
+	}
+	if m.ContextWindow > 0 {
+		if m.ContextWindow >= 1_000_000 {
+			parts = append(parts, fmt.Sprintf("%.1fM ctx", float64(m.ContextWindow)/1_000_000))
+		} else if m.ContextWindow >= 1024 && m.ContextWindow%1024 == 0 {
+			parts = append(parts, fmt.Sprintf("%dk ctx", m.ContextWindow/1024))
+		} else if m.ContextWindow >= 1000 {
+			parts = append(parts, fmt.Sprintf("%dk ctx", m.ContextWindow/1000))
+		} else {
+			parts = append(parts, fmt.Sprintf("%d ctx", m.ContextWindow))
+		}
+	}
+	if m.MaxOutput > 0 {
+		if m.MaxOutput >= 1024 && m.MaxOutput%1024 == 0 {
+			parts = append(parts, fmt.Sprintf("%dk out", m.MaxOutput/1024))
+		} else if m.MaxOutput >= 1000 {
+			parts = append(parts, fmt.Sprintf("%dk out", m.MaxOutput/1000))
+		} else {
+			parts = append(parts, fmt.Sprintf("%d out", m.MaxOutput))
+		}
+	}
+	for _, modality := range m.Input {
+		switch strings.ToLower(strings.TrimSpace(modality)) {
+		case "image", "vision":
+			parts = append(parts, "vision")
+		case "audio":
+			parts = append(parts, "audio")
+		}
+	}
+	if len(parts) == 0 {
+		return "session model"
+	}
+	return strings.Join(parts, " · ")
 }
 
 // SlashMenuActive reports whether the inline slash-command menu is currently open and interactive.

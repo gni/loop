@@ -30,6 +30,8 @@ type Agent struct {
 	streamPresentationState
 	turnRuntimeState
 	coordinationState
+	wireTraceState
+	sessionModelsState
 
 	Lifetime       context.Context
 	CancelLifetime context.CancelFunc
@@ -67,9 +69,11 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 	absWorkspace, _ := filepath.Abs(cwd)
 
 	debugPath := ""
+	debugPayloads := false
 	guidedEnabled := false
 	if cfg != nil {
 		debugPath = cfg.DebugLogFile
+		debugPayloads = cfg.DebugLogPayloads
 		guidedEnabled = cfg.GuidedMode
 	}
 
@@ -97,7 +101,7 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 		ConfigPath:       configPath,
 		Registry:         tool.NewToolRegistry(),
 		WorkspaceRoot:    absWorkspace,
-		DebugLogger:      NewDebugLogger(absWorkspace, debugPath),
+		DebugLogger:      NewDebugLoggerWithOptions(debugPath, debugPayloads),
 		FileObservations: tool.NewFileObservationTracker(),
 		Guided:           NewGuidedController(guidedEnabled),
 	}
@@ -106,6 +110,9 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 		HTTPClient:        httpClient,
 		ChunkDropObserver: a.recordDroppedChunk,
 		ResolveCredential: a.resolveCredential,
+		OnWireRequest:     a.BeginWireExchange,
+		OnWireResponse:    a.FinishWireExchange,
+		SessionModels:     a.SessionModels,
 	}
 
 	a.FileObservations.SetDisabled(cfg != nil && !cfg.FileObservationGuard)

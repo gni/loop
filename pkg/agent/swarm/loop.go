@@ -306,6 +306,7 @@ func (ma *MultiAgent) executeLoop(ctx context.Context, w io.Writer, theme style.
 	var (
 		ncw                   *agent.NewlineCounterWriter
 		sr                    agent.StreamRenderer
+		toolStream            *agent.ToolStreamSequencer
 		lastUserPrompt        string
 		responseHeaderStarted bool
 		generationDuration    time.Duration
@@ -384,6 +385,39 @@ func (ma *MultiAgent) executeLoop(ctx context.Context, w io.Writer, theme style.
 			}
 
 			echoFilter := agent.NewPromptEchoFilter(lastUserPrompt)
+			toolStream = agent.NewToolStreamSequencer(sr, true)
+			toolStream.DeferFollowingCalls()
+			if presenter, ok := sr.(interface{ SetSequentialToolResults(bool) }); ok {
+				presenter.SetSequentialToolResults(true)
+			}
+			var endLiveTool func()
+			if presenter, ok := sr.(interface {
+				ShowLiveToolContent(int, string, string, string)
+				EndLiveToolContent()
+			}); ok {
+				toolStream.PreviewOnly()
+				toolStream.SetLiveContentCallback(func(index int, name, path, delta string) {
+					if ma.BaseAgent != nil {
+						live := ma.BaseAgent.LiveSettings()
+						if view, ok := sr.(agent.LiveCollapsePresenter); ok {
+							view.SetLiveCollapse(live.CollapseResults)
+						}
+						if (name == "write" || name == "edit") && !live.StreamWrites {
+							delta = ""
+						}
+					}
+					presenter.ShowLiveToolContent(index, name, path, delta)
+				})
+				if ma.BaseAgent != nil {
+					toolStream.SetEditDiffPreview(func(name, arguments string) string {
+						return agent.PreviewToolDiff(ma.BaseAgent, name, arguments)
+					})
+				}
+				toolStream.SetOnReady(func(_ int, _, _ string) {
+					presenter.EndLiveToolContent()
+				})
+				endLiveTool = presenter.EndLiveToolContent
+			}
 
 			responseHeaderStarted = false
 			var subagentStreamChars, subagentCompletionTokens int
@@ -410,8 +444,6 @@ func (ma *MultiAgent) executeLoop(ctx context.Context, w io.Writer, theme style.
 				}
 			}
 
-			// Render subagent tool calls from their completed arguments at
-			// execution time, using the same single-header path as the main agent.
 			for chunk := range chunkChan {
 				if subagentGenStart.IsZero() {
 					subagentGenStart = time.Now()
@@ -436,9 +468,11 @@ func (ma *MultiAgent) executeLoop(ctx context.Context, w io.Writer, theme style.
 				case "tool_name":
 					subagentStreamChars += len(chunk.Content)
 					subagentCompletionTokens = agent.DisplayTokensFromChars(subagentStreamChars)
+					toolStream.Feed(chunk)
 				case "tool_call":
 					subagentStreamChars += len(chunk.Content)
 					subagentCompletionTokens = agent.DisplayTokensFromChars(subagentStreamChars)
+					toolStream.Feed(chunk)
 				default:
 					startResponseHeader()
 				}
@@ -459,6 +493,10 @@ func (ma *MultiAgent) executeLoop(ctx context.Context, w io.Writer, theme style.
 			if pending := echoFilter.Flush(); pending != "" && enableThinking && !responseHeaderStarted {
 				startResponseHeader()
 				sr.WriteReasoning(pending)
+			}
+			toolStream.Finish()
+			if endLiveTool != nil {
+				endLiveTool()
 			}
 			sr.Flush()
 
@@ -481,6 +519,9 @@ func (ma *MultiAgent) executeLoop(ctx context.Context, w io.Writer, theme style.
 		Record: func(ctx context.Context, iter int, assistantMsg *db.Message) error {
 			if lastUserPrompt != "" && assistantMsg.ReasoningContent != "" {
 				assistantMsg.ReasoningContent = agent.StripEchoedPrompt(assistantMsg.ReasoningContent, lastUserPrompt)
+			}
+			if toolStream != nil {
+				toolStream.Reconcile(assistantMsg.ToolCalls)
 			}
 			assistantMsg.ReasoningDuration = sr.GetReasoningDuration()
 
@@ -505,6 +546,11 @@ func (ma *MultiAgent) executeLoop(ctx context.Context, w io.Writer, theme style.
 		},
 		Execute: func(ctx context.Context, iter int, assistantMsg *db.Message) error {
 			ncw.EnsureNewline()
+			if toolStream != nil {
+				engine.SetBeforeToolCall(toolStream.ReplayCall)
+			} else {
+				engine.SetBeforeToolCall(nil)
+			}
 			halted, aborted := engine.ExecuteToolCalls(ctx, assistantMsg, sink, sr, nil, ncw, theme, newSwarmRenderer(ma), func(tc db.ToolCall, output string, toolErr error) {
 				ma.BaseAgent.DebugLogToolExecution("subagent:"+ma.Name, iter, tc.Function.Name, tc.Function.Arguments, output, toolErr, 0)
 			})

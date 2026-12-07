@@ -2,12 +2,13 @@ package db
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"os"
 	"sort"
 	"strconv"
 	"strings"
 
+	"loop/pkg/crypt"
 	"loop/pkg/domain/message"
 	"loop/pkg/domain/session"
 	"loop/pkg/storage"
@@ -110,7 +111,20 @@ func (s *JSONLStore) summarizeSessionLockedContext(ctx context.Context, sessionI
 		lineNo++
 
 		var record session.Record
-		if json.Unmarshal(line, &record) != nil {
+		if err := decodeSessionRecord(s.core.dir, line, &record); err != nil {
+			if errors.Is(err, crypt.ErrVaultLocked) {
+				node := summaryNode{
+					id:              "encrypted-" + strconv.Itoa(lineNo),
+					parentID:        prevID,
+					recordType:      "message",
+					msgCount:        1,
+					hasConversation: true,
+					preview:         "[PQC encrypted session; unlock with --pqc]",
+				}
+				ids[node.id] = len(nodes)
+				nodes = append(nodes, node)
+				prevID = node.id
+			}
 			continue
 		}
 		if lineNo == 1 && record.Timestamp != "" {

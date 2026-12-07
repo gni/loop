@@ -7,10 +7,19 @@ import (
 	"loop/pkg/ui/style"
 )
 
+type settingRowHit struct {
+	termRow     int // 1-based terminal row
+	startCol    int // 1-based inclusive start column
+	endCol      int // 1-based inclusive end column
+	valStartCol int // 1-based start column of the value/toggle control
+	index       int
+}
+
 type settingsLayout struct {
 	twoColumns bool
 	rows       int
 	pageSize   int
+	hits       []settingRowHit
 }
 
 func compactSettingCell(item *SettingItem, selected bool, width int, theme style.UITheme) string {
@@ -21,17 +30,16 @@ func compactSettingCell(item *SettingItem, selected bool, width int, theme style
 		tint = theme.Primary
 	}
 	name := MenuDisplayText(item.Name)
-	value := MenuDisplayText(item.Value())
 	available := max(1, width-2)
-	if value == "" {
+	valMax := max(8, available/3)
+	valFormatted := FormatSettingValueControl(item, selected, valMax, theme)
+	if valFormatted == "" {
 		return style.NewStyle().Foreground(tint).Bold(selected).Render(marker + style.TruncateCells(name, available))
 	}
-	// Keep room for both label and value, even on phone-sized terminals.
-	valueWidth := min(style.CellWidth(value), max(4, available/3))
-	nameWidth := max(1, available-valueWidth-2)
+	valWidth := style.CellWidth(valFormatted)
+	nameWidth := max(1, available-valWidth-2)
 	label := style.TruncateCells(name, nameWidth)
-	val := style.TruncateCells(value, valueWidth)
-	return style.NewStyle().Foreground(tint).Bold(selected).Render(marker+label) + ": " + style.NewStyle().Foreground(theme.Secondary).Render(val)
+	return style.NewStyle().Foreground(tint).Bold(selected).Render(marker+label) + "  " + valFormatted
 }
 
 // Reserve header, details and controls before assigning rows to settings.
@@ -83,16 +91,42 @@ func renderSettingsMenuRows(title, query string, items []*SettingItem, selected,
 		selectedRow := selected % layout.rows
 		start := min(max(0, selectedRow-visible+1), max(0, layout.rows-visible))
 		for i := start; i < layout.rows && i < start+visible; i++ {
+			termRow := len(rows) + 1 // 1-based
 			left := FormatMenuCell(items[i], i == selected, colWidth, theme)
+			keyColW := min(max(colWidth-16, 14), 26)
+			layout.hits = append(layout.hits, settingRowHit{
+				termRow:     termRow,
+				startCol:    1,
+				endCol:      colWidth,
+				valStartCol: keyColW + 3,
+				index:       i,
+			})
 			right := ""
 			if i+layout.rows < len(items) {
 				right = FormatMenuCell(items[i+layout.rows], i+layout.rows == selected, colWidth, theme)
+				rightStart := colWidth + 4
+				layout.hits = append(layout.hits, settingRowHit{
+					termRow:     termRow,
+					startCol:    rightStart,
+					endCol:      width,
+					valStartCol: rightStart + keyColW + 2,
+					index:       i + layout.rows,
+				})
 			}
 			rows = append(rows, PadAnsiCell(style.TruncateCells(left, colWidth), colWidth)+muted.Render(" │ ")+right)
 		}
 	} else {
 		start := min(max(0, selected-visible+1), max(0, len(items)-visible))
 		for i := start; i < len(items) && i < start+visible; i++ {
+			termRow := len(rows) + 1 // 1-based
+			valStart := max(1, width-max(12, width/3))
+			layout.hits = append(layout.hits, settingRowHit{
+				termRow:     termRow,
+				startCol:    1,
+				endCol:      width,
+				valStartCol: valStart,
+				index:       i,
+			})
 			rows = append(rows, compactSettingCell(items[i], i == selected, width, theme))
 		}
 	}
@@ -109,7 +143,7 @@ func renderSettingsMenuRows(title, query string, items []*SettingItem, selected,
 		rows = append(rows, muted.Render(description), muted.Render("Value: ")+style.NewStyle().Foreground(theme.Text).Render(value))
 	}
 	rows = append(rows, extras...)
-	controls := "↑↓ move · Enter edit · Space toggle"
+	controls := "↑↓ move · Enter/click edit · ←→/Space cycle"
 	footer := "Type to search · PgUp/PgDn page · Home/End · Esc save"
 	if width < 55 {
 		controls = "↑↓ move · Enter edit"

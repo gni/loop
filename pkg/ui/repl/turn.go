@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"loop/pkg/agent"
 	"loop/pkg/agent/swarm"
@@ -100,6 +101,28 @@ func executeREPLTurn(
 		if err := mam.SendMessage(active.Name, line); err != nil {
 			fmt.Fprintf(ppWriter, "Error sending message: %v\n", err)
 		} else {
+			start := time.Now()
+			stopSpinner := make(chan struct{})
+			spinnerDone := make(chan struct{})
+			go func() {
+				defer close(spinnerDone)
+				ticker := time.NewTicker(style.ActivitySpinnerInterval)
+				defer ticker.Stop()
+				frame := 0
+				for {
+					select {
+					case <-stopSpinner:
+						return
+					case <-ticker.C:
+						live := a.LiveSettings()
+						activeTheme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
+						elapsed := style.FormatElapsedDuration(time.Since(start), live.ShowMicroseconds)
+						label := style.NewStyle().Foreground(activeTheme.Border).Render(fmt.Sprintf("[%s] working (%s) · Esc to cancel", active.Name, elapsed))
+						ui.DrawStaticStatsLine(os.Stderr, activeTheme, style.ActivitySpinnerFrame(activeTheme, frame), label)
+						frame++
+					}
+				}
+			}()
 			select {
 			case <-parent.Done():
 				active.CancelActiveTurn()
@@ -109,6 +132,9 @@ func executeREPLTurn(
 				wasCancelled = true
 			case <-active.Output:
 			}
+			close(stopSpinner)
+			<-spinnerDone
+			ui.DrawStaticStatsLine(os.Stderr, theme, "", "")
 			ppWriter.EnsureNewline()
 		}
 
@@ -203,15 +229,29 @@ func executeREPLTurn(
 	if a.RunSession != nil {
 		if _, runErr := a.RunSession(ctx, ppWriter, messages, line, allowedTools, theme, currentSessionID); runErr != nil && ctx.Err() == nil {
 			recorded := false
-			if messages != nil && len(*messages) > 0 {
-				last := (*messages)[len(*messages)-1]
-				recorded = last.Role == "error" && last.Content == runErr.Error()
+			if messages != nil {
+				for i := len(*messages) - 1; i >= 0; i-- {
+					msg := (*messages)[i]
+					if msg.Role != "error" {
+						break
+					}
+					if msg.Content == runErr.Error() {
+						recorded = true
+						break
+					}
+				}
 			}
 			if !recorded {
+				ppWriter.EnsureNewline()
 				render.RenderFailure(ppWriter, runErr.Error(), a.LiveSettings().CollapseResults, theme)
 			}
 			width, _ := ui.GetTerminalSize()
-			label := style.TruncateRunes("Could not send prompt: "+runErr.Error(), max(1, width-1))
+			summary := style.SanitizeSingleLine(runErr.Error())
+			prefix := "Request failed: "
+			if !recorded {
+				prefix = "Could not send prompt: "
+			}
+			label := style.TruncateCells(prefix+summary, max(1, width-1))
 			ui.DrawStaticStatsLine(os.Stderr, theme, "", style.NewStyle().Foreground(theme.Error).Render(label))
 		}
 	} else {

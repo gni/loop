@@ -205,13 +205,15 @@ func LimitSettingKeys() []string {
 	return keys
 }
 
-// EditableSettingKeys returns top-level setting keys plus dotted limits.* keys.
+// EditableSettingKeys returns top-level setting keys plus dotted limits.* and crypt.* keys.
 func EditableSettingKeys() []string {
 	top := SettingKeys()
 	lim := LimitSettingKeys()
-	out := make([]string, 0, len(top)+len(lim))
+	cr := CryptSettingKeys()
+	out := make([]string, 0, len(top)+len(lim)+len(cr))
 	out = append(out, top...)
 	out = append(out, lim...)
+	out = append(out, cr...)
 	sort.Strings(out)
 	return out
 }

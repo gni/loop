@@ -11,7 +11,7 @@ import (
 	"loop/pkg/ui/style"
 )
 
-var failureHTTPStatus = regexp.MustCompile(`\b(?:http(?: status(?: code)?)?|status(?: code)?)[\s:=]+(401|403|429)\b`)
+var failureHTTPStatus = regexp.MustCompile(`\b(?:http(?: status(?: code)?)?|status(?: code)?)[\s:=]+(401|403|429|500|502|503|504)\b`)
 
 // Tool output can contain arbitrary source, paths, and subprocess diagnostics.
 // Provider-specific advice belongs only to failures outside a tool result.
@@ -28,10 +28,16 @@ func failureAdvice(message, toolName string) string {
 		return "The operation was stopped. You can continue when ready."
 	case strings.Contains(lower, "task token budget exhausted"):
 		return "The task reached its token budget. Review the remaining work and budget before continuing."
-	case strings.Contains(lower, "inference request budget exhausted"):
-		return "The inference retry limit was reached. Review the preceding request failures before retrying."
 	case providerFailure && (status == "401" || status == "403" || strings.Contains(lower, "unauthorized") || strings.Contains(lower, "credentials")):
 		return "Check provider credentials with /doctor or sign in again."
+	case providerFailure && (status == "502" || strings.Contains(lower, "bad gateway")):
+		return "The upstream server or proxy returned HTTP 502 (Bad Gateway). Check that the backend server is running, then retry."
+	case providerFailure && (status == "503" || strings.Contains(lower, "service unavailable")):
+		return "The server is temporarily unavailable (HTTP 503). Wait briefly and retry, or check endpoint health with /doctor."
+	case providerFailure && (status == "504" || strings.Contains(lower, "gateway timeout")):
+		return "The upstream gateway timed out (HTTP 504). Check backend responsiveness or increase timeout before retrying."
+	case providerFailure && status == "500":
+		return "The provider returned an internal server error (HTTP 500). Check the server logs or retry shortly."
 	case providerFailure && (strings.Contains(lower, "connection refused") || strings.Contains(lower, "no such host") || strings.Contains(lower, "dial tcp")):
 		return "Check that the server is running, then use /doctor to verify the endpoint."
 	case providerFailure && (strings.Contains(lower, "certificate") || strings.Contains(lower, "tls")):
@@ -43,6 +49,8 @@ func failureAdvice(message, toolName string) string {
 			return "The tool timed out and may already have made changes. Inspect its output and current state before retrying."
 		}
 		return "Check server availability; increase the timeout if the server needs more time."
+	case strings.Contains(lower, "inference request budget exhausted"):
+		return "The inference retry limit was reached. Review the reported failure before retrying."
 	case fileOperation && (strings.Contains(lower, "recovery [invalid_arguments]") || strings.Contains(lower, "invalid edit arguments") || strings.Contains(lower, "invalid write arguments") || strings.Contains(lower, "invalid json tool arguments") || strings.Contains(lower, "missing required argument:") || strings.Contains(lower, "oldtext must be") || strings.Contains(lower, "newtext must be") || strings.HasPrefix(lower, "tool \""+toolName+"\" arguments:")):
 		switch toolName {
 		case "edit":
@@ -103,12 +111,12 @@ func renderFailure(w io.Writer, message, toolName string, collapse bool, theme s
 			}
 		}
 	}
-	if advice := failureAdvice(message, toolName); advice != "" {
-		for _, row := range scrollback.ChatHistoryRows("Next: "+advice, width) {
-			fmt.Fprintln(w, "  "+style.NewStyle().Foreground(theme.TextMuted).Render(row))
-		}
-	}
 	if collapse {
+		if advice := failureAdvice(message, toolName); advice != "" {
+			for _, row := range scrollback.ChatHistoryRows("Next: "+advice, width) {
+				fmt.Fprintln(w, "  "+style.NewStyle().Foreground(theme.TextMuted).Render(row))
+			}
+		}
 		fmt.Fprintln(w, "  Ctrl+O to inspect error details")
 		return
 	}
@@ -116,6 +124,11 @@ func renderFailure(w io.Writer, message, toolName string, collapse bool, theme s
 	if hasRest && rest != "" {
 		for _, row := range scrollback.ChatHistoryRows(rest, width) {
 			fmt.Fprintln(w, "  "+row)
+		}
+	}
+	if advice := failureAdvice(message, toolName); advice != "" {
+		for _, row := range scrollback.ChatHistoryRows("Next: "+advice, width) {
+			fmt.Fprintln(w, "  "+style.NewStyle().Foreground(theme.TextMuted).Render(row))
 		}
 	}
 }

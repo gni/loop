@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"loop/pkg/crypt"
 	"loop/pkg/storage"
 )
 
@@ -26,6 +27,10 @@ func saveMCPFile(ctx context.Context, dir string, servers map[string]MCPServerCo
 	data, err := encodeMCPFile(servers)
 	if err != nil {
 		return err
+	}
+	data, _, err = crypt.SealIfActive(dir, "file:mcp.json", data)
+	if err != nil {
+		return fmt.Errorf("seal MCP configuration: %w", err)
 	}
 	return writeInitialConfigFile(ctx, filepath.Join(dir, "mcp.json"), data)
 }
@@ -55,6 +60,10 @@ func saveProvidersFile(ctx context.Context, dir, active string, providers map[st
 	data, err := encodeProvidersFile(active, providers)
 	if err != nil {
 		return err
+	}
+	data, _, err = crypt.SealIfActive(dir, "file:providers.json", data)
+	if err != nil {
+		return fmt.Errorf("seal provider configuration: %w", err)
 	}
 	return writeInitialConfigFile(ctx, filepath.Join(dir, "providers.json"), data)
 }
@@ -311,9 +320,17 @@ func saveConfig(ctx context.Context, path string, cfg *Config, createOnly bool) 
 	if err != nil {
 		return err
 	}
+	mcpData, _, err = crypt.SealIfActive(dir, "file:mcp.json", mcpData)
+	if err != nil {
+		return fmt.Errorf("seal MCP configuration: %w", err)
+	}
 	providerData, err := encodeProvidersFile(cfg.ActiveProvider, cfg.Providers)
 	if err != nil {
 		return err
+	}
+	providerData, _, err = crypt.SealIfActive(dir, "file:providers.json", providerData)
+	if err != nil {
+		return fmt.Errorf("seal provider configuration: %w", err)
 	}
 	return writeConfigBundle(ctx, []configFileUpdate{
 		{path: path, data: data},

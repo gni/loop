@@ -269,6 +269,7 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	cur.AskUserMode = normalizedNext.AskUserMode
 	cur.DirectCommands = normalizedNext.DirectCommands
 	cur.FileObservationGuard = normalizedNext.FileObservationGuard
+	cur.DebugLogPayloads = normalizedNext.DebugLogPayloads
 	cur.Limits = limits.Resolve(normalizedNext.Limits)
 	cur.NormalizeSafety()
 
@@ -286,6 +287,9 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	a.LLMProviderMu.Unlock()
 	if applied {
 		limits.Set(cur.Limits)
+		if dl := a.debugLogger(); dl != nil {
+			dl.SetIncludePayloads(cur.DebugLogPayloads)
+		}
 		if syncer, ok := uiSink.(interface{ SyncLiveConfig(*config.Config) }); ok {
 			syncer.SyncLiveConfig(cur)
 		}

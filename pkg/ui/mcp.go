@@ -7,6 +7,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"time"
 
 	"loop/pkg/agent"
 	"loop/pkg/agent/swarm"
@@ -42,7 +43,32 @@ func HandleMCPCommand(
 	}
 
 	applyMCP := func(next *config.Config) bool {
+		start := time.Now()
+		stopSpinner := make(chan struct{})
+		spinnerDone := make(chan struct{})
+		go func() {
+			defer close(spinnerDone)
+			ticker := time.NewTicker(style.ActivitySpinnerInterval)
+			defer ticker.Stop()
+			frame := 0
+			for {
+				select {
+				case <-stopSpinner:
+					return
+				case <-ticker.C:
+					live := a.LiveSettings()
+					activeTheme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
+					elapsed := style.FormatElapsedDuration(time.Since(start), live.ShowMicroseconds)
+					label := style.NewStyle().Foreground(activeTheme.Border).Render(fmt.Sprintf("updating MCP servers (%s)", elapsed))
+					DrawStaticStatsLine(os.Stderr, activeTheme, style.ActivitySpinnerFrame(activeTheme, frame), label)
+					frame++
+				}
+			}
+		}()
 		applyErr := a.UpdateConfig(next)
+		close(stopSpinner)
+		<-spinnerDone
+		DrawStaticStatsLine(os.Stderr, theme, "", "")
 		if !agent.ConfigApplied(applyErr) {
 			fmt.Fprintf(w, "MCP update failed: %v\n", applyErr)
 			return false

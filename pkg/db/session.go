@@ -2,10 +2,10 @@ package db
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"io/fs"
 	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -324,7 +324,7 @@ func readEntriesContext(ctx context.Context, filePath string) ([]session.Record,
 			continue
 		}
 		var entry session.Record
-		if err := json.Unmarshal(scanner.Bytes(), &entry); err != nil {
+		if err := decodeSessionRecord(filepath.Dir(filePath), scanner.Bytes(), &entry); err != nil {
 			return nil, fmt.Errorf("session record %d is corrupt: %w", line, err)
 		}
 		entries = append(entries, entry)

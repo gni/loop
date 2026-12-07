@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"loop/pkg/agent"
 	"loop/pkg/agent/swarm"
@@ -49,7 +50,7 @@ var builtinSlashCommandNames = map[string]struct{}{
 	"/skills": {}, "/skill": {}, "/rewind": {}, "/clear": {}, "/clean": {}, "/reset": {},
 	"/stats": {}, "/tokens": {}, "/token": {}, "/usage": {},
 	"/session": {}, "/sessions": {}, "/compress": {}, "/compact": {},
-	"/context": {}, "/ctx": {}, "/debug": {}, "/mcp": {}, "/mcps": {},
+	"/context": {}, "/ctx": {}, "/debug": {}, "/crypt": {}, "/mcp": {}, "/mcps": {},
 	"/agent": {}, "/agents": {}, "/reload": {}, "/plugins": {}, "/plugin": {},
 	"/tools": {}, "/tool": {}, "/extensions": {}, "/extension": {},
 }
@@ -69,6 +70,40 @@ func IsBuiltinSlashCommand(trimmed string) bool {
 	}
 	_, ok := builtinSlashCommandNames[parts[0]]
 	return ok
+}
+
+func runWithCommandSpinner(a *agent.Agent, fallbackTheme style.UITheme, label string, fn func()) {
+	start := time.Now()
+	stop := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(style.ActivitySpinnerInterval)
+		defer ticker.Stop()
+		frame := 0
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				activeTheme := fallbackTheme
+				showMicros := false
+				if a != nil {
+					live := a.LiveSettings()
+					activeTheme = style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
+					showMicros = live.ShowMicroseconds
+				}
+				elapsed := style.FormatElapsedDuration(time.Since(start), showMicros)
+				text := style.NewStyle().Foreground(activeTheme.Border).Render(fmt.Sprintf("%s (%s)", label, elapsed))
+				ui.DrawStaticStatsLine(os.Stderr, activeTheme, style.ActivitySpinnerFrame(activeTheme, frame), text)
+				frame++
+			}
+		}
+	}()
+	fn()
+	close(stop)
+	<-done
+	ui.DrawStaticStatsLine(os.Stderr, fallbackTheme, "", "")
 }
 
 func commandContext(a *agent.Agent, reader *interceptor.KeyInterceptorReader) context.Context {
@@ -148,7 +183,13 @@ func HandleSlashCommand(
 
 	switch cmdName {
 	case "/doctor":
-		diagnostics.Run(commandContext(a, kiReader), a.Config, a.ConfigPath, a.WorkspaceRoot, len(parts) > 1 && (parts[1] == "offline" || parts[1] == "--offline")).Write(w)
+		offline := len(parts) > 1 && (parts[1] == "offline" || parts[1] == "--offline")
+		fmt.Fprintln(w, "Loop health check")
+		runWithCommandSpinner(a, *theme, "running health checks", func() {
+			diagnostics.RunWithProgress(commandContext(a, kiReader), a.Config, a.ConfigPath, a.WorkspaceRoot, offline, func(c diagnostics.Check) {
+				diagnostics.WriteCheck(w, c)
+			})
+		})
 		return true, false
 	case "/changes":
 		handleChangesCommand(commandContext(a, kiReader), a, len(parts) > 1 && parts[1] == "diff", w, *theme)
@@ -392,7 +433,10 @@ func HandleSlashCommand(
 		handleContextCommand(a, parts, messages, theme, w, kiReader, calcHistoryTokens)
 		return true, false
 	case "/debug":
-		handleDebugCommand(a, w)
+		handleDebugCommand(a, parts, w)
+		return true, false
+	case "/crypt":
+		handleCryptCommand(a, parts, w)
 		return true, false
 	case "/mcp", "/mcps":
 		ui.HandleMCPCommand(a, parts, messages, *theme, w, kiReader)

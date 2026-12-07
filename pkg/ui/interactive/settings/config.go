@@ -4,108 +4,265 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"os"
-	"os/signal"
 	"strings"
 
 	"github.com/alecthomas/chroma/v3/quick"
 
 	"loop/pkg/config"
 	"loop/pkg/domain/limits"
-	"loop/pkg/terminal"
 	"loop/pkg/ui/interactive"
 	"loop/pkg/ui/style"
 )
 
-func RunInteractiveConfig(cfg *config.Config, theme style.UITheme, rlInput io.Reader, rlOutput io.Writer) (*config.Config, error) {
+// ResolveConfigCategory normalizes a category name or alias into one of the
+// canonical settings tab IDs (general, appearance, behavior, context, tools, security, limits).
+func ResolveConfigCategory(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "general", "core", "model":
+		return "general", true
+	case "appearance", "ui", "display", "theme", "visual":
+		return "appearance", true
+	case "behavior", "agent", "workflow", "execution":
+		return "behavior", true
+	case "context", "memory", "compression", "subagents":
+		return "context", true
+	case "tools", "mcp", "plugins", "hooks", "debug":
+		return "tools", true
+	case "security", "crypt", "pqc", "tls":
+		return "security", true
+	case "limits", "limit", "budgets":
+		return "limits", true
+	default:
+		return "", false
+	}
+}
+
+// ConfigCategoryOrder defines which config keys belong to each category tab in display order.
+var configCategoryKeys = []struct {
+	id          string
+	label       string
+	description string
+	keys        []string
+}{
+	{
+		id:          "general",
+		label:       "General",
+		description: "Model, reasoning effort, temperature, timeout, and primary context limits",
+		keys: []string{
+			"model", "reasoning_effort", "temperature", "show_thinking",
+			"timeout", "context_profile", "context_window_limit",
+			"max_completion_tokens", "max_reasoning_steps",
+		},
+	},
+	{
+		id:          "appearance",
+		label:       "Appearance",
+		description: "Color themes, syntax highlighting, status bar badges, logo, and scroll mode",
+		keys: []string{
+			"theme", "syntax_theme", "bash_syntax_color", "markdown_render",
+			"collapse_results", "logo", "reduced_motion", "logo_brightness",
+			"prompt_max_lines", "native_scroll", "show_tokens", "show_workspace",
+			"show_session", "show_reasoning_badge", "show_collapse_badge",
+			"show_git_branch", "show_sticky_question", "show_auto_badge",
+			"hover_tooltips", "show_microseconds",
+		},
+	},
+	{
+		id:          "behavior",
+		label:       "Behavior",
+		description: "Approvals, guided workflow, tool parallelism, safety guards, and loop controls",
+		keys: []string{
+			"auto_approve", "guided_mode", "ask_user_mode", "parallel_tool_calls",
+			"batch_fail_fast", "stream_writes", "direct_commands", "persistent_bash",
+			"file_observation_guard", "strict_syntax", "atomic_writes", "adaptive_steps",
+			"shell_scan_defaults", "tool_exposure", "recap", "recap_interval",
+			"repeat_guard_limit", "repeat_reminder_thresholds",
+		},
+	},
+	{
+		id:          "context",
+		label:       "Context",
+		description: "Dynamic context scaling, history compression, memory files, and subagent budgets",
+		keys: []string{
+			"auto_adapt_context", "min_context_window", "history_compression",
+			"compression_threshold", "compact_prompt", "context_files", "memory_policy",
+			"prompt_cache_breakpoints", "history_page_size", "max_tool_output_bytes",
+			"max_subagent_depth", "subagent_timeout", "subagent_token_budget",
+		},
+	},
+	{
+		id:          "tools",
+		label:       "Tools & MCP",
+		description: "MCP servers, local plugins, tool restrictions, hooks, prompts, and debug logging",
+		keys: []string{
+			"mcp", "local_plugins", "disabled_tools", "prompts_file",
+			"before_tool_hook", "after_tool_hook", "debug_log_file", "debug_log_payloads",
+		},
+	},
+	{
+		id:          "security",
+		label:       "Security",
+		description: "Post-quantum cryptography (ML-KEM + ML-DSA), TOTP authenticator, and TLS certificates",
+		keys: []string{
+			"tls_verify", "ca_file", "cert_file", "key_file",
+		},
+	},
+}
+
+func buildAppearancePreview(cloned *config.Config) func(*strings.Builder) {
+	return func(buf *strings.Builder) {
+		previewTheme := style.ResolveConfiguredTheme(cloned.Theme, cloned.SyntaxTheme)
+		borderStyle := style.NewStyle().Foreground(previewTheme.Border)
+		labelStyle := style.NewStyle().Foreground(previewTheme.TextMuted)
+
+		synTheme := previewTheme.ChromaStyle
+		if synTheme == "" {
+			synTheme = "github-dark"
+		}
+
+		var codeBuf bytes.Buffer
+		sampleCode := `func main() { fmt.Println("Hello, loop!") }`
+		if formatter := style.ChromaFormatterName(); formatter != "" {
+			_ = quick.Highlight(&codeBuf, sampleCode, "go", formatter, synTheme)
+		} else {
+			codeBuf.WriteString(sampleCode)
+		}
+		codeLine := strings.TrimSpace(codeBuf.String())
+
+		buf.WriteString("  " + borderStyle.Render("────────────────────────────────────────────────────────────────────────") + "\n")
+		buf.WriteString(fmt.Sprintf("  %s %s %s %s %s %s %s   %s %s\n",
+			labelStyle.Render("Palette:"),
+			style.NewStyle().Foreground(previewTheme.Primary).Bold(true).Render("Primary"),
+			style.NewStyle().Foreground(previewTheme.Secondary).Render("Secondary"),
+			style.NewStyle().Foreground(previewTheme.Highlight).Render("Highlight"),
+			style.NewStyle().Foreground(previewTheme.Success).Render("Success"),
+			style.NewStyle().Foreground(previewTheme.Warning).Render("Warning"),
+			style.NewStyle().Foreground(previewTheme.Error).Render("Error"),
+			labelStyle.Render("Syntax ("+synTheme+"):"),
+			codeLine,
+		))
+	}
+}
+
+func buildConfigCategories(cloned *config.Config) []interactive.SettingCategory {
+	allItems := buildConfigSettingItems(cloned)
+	byID := make(map[string]*interactive.SettingItem, len(allItems))
+	for _, it := range allItems {
+		byID[it.ID] = it
+	}
+	assigned := make(map[string]bool, len(allItems))
+
+	cryptItems := BuildCryptSettingItems(cloned, false)
+	resetCrypt := &interactive.SettingItem{
+		ID:          "reset_crypt",
+		Name:        "reset crypt settings to defaults",
+		Category:    "Security",
+		Description: "Restore post-quantum suite, TLS strictness, and TOTP defaults (does not delete vault keys)",
+		Value:       func() string { return config.FormatCryptSummary(cloned.Crypt) },
+		OnAction: func() error {
+			cloned.Crypt = config.DefaultCryptConfig()
+			return nil
+		},
+	}
+
+	limitItems := BuildLimitSettingItems(cloned, false)
+	for _, it := range limitItems {
+		it.Category = "Limits"
+	}
+	resetLimits := &interactive.SettingItem{
+		ID:          "reset_limits",
+		Name:        "reset all limits to defaults",
+		Category:    "Limits",
+		Description: "Restore every operational limit and reasoning token budget to its compiled default",
+		Value:       func() string { return config.FormatLimitsSummary(cloned.Limits) },
+		OnAction: func() error {
+			cloned.Limits = limits.Defaults()
+			return nil
+		},
+	}
+
+	categories := make([]interactive.SettingCategory, 0, len(configCategoryKeys)+1)
+	for _, spec := range configCategoryKeys {
+		var catItems []*interactive.SettingItem
+		if spec.id == "security" {
+			for _, it := range cryptItems {
+				it.Category = spec.label
+				catItems = append(catItems, it)
+			}
+		}
+		for _, k := range spec.keys {
+			if it, ok := byID[k]; ok && !assigned[k] {
+				it.Category = spec.label
+				catItems = append(catItems, it)
+				assigned[k] = true
+			}
+		}
+		if spec.id == "security" {
+			catItems = append(catItems, resetCrypt)
+		}
+		itemsSlice := catItems
+		var extra func(*strings.Builder)
+		if spec.id == "appearance" {
+			extra = buildAppearancePreview(cloned)
+		}
+		categories = append(categories, interactive.SettingCategory{
+			ID:          spec.id,
+			Label:       spec.label,
+			Description: spec.description,
+			Items:       func() []*interactive.SettingItem { return itemsSlice },
+			ExtraRender: extra,
+		})
+	}
+
+	// Ensure any future scalar config keys appear under General rather than disappearing.
+	var leftovers []*interactive.SettingItem
+	for _, it := range allItems {
+		if !assigned[it.ID] {
+			it.Category = "General"
+			leftovers = append(leftovers, it)
+		}
+	}
+	if len(leftovers) > 0 && len(categories) > 0 {
+		baseGeneral := categories[0].Items()
+		merged := append(append([]*interactive.SettingItem(nil), baseGeneral...), leftovers...)
+		categories[0].Items = func() []*interactive.SettingItem { return merged }
+	}
+
+	// Limits category tab.
+	limitsWithReset := make([]*interactive.SettingItem, 0, len(limitItems)+1)
+	limitsWithReset = append(limitsWithReset, resetLimits)
+	limitsWithReset = append(limitsWithReset, limitItems...)
+	categories = append(categories, interactive.SettingCategory{
+		ID:          "limits",
+		Label:       "Limits",
+		Description: "Operational ceilings for workers, file/search caps, tasks, compaction, MCP timeouts, and reasoning budgets",
+		Items:       func() []*interactive.SettingItem { return limitsWithReset },
+	})
+
+	return categories
+}
+
+// RunCategorizedConfigMenu runs the categorized tabbed settings menu on cloned without
+// opening a separate alt-screen lifecycle (useful inside an existing alt-screen or tests).
+func RunCategorizedConfigMenu(rlInput io.Reader, rlOutput io.Writer, cloned *config.Config, initialCategory string) error {
+	categories := buildConfigCategories(cloned)
+	resolveTheme := func() style.UITheme {
+		return style.ResolveConfiguredTheme(cloned.Theme, cloned.SyntaxTheme)
+	}
+	return interactive.RunCategorizedSettingsLoop(rlInput, rlOutput, resolveTheme, "Settings", categories, initialCategory)
+}
+
+// RunInteractiveConfigCategory opens the categorized interactive settings UI focused on initialCategory.
+func RunInteractiveConfigCategory(cfg *config.Config, theme style.UITheme, rlInput io.Reader, rlOutput io.Writer, initialCategory string) (*config.Config, error) {
 	copied, err := config.Clone(cfg)
 	if err != nil {
 		return nil, err
 	}
 	cloned := *copied
 	isTTY, err := interactive.WithAltScreenTerminal(rlInput, rlOutput, func() error {
-		sigChan := make(chan os.Signal, 1)
-		terminal.NotifyResize(sigChan)
-		defer signal.Stop(sigChan)
-
 		sr := interactive.NewSessionReader(rlInput)
 		defer sr.Close()
-
-		items := buildConfigSettingItems(&cloned)
-		searchLimitItems := BuildLimitSettingItems(&cloned, true)
-		limitsMenuEntry := &interactive.SettingItem{
-			ID:          "limits",
-			Name:        "limits",
-			Description: "Configure operational ceilings (workers, output/read/grep caps, tasks, compaction, MCP timeouts, reasoning budgets)",
-			Value:       func() string { return config.FormatLimitsSummary(cloned.Limits) },
-			OnAction: func() error {
-				return RunLimitsMenu(sr, rlOutput, style.ResolveConfiguredTheme(cloned.Theme, cloned.SyntaxTheme), &cloned)
-			},
-		}
-
-		extraRender := func(buf *strings.Builder) {
-			previewTheme := style.ResolveConfiguredTheme(cloned.Theme, cloned.SyntaxTheme)
-			borderStyle := style.NewStyle().Foreground(previewTheme.Border)
-			labelStyle := style.NewStyle().Foreground(previewTheme.TextMuted)
-
-			synTheme := previewTheme.ChromaStyle
-			if synTheme == "" {
-				synTheme = "github-dark"
-			}
-
-			var codeBuf bytes.Buffer
-			sampleCode := `func main() { fmt.Println("Hello, loop!") }`
-			if formatter := style.ChromaFormatterName(); formatter != "" {
-				_ = quick.Highlight(&codeBuf, sampleCode, "go", formatter, synTheme)
-			} else {
-				codeBuf.WriteString(sampleCode)
-			}
-			codeLine := strings.TrimSpace(codeBuf.String())
-
-			buf.WriteString("  " + borderStyle.Render("────────────────────────────────────────────────────────────────────────") + "\n")
-			buf.WriteString(fmt.Sprintf("  %s %s %s %s %s %s %s   %s %s\n",
-				labelStyle.Render("Palette:"),
-				style.NewStyle().Foreground(previewTheme.Primary).Bold(true).Render("Primary"),
-				style.NewStyle().Foreground(previewTheme.Secondary).Render("Secondary"),
-				style.NewStyle().Foreground(previewTheme.Highlight).Render("Highlight"),
-				style.NewStyle().Foreground(previewTheme.Success).Render("Success"),
-				style.NewStyle().Foreground(previewTheme.Warning).Render("Warning"),
-				style.NewStyle().Foreground(previewTheme.Error).Render("Error"),
-				labelStyle.Render("Syntax ("+synTheme+"):"),
-				codeLine,
-			))
-		}
-
-		advanced := false
-		basic := map[string]bool{
-			"mcp": true, "logo": true, "reduced_motion": true, "logo_brightness": true,
-			"model": true, "theme": true, "syntax_theme": true, "bash_syntax_color": true,
-			"show_thinking": true, "markdown_render": true, "collapse_results": true,
-			"show_tokens": true, "show_workspace": true, "show_session": true,
-			"auto_approve": true, "guided_mode": true, "batch_fail_fast": true,
-			"limits": true, "prompt_max_lines": true, "reasoning_effort": true,
-			"timeout": true, "native_scroll": true,
-		}
-		toggle := &interactive.SettingItem{ID: "advanced", Name: "advanced settings", Description: "Switch between everyday and all settings", Value: func() string {
-			if advanced {
-				return "shown"
-			}
-			return "hidden"
-		}, OnToggle: func() { advanced = !advanced }}
-		return interactive.RunSettingsMenuLoop(sr, rlOutput, theme, "settings", func() []*interactive.SettingItem {
-			result := make([]*interactive.SettingItem, 0, len(items)+len(searchLimitItems)+2)
-			result = append(result, toggle, limitsMenuEntry)
-			for _, item := range items {
-				// Search includes advanced settings even while browsing basics.
-				item.SearchOnly = !advanced && !basic[item.ID]
-				result = append(result, item)
-			}
-			for _, item := range searchLimitItems {
-				item.SearchOnly = true
-				result = append(result, item)
-			}
-			return result
-		}, extraRender)
+		return RunCategorizedConfigMenu(sr, rlOutput, &cloned, initialCategory)
 	})
 	if !isTTY {
 		return nil, fmt.Errorf("settings editor requires an interactive terminal")
@@ -118,26 +275,13 @@ func RunInteractiveConfig(cfg *config.Config, theme style.UITheme, rlInput io.Re
 	return &cloned, nil
 }
 
-// RunInteractiveLimitsConfig opens the interactive TUI directly on the limits editor.
+func RunInteractiveConfig(cfg *config.Config, theme style.UITheme, rlInput io.Reader, rlOutput io.Writer) (*config.Config, error) {
+	return RunInteractiveConfigCategory(cfg, theme, rlInput, rlOutput, "general")
+}
+
+// RunInteractiveLimitsConfig opens the interactive TUI focused directly on the Limits category.
 func RunInteractiveLimitsConfig(cfg *config.Config, theme style.UITheme, rlInput io.Reader, rlOutput io.Writer) (*config.Config, error) {
-	copied, err := config.Clone(cfg)
-	if err != nil {
-		return nil, err
-	}
-	cloned := *copied
-	isTTY, err := interactive.WithAltScreenTerminal(rlInput, rlOutput, func() error {
-		sr := interactive.NewSessionReader(rlInput)
-		defer sr.Close()
-		return RunLimitsMenu(sr, rlOutput, theme, &cloned)
-	})
-	if !isTTY {
-		return nil, fmt.Errorf("settings editor requires an interactive terminal")
-	}
-	if err != nil {
-		return nil, err
-	}
-	cloned.Limits = limits.Resolve(cloned.Limits)
-	return &cloned, nil
+	return RunInteractiveConfigCategory(cfg, theme, rlInput, rlOutput, "limits")
 }
 
 // RunLimitsMenu runs the interactive menu loop for editing Config.Limits.
@@ -157,6 +301,32 @@ func RunLimitsMenu(rlInput io.Reader, rlOutput io.Writer, theme style.UITheme, c
 		result := make([]*interactive.SettingItem, 0, len(limitItems)+1)
 		result = append(result, resetItem)
 		result = append(result, limitItems...)
+		return result
+	}, nil)
+}
+
+// RunInteractiveCryptConfig opens the interactive TUI focused directly on the Security (PQC) category.
+func RunInteractiveCryptConfig(cfg *config.Config, theme style.UITheme, rlInput io.Reader, rlOutput io.Writer) (*config.Config, error) {
+	return RunInteractiveConfigCategory(cfg, theme, rlInput, rlOutput, "security")
+}
+
+// RunCryptMenu runs the interactive menu loop for editing Config.Crypt.
+func RunCryptMenu(rlInput io.Reader, rlOutput io.Writer, theme style.UITheme, cloned *config.Config) error {
+	cryptItems := BuildCryptSettingItems(cloned, false)
+	resetItem := &interactive.SettingItem{
+		ID:          "reset_crypt",
+		Name:        "reset crypt settings to defaults",
+		Description: "Restore post-quantum suite, TLS strictness, and TOTP defaults (does not delete vault keys)",
+		Value:       func() string { return config.FormatCryptSummary(cloned.Crypt) },
+		OnAction: func() error {
+			cloned.Crypt = config.DefaultCryptConfig()
+			return nil
+		},
+	}
+	return interactive.RunSettingsMenuLoop(rlInput, rlOutput, theme, "settings / crypt (PQC)", func() []*interactive.SettingItem {
+		result := make([]*interactive.SettingItem, 0, len(cryptItems)+1)
+		result = append(result, cryptItems...)
+		result = append(result, resetItem)
 		return result
 	}, nil)
 }

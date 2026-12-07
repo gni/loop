@@ -31,29 +31,43 @@ func (r Report) Failed() bool {
 	}
 	return false
 }
+func WriteCheck(w io.Writer, c Check) {
+	mark := "✓"
+	if c.Status == "warning" {
+		mark = "!"
+	}
+	if c.Status == "error" {
+		mark = "✗"
+	}
+	fmt.Fprintf(w, "  %s %s: %s\n", mark, c.Name, c.Detail)
+	if c.Next != "" {
+		fmt.Fprintf(w, "    Next: %s\n", c.Next)
+	}
+}
+
 func (r Report) Write(w io.Writer) {
 	fmt.Fprintln(w, "Loop health check")
 	for _, c := range r.Checks {
-		mark := "✓"
-		if c.Status == "warning" {
-			mark = "!"
-		}
-		if c.Status == "error" {
-			mark = "✗"
-		}
-		fmt.Fprintf(w, "  %s %s: %s\n", mark, c.Name, c.Detail)
-		if c.Next != "" {
-			fmt.Fprintf(w, "    Next: %s\n", c.Next)
-		}
+		WriteCheck(w, c)
 	}
 }
 
 // Run inspects configuration and optionally queries model discovery. It never
 // runs inference, tools or project hooks and never prints credential values.
 func Run(ctx context.Context, cfg *config.Config, path, workspace string, offline bool) Report {
+	return RunWithProgress(ctx, cfg, path, workspace, offline, nil)
+}
+
+// RunWithProgress executes the health checks and invokes onCheck immediately as
+// each check completes, allowing callers to stream results before network probes finish.
+func RunWithProgress(ctx context.Context, cfg *config.Config, path, workspace string, offline bool, onCheck func(Check)) Report {
 	var report Report
 	add := func(name, status, detail, next string) {
-		report.Checks = append(report.Checks, Check{name, status, detail, next})
+		c := Check{name, status, detail, next}
+		report.Checks = append(report.Checks, c)
+		if onCheck != nil {
+			onCheck(c)
+		}
 	}
 	add("Workspace", "ok", workspace, "")
 	if cfg == nil {

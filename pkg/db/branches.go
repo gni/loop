@@ -106,7 +106,7 @@ func (s *JSONLStore) ForkSessionContext(ctx context.Context, parentSessionID, en
 			e.ID = session.NewUUID()
 		}
 		e.ParentID = prev
-		if err := writeJSONLine(f, e); err != nil {
+		if err := writeSessionLine(s.core.dir, f, e); err != nil {
 			f.Close()
 			return "", fmt.Errorf("failed to write forked entry: %w", err)
 		}

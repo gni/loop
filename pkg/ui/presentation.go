@@ -60,6 +60,44 @@ func getWriterHeight(w io.Writer) int {
 	return 0
 }
 
+func getWriterWidth(w io.Writer) int {
+	type widthGetter interface {
+		Width() int
+	}
+	type wrapper interface {
+		Unwrap() io.Writer
+	}
+
+	curr := w
+	for curr != nil {
+		if wg, ok := curr.(widthGetter); ok {
+			return wg.Width()
+		}
+		if wr, ok := curr.(wrapper); ok {
+			curr = wr.Unwrap()
+		} else {
+			break
+		}
+	}
+	return 0
+}
+
+func clampStaticStatsText(spinnerFrame, textToDraw string, width int) string {
+	textToDraw = style.SanitizeSingleLineANSI(textToDraw)
+	if textToDraw == "" || width <= 1 {
+		return textToDraw
+	}
+	limit := width - 1
+	if spinnerFrame != "" {
+		spinnerWidth := style.CellWidth(style.SanitizeSingleLineANSI(spinnerFrame))
+		limit -= spinnerWidth + 1
+	}
+	if limit <= 0 {
+		return ""
+	}
+	return style.TruncateCells(textToDraw, limit)
+}
+
 func DrawStaticStatsLine(w io.Writer, theme UITheme, spinnerFrame string, statsText string) {
 	TerminalMu.Lock()
 	defer TerminalMu.Unlock()
@@ -96,10 +134,16 @@ func DrawStaticStatsLineLocked(w io.Writer, theme UITheme, spinnerFrame string, 
 		return
 	}
 
+	width := getWriterWidth(w)
 	height := getWriterHeight(w)
-	if height <= 0 {
-		_, h := GetTerminalSize()
-		height = h
+	if width <= 0 || height <= 0 {
+		termW, termH := GetTerminalSize()
+		if width <= 0 {
+			width = termW
+		}
+		if height <= 0 {
+			height = termH
+		}
 	}
 
 	if history != nil {
@@ -108,6 +152,7 @@ func DrawStaticStatsLineLocked(w io.Writer, theme UITheme, spinnerFrame string, 
 			spinnerFrame = ""
 		}
 	}
+	textToDraw = clampStaticStatsText(spinnerFrame, textToDraw, width)
 	render.DrawStaticStatsLine(agent.UnwrapWriter(w), theme, spinnerFrame, textToDraw, height, pasteLinesOffset)
 }
 
@@ -127,10 +172,16 @@ func RedrawCurrentStatsLineLocked(w io.Writer, theme UITheme) {
 		return
 	}
 
+	width := getWriterWidth(w)
 	height := getWriterHeight(w)
-	if height <= 0 {
-		_, h := GetTerminalSize()
-		height = h
+	if width <= 0 || height <= 0 {
+		termW, termH := GetTerminalSize()
+		if width <= 0 {
+			width = termW
+		}
+		if height <= 0 {
+			height = termH
+		}
 	}
 
 	if history != nil {
@@ -139,6 +190,7 @@ func RedrawCurrentStatsLineLocked(w io.Writer, theme UITheme) {
 			spinnerFrame = ""
 		}
 	}
+	textToDraw = clampStaticStatsText(spinnerFrame, textToDraw, width)
 	render.DrawStaticStatsLine(agent.UnwrapWriter(w), theme, spinnerFrame, textToDraw, height, pasteLinesOffset)
 }
 

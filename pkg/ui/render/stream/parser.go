@@ -121,17 +121,28 @@ func IsToolContentKey(key string, toolName string) bool {
 		return false
 	}
 	lower := strings.ToLower(key)
-	if toolName == "todo" {
+	normTool := domaintool.NormalizeName(toolName)
+	if normTool == "todo" {
 		return lower == "markdown" || lower == "task" || lower == "title" || lower == "description" || lower == "content"
 	}
+	if normTool == "create_subagent" {
+		return lower == "system_prompt" || lower == "instructions" || lower == "instruction" || lower == "prompt" || lower == "role" || lower == "description"
+	}
+	if strings.HasPrefix(normTool, "subagent__") {
+		return lower == "prompt" || lower == "output_contract" || lower == "constraints"
+	}
 	switch lower {
-	case "description", "summary", "explanation", "instructions", "instruction", "overwrite", "encoding", "background":
+	case "overwrite", "encoding", "background":
 		return false
 	}
 	if render.IsWriteLikeTool(toolName) {
 		return true
 	}
-	return strings.Contains(lower, "content") || lower == "code" || lower == "body" || lower == "text" || lower == "data" || lower == "payload" || lower == "raw" || lower == "yaml" || lower == "yml" || lower == "json" || lower == "markdown" || lower == "md"
+	return strings.Contains(lower, "content") || lower == "code" || lower == "body" || lower == "text" ||
+		lower == "data" || lower == "payload" || lower == "raw" || lower == "yaml" || lower == "yml" ||
+		lower == "json" || lower == "markdown" || lower == "md" || lower == "system_prompt" ||
+		lower == "instructions" || lower == "instruction" || lower == "role" || lower == "message" ||
+		lower == "script" || lower == "sql" || lower == "input" || lower == "description" || lower == "summary"
 }
 
 var pathRequiredTools = map[string]bool{

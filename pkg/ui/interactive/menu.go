@@ -55,6 +55,7 @@ func FlushMenuScreen(comp *screen.Compositor, w io.Writer, width, height int, ro
 
 type SettingItem struct {
 	SearchOnly  bool
+	Category    string
 	ID          string
 	Name        string
 	Value       func() string
@@ -67,6 +68,207 @@ type SettingItem struct {
 	OnToggle    func()
 	OnAction    func() error
 	OnEdit      func(newVal string) error
+}
+
+// StepOption advances (delta > 0) or rewinds (delta < 0) an option or boolean item.
+func (item *SettingItem) StepOption(delta int) error {
+	if item == nil {
+		return nil
+	}
+	if item.IsBool {
+		return item.toggle()
+	}
+	if len(item.Options) > 0 && item.OnEdit != nil {
+		cur := ""
+		if item.Value != nil {
+			cur = item.Value()
+		}
+		idx := -1
+		for i, opt := range item.Options {
+			if strings.EqualFold(opt, cur) {
+				idx = i
+				break
+			}
+		}
+		if idx < 0 {
+			if delta < 0 {
+				idx = len(item.Options) - 1
+			} else {
+				idx = 0
+			}
+		} else {
+			n := len(item.Options)
+			idx = ((idx+delta)%n + n) % n
+		}
+		return item.OnEdit(item.Options[idx])
+	}
+	if item.OnToggle != nil {
+		item.OnToggle()
+		return nil
+	}
+	return nil
+}
+
+// CanStep reports whether the item supports inline left/right or Space stepping.
+func (item *SettingItem) CanStep() bool {
+	if item == nil {
+		return false
+	}
+	return item.IsBool || len(item.Options) > 0 || item.OnToggle != nil
+}
+
+func (item *SettingItem) activate(sr *SessionReader, sigChan chan os.Signal, rlOutput io.Writer, theme style.UITheme) (changed bool, notice string, err error) {
+	if item == nil {
+		return false, "", nil
+	}
+	if item.IsBool {
+		if err := item.toggle(); err != nil {
+			return false, "", err
+		}
+		return true, fmt.Sprintf("%s -> %s", item.Name, item.Value()), nil
+	}
+	if item.OnAction != nil {
+		if err := item.OnAction(); err != nil {
+			return false, "", err
+		}
+		return true, item.Name, nil
+	}
+	if len(item.Options) > 0 && item.OnEdit != nil {
+		cur := ""
+		if item.Value != nil {
+			cur = item.Value()
+		}
+		initIdx := 0
+		for i, opt := range item.Options {
+			if strings.EqualFold(opt, cur) {
+				initIdx = i
+				break
+			}
+		}
+		title := "Select " + strings.TrimSpace(item.Name)
+		idx, selErr := RunInteractiveSelectWithDefault(sr, sigChan, rlOutput, title, item.Options, initIdx, theme)
+		if selErr != nil {
+			if errors.Is(selErr, ErrSelectionCancelled) {
+				return false, "", nil
+			}
+			return false, "", selErr
+		}
+		if idx >= 0 && idx < len(item.Options) {
+			chosen := item.Options[idx]
+			if editErr := item.OnEdit(chosen); editErr != nil {
+				return false, "", editErr
+			}
+			return true, fmt.Sprintf("%s -> %s", item.Name, chosen), nil
+		}
+		return false, "", nil
+	}
+	if item.OnToggle != nil {
+		item.OnToggle()
+		return true, fmt.Sprintf("%s -> %s", item.Name, item.Value()), nil
+	}
+	if item.OnEdit != nil {
+		initial := item.Value()
+		if item.EditValue != nil {
+			initial = item.EditValue()
+		}
+		fieldTitle := "Edit " + strings.TrimSpace(item.Name)
+		var editErr error
+		if item.SecretMask != nil {
+			_, editErr = ReadMenuMaskedField(sr, sigChan, rlOutput, theme, fieldTitle, item.Description, "Value", initial, item.SecretMask, item.OnEdit)
+		} else if item.Secret {
+			_, editErr = ReadMenuSecretField(sr, sigChan, rlOutput, theme, fieldTitle, item.Description, "Value", initial, item.OnEdit)
+		} else {
+			_, editErr = ReadMenuField(sr, sigChan, rlOutput, theme, fieldTitle, item.Description, "Value", initial, item.OnEdit)
+		}
+		if editErr != nil {
+			if errors.Is(editErr, ErrSelectionCancelled) {
+				return false, "", nil
+			}
+			return false, "", editErr
+		}
+		return true, fmt.Sprintf("%s -> %s", item.Name, item.Value()), nil
+	}
+	return false, "", nil
+}
+
+// FormatSettingValueControl renders a clear visual control for a setting value
+// (colored on/off toggle pill, option chevrons, action arrow, or bracketed value).
+func FormatSettingValueControl(item *SettingItem, selected bool, maxCells int, theme style.UITheme) string {
+	if item == nil {
+		return ""
+	}
+	valStr := ""
+	if item.Value != nil {
+		valStr = item.Value()
+	}
+	cleanVal := style.StripAnsi(valStr)
+	hasAnsiVal := cleanVal != valStr
+
+	if item.IsBool {
+		on, err := config.ParseBoolValue(cleanVal)
+		if err == nil {
+			pill := "○ off"
+			pillStyle := style.NewStyle().Foreground(theme.TextMuted)
+			if on {
+				pill = "● on"
+				pillStyle = style.NewStyle().Foreground(theme.Success).Bold(true)
+			}
+			if selected {
+				br := style.NewStyle().Foreground(theme.Primary)
+				return br.Render("[") + pillStyle.Render(pill) + br.Render("]")
+			}
+			return pillStyle.Render(pill)
+		}
+	}
+
+	if maxCells > 0 && !hasAnsiVal && style.CellWidth(valStr) > maxCells {
+		valStr = style.TruncateCells(valStr, maxCells)
+	}
+
+	if item.OnAction != nil && len(item.Options) == 0 {
+		arrow := style.NewStyle().Foreground(theme.Primary).Render("▸")
+		if valStr == "" {
+			if selected {
+				return arrow + " " + style.NewStyle().Foreground(theme.Primary).Bold(true).Render("run")
+			}
+			return arrow
+		}
+		valStyled := valStr
+		if !hasAnsiVal {
+			if selected {
+				valStyled = style.NewStyle().Foreground(theme.Text).Bold(true).Render(valStr)
+			} else {
+				valStyled = style.NewStyle().Foreground(theme.TextMuted).Render(valStr)
+			}
+		}
+		return valStyled + " " + arrow
+	}
+
+	if len(item.Options) > 0 && selected {
+		ch := style.NewStyle().Foreground(theme.Primary)
+		valStyled := valStr
+		if !hasAnsiVal {
+			valStyled = style.NewStyle().Foreground(theme.Text).Bold(true).Render(valStr)
+		}
+		return ch.Render("◂ ") + valStyled + ch.Render(" ▸")
+	}
+
+	if selected {
+		valStyled := valStr
+		if !hasAnsiVal {
+			valStyled = style.NewStyle().Foreground(theme.Text).Bold(true).Render(valStr)
+		}
+		bracket := style.NewStyle().Foreground(theme.Primary)
+		if valStr == "" {
+			return ""
+		}
+		return bracket.Render("[") + valStyled + bracket.Render("]")
+	}
+
+	if hasAnsiVal {
+		return valStr
+	}
+	return style.NewStyle().Foreground(theme.TextMuted).Render(valStr)
 }
 
 // Boolean settings go through OnEdit so file, command and menu rules agree.
@@ -213,7 +415,7 @@ func FormatMenuCell(item *SettingItem, selected bool, colWidth int, theme style.
 	}
 
 	if colWidth > 0 && !hasAnsiVal {
-		maxValCells := max(colWidth-keyColWidth-6, 6)
+		maxValCells := max(colWidth-keyColWidth-8, 6)
 		if style.CellWidth(valStr) > maxValCells {
 			valStr = style.TruncateCells(valStr, maxValCells)
 		}
@@ -225,29 +427,22 @@ func FormatMenuCell(item *SettingItem, selected bool, colWidth int, theme style.
 		leader = strings.Repeat("·", keyColWidth-nameWidth)
 	}
 	leaderStyled := style.NewStyle().Foreground(theme.Border).Render(leader)
+	valFormatted := FormatSettingValueControl(item, selected, max(colWidth-keyColWidth-8, 6), theme)
 
 	if selected {
 		marker := style.NewStyle().Foreground(theme.Primary).Bold(true).Render("›")
 		nameStyled := style.NewStyle().Foreground(theme.Primary).Bold(true).Render(nameStr)
-		valStyled := valStr
-		if !hasAnsiVal {
-			valStyled = style.NewStyle().Foreground(theme.Text).Bold(true).Render(valStr)
+		if valFormatted == "" {
+			return fmt.Sprintf("%s %s", marker, nameStyled)
 		}
-		bracket := style.NewStyle().Foreground(theme.TextMuted)
-
-		valStrFormatted := ""
-		if valStr != "" {
-			valStrFormatted = fmt.Sprintf("%s%s%s", bracket.Render("["), valStyled, bracket.Render("]"))
-		}
-		return fmt.Sprintf("%s %s %s %s", marker, nameStyled, leaderStyled, valStrFormatted)
+		return fmt.Sprintf("%s %s %s %s", marker, nameStyled, leaderStyled, valFormatted)
 	}
 
 	nameStyled := style.NewStyle().Foreground(theme.Text).Render(nameStr)
-	valStyled := valStr
-	if !hasAnsiVal {
-		valStyled = style.NewStyle().Foreground(theme.TextMuted).Render(valStr)
+	if valFormatted == "" {
+		return fmt.Sprintf("  %s", nameStyled)
 	}
-	return fmt.Sprintf("  %s %s %s", nameStyled, leaderStyled, valStyled)
+	return fmt.Sprintf("  %s %s %s", nameStyled, leaderStyled, valFormatted)
 }
 
 func PadAnsiCell(cell string, width int) string {
@@ -332,6 +527,26 @@ func RunSettingsMenuLoop(rlInput io.Reader, rlOutput io.Writer, theme style.UITh
 			}
 			continue
 		}
+		if clickX, clickY, ok := MouseLeftClick(keyData); ok {
+			for _, hit := range layout.hits {
+				if clickY == hit.termRow && clickX >= hit.startCol && clickX <= hit.endCol {
+					wasSelected := selectedIdx == hit.index
+					selectedIdx = hit.index
+					if wasSelected || (hit.valStartCol > 0 && clickX >= hit.valStartCol) {
+						item := filtered[selectedIdx]
+						if _, _, err := item.activate(sr, sigChan, rlOutput, theme); err != nil {
+							return err
+						}
+						comp.Invalidate()
+					}
+					break
+				}
+			}
+			continue
+		}
+		if _, _, _, _, isMouse := ParseMouseEvent(keyData); isMouse {
+			continue
+		}
 
 		key := string(keyData)
 		if (termW < 18 || termH < 6) && key != "\x1b" && key != "\x03" && key != "\x04" {
@@ -362,14 +577,27 @@ func RunSettingsMenuLoop(rlInput io.Reader, rlOutput io.Writer, theme style.UITh
 			}
 			continue
 		case "\x1b[C", "\x1bOC":
-			if len(filtered) > 0 && useTwoCols && selectedIdx < rows {
-				target := min(selectedIdx+rows, len(filtered)-1)
-				selectedIdx = target
+			if len(filtered) > 0 {
+				if !useTwoCols && filtered[selectedIdx].CanStep() {
+					if err := filtered[selectedIdx].StepOption(1); err != nil {
+						return err
+					}
+					comp.Invalidate()
+				} else if useTwoCols && selectedIdx < rows {
+					selectedIdx = min(selectedIdx+rows, len(filtered)-1)
+				}
 			}
 			continue
 		case "\x1b[D", "\x1bOD":
-			if len(filtered) > 0 && useTwoCols && selectedIdx >= rows {
-				selectedIdx -= rows
+			if len(filtered) > 0 {
+				if !useTwoCols && filtered[selectedIdx].CanStep() {
+					if err := filtered[selectedIdx].StepOption(-1); err != nil {
+						return err
+					}
+					comp.Invalidate()
+				} else if useTwoCols && selectedIdx >= rows {
+					selectedIdx -= rows
+				}
 			}
 			continue
 		case "\x03", "\x04":
@@ -377,45 +605,21 @@ func RunSettingsMenuLoop(rlInput io.Reader, rlOutput io.Writer, theme style.UITh
 		case " ":
 			if searchQuery == "" && len(filtered) > 0 && selectedIdx >= 0 && selectedIdx < len(filtered) {
 				item := filtered[selectedIdx]
-				if item.IsBool {
-					if err := item.toggle(); err != nil {
+				if item.CanStep() {
+					if err := item.StepOption(1); err != nil {
 						return err
 					}
-					if item.OnAction != nil || item.OnToggle != nil {
-						comp.Invalidate()
-					}
+					comp.Invalidate()
 					continue
 				}
 			}
 		case "\r", "\n":
 			if len(filtered) > 0 && selectedIdx >= 0 && selectedIdx < len(filtered) {
 				item := filtered[selectedIdx]
-				if item.IsBool || item.OnToggle != nil || item.OnAction != nil {
-					if err := item.toggle(); err != nil {
-						return err
-					}
-					if item.OnAction != nil || item.OnToggle != nil {
-						comp.Invalidate()
-					}
-				} else if item.OnEdit != nil {
-					initial := item.Value()
-					if item.EditValue != nil {
-						initial = item.EditValue()
-					}
-					fieldTitle := "Edit " + strings.TrimSpace(item.Name)
-					var err error
-					if item.SecretMask != nil {
-						_, err = ReadMenuMaskedField(sr, sigChan, rlOutput, theme, fieldTitle, item.Description, "Value", initial, item.SecretMask, item.OnEdit)
-					} else if item.Secret {
-						_, err = ReadMenuSecretField(sr, sigChan, rlOutput, theme, fieldTitle, item.Description, "Value", initial, item.OnEdit)
-					} else {
-						_, err = ReadMenuField(sr, sigChan, rlOutput, theme, fieldTitle, item.Description, "Value", initial, item.OnEdit)
-					}
-					comp.Invalidate()
-					if err != nil && !errors.Is(err, ErrSelectionCancelled) {
-						return err
-					}
+				if _, _, err := item.activate(sr, sigChan, rlOutput, theme); err != nil {
+					return err
 				}
+				comp.Invalidate()
 			}
 			continue
 		case "\x1b":
@@ -451,10 +655,15 @@ func RunSettingsMenuLoop(rlInput io.Reader, rlOutput io.Writer, theme style.UITh
 var ErrSelectionCancelled = errors.New("selection cancelled")
 
 func RunInteractiveSelect(sr *SessionReader, signals chan os.Signal, output io.Writer, title string, items []string, theme style.UITheme) (int, error) {
+	return RunInteractiveSelectWithDefault(sr, signals, output, title, items, 0, theme)
+}
+
+func RunInteractiveSelectWithDefault(sr *SessionReader, signals chan os.Signal, output io.Writer, title string, items []string, initialIndex int, theme style.UITheme) (int, error) {
 	if len(items) == 0 {
 		return -1, fmt.Errorf("no items to select")
 	}
-	selected, query := 0, ""
+	selected := max(0, min(initialIndex, len(items)-1))
+	query := ""
 	comp := screen.NewCompositor(80, 24)
 	for {
 		var indexes []int
@@ -566,7 +775,7 @@ func RunInteractiveSelect(sr *SessionReader, signals chan os.Signal, output io.W
 		} else {
 			rows = append(rows, "")
 		}
-		rows = append(rows, mutedStyle.Render(style.TruncateCells("  ↑/↓ move · PgUp/PgDn page · Enter select · Esc back", availW)))
+		rows = append(rows, mutedStyle.Render(style.TruncateCells("  ↑↓ move · Enter/click select · Type filter · Esc back", availW)))
 		if err := FlushMenuScreen(comp, output, width, height, rows, screen.FlushOptions{}); err != nil {
 			return -1, err
 		}
@@ -586,6 +795,20 @@ func RunInteractiveSelect(sr *SessionReader, signals chan os.Signal, output io.W
 			if len(indexes) > 0 {
 				selected = min(len(indexes)-1, max(0, selected+wheel))
 			}
+			continue
+		}
+		if _, clickY, ok := MouseLeftClick(key); ok {
+			// Option rows start on 1-based row 4 (after header, search, divider).
+			if len(indexes) > 0 && clickY >= 4 && clickY < 4+(end-start) {
+				clicked := start + (clickY - 4)
+				if clicked == selected {
+					return indexes[selected], nil
+				}
+				selected = clicked
+			}
+			continue
+		}
+		if _, _, _, _, isMouse := ParseMouseEvent(key); isMouse {
 			continue
 		}
 		switch string(key) {

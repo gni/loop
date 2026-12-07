@@ -166,7 +166,7 @@ func (sr *StreamRenderer) InvalidateTrackedRows() {
 		if v.name == "edit" {
 			return sr.liveCollapse || v.editDiff == ""
 		}
-		return sr.liveCollapse && v.name == "write"
+		return sr.liveCollapse && v.name != "bash" && v.name != "todo" && (v.name == "write" || v.receivedBytes > 0)
 	}
 	// Only the last unfinished compact call can still be updated. Its
 	// heading and progress row are the final two rows of the replay.

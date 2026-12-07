@@ -35,6 +35,9 @@ func (cfg *Config) ValidateSettings() error {
 	if err := cfg.Nostop.Validate(); err != nil {
 		return err
 	}
+	if err := cfg.Crypt.validate(); err != nil {
+		return err
+	}
 	value := reflect.ValueOf(cfg).Elem()
 	for _, setting := range settingsSchema {
 		if setting.key == "recap_interval" {

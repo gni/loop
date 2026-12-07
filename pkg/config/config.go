@@ -155,6 +155,7 @@ type ResourceConfig struct {
 	MCPServers           map[string]MCPServerConfig `json:"mcp_servers,omitempty"`
 	MCP                  bool                       `json:"mcp"`
 	DebugLogFile         string                     `json:"debug_log_file,omitempty"`
+	DebugLogPayloads     bool                       `json:"debug_log_payloads"`
 	PromptsFile          string                     `json:"prompts_file,omitempty"`
 }
 
@@ -168,6 +169,7 @@ type Config struct {
 
 	Nostop NostopConfig  `json:"nostop"`
 	Limits limits.Limits `json:"limits"`
+	Crypt  CryptConfig   `json:"crypt"`
 
 	Sources          map[string]string `json:"-"`
 	ProjectPath      string            `json:"-"`

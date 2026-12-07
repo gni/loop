@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -245,10 +246,27 @@ func (s *nativeStreamState) emitToolCallDelta(index int, delta string) {
 	emitChunkObserved(s.streamCtx, s.chunks, StreamChunk{Type: "tool_call", Content: delta, ToolCallIndex: index}, s.observer)
 }
 
-func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []db.Message, tools []tool.Tool, chunks chan<- StreamChunk) (*db.Message, error) {
+func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []db.Message, tools []tool.Tool, chunks chan<- StreamChunk) (retMsg *db.Message, retErr error) {
 	if p == nil || p.Config == nil {
 		return nil, fmt.Errorf("provider config is nil")
 	}
+	requestStarted := time.Now()
+	var wireID int
+	var wireStatus int
+	var wireErrBody string
+	defer func() {
+		if wireID > 0 && p.OnWireResponse != nil {
+			status, errBody := wireStatus, wireErrBody
+			if status == 0 && retErr != nil {
+				var statusErr *transport.StatusError
+				if errors.As(retErr, &statusErr) {
+					status = statusErr.Code
+					errBody = statusErr.Body
+				}
+			}
+			p.OnWireResponse(wireID, status, time.Since(requestStarted), retErr, errBody, retMsg)
+		}
+	}()
 	api := p.api()
 	proto, err := nativeProtocolFor(api)
 	if err != nil {
@@ -305,6 +323,17 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 			transport.ApplyProviderHeaders(request.Header, profile.Headers)
 		}
 		transport.ApplyProviderAuthHeaders(request.Header, api, p.requestKey(streamCtx))
+		if wireID == 0 && p.OnWireRequest != nil {
+			wireID = p.OnWireRequest(WireExchange{
+				Timestamp: time.Now(),
+				API:       api,
+				Model:     p.Config.Model,
+				Method:    "POST",
+				URL:       transport.RedactURL(endpoint),
+				Headers:   redactWireHeaders(request.Header),
+				Body:      body,
+			})
+		}
 		return request, nil
 	})
 	if err != nil {
@@ -313,6 +342,7 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 		}
 		return nil, err
 	}
+	wireStatus = response.StatusCode
 	markStreamActive()
 	defer response.Body.Close()
 

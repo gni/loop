@@ -377,13 +377,27 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 		// Consume redraw requests on the foreground renderer so committed
 		// history and the current inference form one consistent frame.
 		a.OnStreamProgress = func() bool {
-			if ui.GetUI().IsInModal() || a.LiveSettings().NativeScroll {
+			if ui.GetUI().IsInModal() {
 				return false
 			}
 			collapseReplay := kiReader.ApplyPendingCollapse()
 			themeReplay := kiReader.ConsumePendingThemeRefresh()
+			if a.LiveSettings().NativeScroll {
+				if !collapseReplay && !themeReplay {
+					return false
+				}
+				ui.RedrawScreen(os.Stderr, a, kiReader)
+				turnRedrawn = true
+				return true
+			}
 			if collapseReplay || themeReplay {
 				chatHistory.RepaintTurns()
+				liveNow := a.LiveSettings()
+				activeTheme := style.ResolveConfiguredTheme(liveNow.Theme, liveNow.SyntaxTheme)
+				ui.GetUI().StateMu.Lock()
+				ui.GetUI().LastStatusBarText = ""
+				ui.GetUI().StateMu.Unlock()
+				ui.DrawStatusBar(os.Stderr, activeTheme)
 			} else if !chatHistory.RepaintPendingTurn() {
 				return false
 			}

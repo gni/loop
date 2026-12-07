@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"loop/pkg/config"
+	"loop/pkg/crypt"
 	"loop/pkg/storage"
 	transporthttp "loop/pkg/transport/http"
 )
@@ -144,12 +145,17 @@ func (s *Store) read() (map[string]Credential, error) {
 	if statErr != nil {
 		return nil, statErr
 	}
-	if info.Size() > 1<<20 {
-		return nil, fmt.Errorf("credential file exceeds 1 MiB")
+	const maxReadBytes = 4 << 20
+	if info.Size() > maxReadBytes {
+		return nil, fmt.Errorf("credential file exceeds 4 MiB")
 	}
-	data, err := storage.ReadFile(s.path, 1<<20)
+	data, err := storage.ReadFile(s.path, maxReadBytes)
 	if err != nil {
 		return nil, err
+	}
+	data, _, err = crypt.UnsealIfEnvelope(filepath.Dir(s.path), "file:auth.json", data)
+	if err != nil {
+		return nil, fmt.Errorf("read credentials: %w", err)
 	}
 	if len(data) > 1<<20 {
 		return nil, fmt.Errorf("credential file exceeds 1 MiB")
@@ -234,6 +240,10 @@ func (s *Store) write(credentials map[string]Credential) error {
 	}
 	if len(data) > 1<<20 {
 		return fmt.Errorf("credential file exceeds 1 MiB")
+	}
+	data, _, err = crypt.SealIfActive(filepath.Dir(s.path), "file:auth.json", data)
+	if err != nil {
+		return fmt.Errorf("seal credentials: %w", err)
 	}
 	if err := config.WritePrivateFile(s.path, data); err != nil {
 		s.cached = false

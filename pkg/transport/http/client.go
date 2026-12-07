@@ -111,7 +111,10 @@ func (c *ResilientClient) DoWithRetry(ctx context.Context, createReq func() (*ht
 			return nil, err
 		}
 		if err := retry.Claim(ctx); err != nil {
-			return nil, errors.Join(lastErr, err)
+			if lastErr != nil {
+				return nil, fmt.Errorf("%w (%w)", lastErr, err)
+			}
+			return nil, err
 		}
 		if attempt > 0 {
 			multiplier := time.Duration(1 << min(attempt-1, 10))
@@ -147,7 +150,10 @@ func (c *ResilientClient) DoWithRetry(ctx context.Context, createReq func() (*ht
 			if req.Body != nil {
 				_ = req.Body.Close()
 			}
-			return nil, errors.Join(lastErr, err)
+			if lastErr != nil {
+				return nil, fmt.Errorf("%w (%w)", lastErr, err)
+			}
+			return nil, err
 		}
 		if c.config.OnAttempt != nil {
 			c.config.OnAttempt(attempt)

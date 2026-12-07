@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"fmt"
 
+	"loop/pkg/crypt"
 	"loop/pkg/storage"
 )
 
@@ -46,6 +47,13 @@ func GetTLSConfig(cfg *Config) (*tls.Config, error) {
 			return nil, fmt.Errorf("ca_file contains no valid certificates")
 		}
 		next.RootCAs = roots
+	}
+	if cfg.Crypt.Enabled {
+		suite, err := crypt.ParseSuite(cfg.Crypt.Suite)
+		if err != nil {
+			return nil, fmt.Errorf("invalid crypt.suite: %w", err)
+		}
+		crypt.ConfigureTLS(next, suite, cfg.Crypt.StrictTLS)
 	}
 	return next, nil
 }

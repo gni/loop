@@ -93,8 +93,15 @@ func (a *Agent) compatibleProvider(cfg *config.Config, previous *OpenAICompatibl
 	if client == nil && previous != nil && previous.HTTPClient != nil {
 		client = previous.HTTPClient
 	}
-	next := &OpenAICompatibleProvider{Config: cfg, HTTPClient: client, ChunkDropObserver: a.recordDroppedChunk,
-		ResolveCredential: func(ctx context.Context) (string, error) { return a.resolveCredentialForConfig(ctx, cfg) }}
+	next := &OpenAICompatibleProvider{
+		Config:            cfg,
+		HTTPClient:        client,
+		ChunkDropObserver: a.recordDroppedChunk,
+		ResolveCredential: func(ctx context.Context) (string, error) { return a.resolveCredentialForConfig(ctx, cfg) },
+		SessionModels:     a.SessionModels,
+		OnWireRequest:     a.BeginWireExchange,
+		OnWireResponse:    a.FinishWireExchange,
+	}
 	if sameInferenceTarget(previous, next) {
 		copyProviderCapabilities(next, previous)
 	}

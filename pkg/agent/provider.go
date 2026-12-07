@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -16,12 +17,14 @@ import (
 	"loop/pkg/buildinfo"
 	"loop/pkg/config"
 	"loop/pkg/db"
+	"loop/pkg/domain/model"
 	transporthttp "loop/pkg/transport/http"
 	transportllm "loop/pkg/transport/llm"
 )
 
 type OpenAICompatibleProvider struct {
 	ResolveCredential          func(context.Context) (string, error)
+	SessionModels              func() []model.Model
 	Config                     *config.Config
 	HTTPClient                 *http.Client
 	ThinkingSupported          bool
@@ -42,6 +45,8 @@ type OpenAICompatibleProvider struct {
 	contextBudgetMu   sync.RWMutex
 	contextBudget     *ContextBudget
 	ChunkDropObserver ChunkDropObserver
+	OnWireRequest     func(WireExchange) int
+	OnWireResponse    func(id int, statusCode int, duration time.Duration, err error, errorBody string, msg *db.Message)
 	// PostFinishGrace bounds how long a stream waits for trailing usage chunks
 	// or [DONE] after finish_reason has already arrived. Defaults to 5s.
 	PostFinishGrace time.Duration
@@ -312,6 +317,22 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	}
 
 	requestStarted := time.Now()
+	var wireID int
+	var wireStatus int
+	var wireErrBody string
+	defer func() {
+		if wireID > 0 && p.OnWireResponse != nil {
+			status, errBody := wireStatus, wireErrBody
+			if status == 0 && runErr != nil {
+				var statusErr *transporthttp.StatusError
+				if errors.As(runErr, &statusErr) {
+					status = statusErr.Code
+					errBody = statusErr.Body
+				}
+			}
+			p.OnWireResponse(wireID, status, time.Since(requestStarted), runErr, errBody, result)
+		}
+	}()
 	timeoutDuration, activeIdleTimeout := p.streamTimeouts(len(tools) > 0)
 
 	streamCtx, kickTimer, markStreamActive, timedOut, stopWatchdog := startStreamWatchdogWithActiveIdle(ctx, timeoutDuration, activeIdleTimeout)
@@ -363,6 +384,17 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 			transporthttp.ApplyProviderHeaders(req.Header, profile.Headers)
 		}
 		transporthttp.ApplyProviderAuthHeaders(req.Header, "chat-completions", p.requestKey(streamCtx))
+		if wireID == 0 && p.OnWireRequest != nil {
+			wireID = p.OnWireRequest(WireExchange{
+				Timestamp: time.Now(),
+				API:       "chat-completions",
+				Model:     p.Config.Model,
+				Method:    "POST",
+				URL:       transporthttp.RedactURL(url),
+				Headers:   redactWireHeaders(req.Header),
+				Body:      jsonData,
+			})
+		}
 		return req, nil
 	})
 	if err != nil {
@@ -371,6 +403,7 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 		}
 		return nil, err
 	}
+	wireStatus = resp.StatusCode
 	markStreamActive()
 	defer resp.Body.Close()
 

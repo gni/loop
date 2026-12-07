@@ -152,12 +152,14 @@ func handleActiveTurnSlashCommand(
 
 	case "/config", "/set":
 		if cmd == "/config" && len(parts) == 1 {
-			openActiveTurnConfigModal(kiReader, showNotice, false)
+			openActiveTurnConfigModal(kiReader, showNotice, "general")
 			return true
 		}
-		if cmd == "/config" && len(parts) == 2 && strings.EqualFold(parts[1], "limits") {
-			openActiveTurnConfigModal(kiReader, showNotice, true)
-			return true
+		if cmd == "/config" && len(parts) == 2 {
+			if resolved, ok := isettings.ResolveConfigCategory(parts[1]); ok {
+				openActiveTurnConfigModal(kiReader, showNotice, resolved)
+				return true
+			}
 		}
 		if cmd == "/config" && len(parts) >= 2 && strings.EqualFold(parts[1], "show") {
 			// Queue /config show [limits] so it prints cleanly into the transcript after the turn.
@@ -235,7 +237,7 @@ func refreshActiveTurnChrome(kiReader *interceptor.KeyInterceptorReader) {
 	kiReader.RedrawTypeAhead()
 }
 
-func openActiveTurnConfigModal(kiReader *interceptor.KeyInterceptorReader, showNotice func(string), limitsOnly bool) {
+func openActiveTurnConfigModal(kiReader *interceptor.KeyInterceptorReader, showNotice func(string), section string) {
 	if kiReader == nil || kiReader.Agent == nil {
 		return
 	}
@@ -271,13 +273,7 @@ func openActiveTurnConfigModal(kiReader *interceptor.KeyInterceptorReader, showN
 		ui.TerminalMu.Unlock()
 
 		input, output, cleanup := interactive.GetInteractiveIO(kiReader)
-		var next *config.Config
-		var runErr error
-		if limitsOnly {
-			next, runErr = isettings.RunInteractiveLimitsConfig(cfg, activeTheme, input, output)
-		} else {
-			next, runErr = isettings.RunInteractiveConfig(cfg, activeTheme, input, output)
-		}
+		next, runErr := isettings.RunInteractiveConfigCategory(cfg, activeTheme, input, output, section)
 		cleanup()
 
 		ui.TerminalMu.Lock()

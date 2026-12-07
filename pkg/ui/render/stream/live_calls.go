@@ -46,12 +46,22 @@ type liveCallView struct {
 	failed           bool
 }
 
-// SetLiveCollapse changes the presentation of subsequent tool chunks without
-// restarting the stream or changing the arguments sent to the executor.
+// SetLiveCollapse changes the presentation of subsequent tool and reasoning
+// chunks without restarting the stream or changing tool arguments.
 func (sr *StreamRenderer) SetLiveCollapse(collapsed bool) {
 	sr.mu.Lock()
+	defer sr.mu.Unlock()
+	if sr.liveCollapse == collapsed {
+		return
+	}
 	sr.liveCollapse = collapsed
-	sr.mu.Unlock()
+	if sr.inThinking && !collapsed && sr.reasoningCollapsed {
+		sr.reasoningCollapsed = false
+		sr.reasoningSummaryLine = -1
+		if sr.markdownEnabled {
+			sr.rehydrateLiveThinkingLocked()
+		}
+	}
 }
 
 // IsLiveCollapsed reports whether live tool previews are currently collapsed.
@@ -210,7 +220,7 @@ func (sr *StreamRenderer) ShowLiveToolContent(index int, name, path, delta strin
 	if name == "edit" && view.diffRendered {
 		return
 	}
-	if (sr.liveCollapse && name == "write") || name == "edit" {
+	if (sr.liveCollapse && name != "bash" && name != "todo" && (name == "write" || delta != "" || view.compactLine != -1)) || name == "edit" {
 		// Keep only a bounded excerpt for the compact progress row.
 		// Edit always uses this single-line live stream while receiving
 		// arguments (both collapsed and uncollapsed), then replaces it with
@@ -250,11 +260,36 @@ func (sr *StreamRenderer) ShowLiveToolContent(index int, name, path, delta strin
 		view.endsWithNewline = strings.HasSuffix(delta, "\n")
 	} else if name == "bash" {
 		sr.writeLiveBashLocked(view, delta)
+	} else if name == "create_subagent" || strings.HasPrefix(name, "subagent__") {
+		sr.writeLiveIndentedMutedLocked(view, delta)
 	} else {
 		fmt.Fprint(sr.w, delta)
 		view.endsWithNewline = strings.HasSuffix(delta, "\n")
 	}
 	view.bytes += len(delta)
+}
+
+func (sr *StreamRenderer) writeLiveIndentedMutedLocked(view *liveCallView, delta string) {
+	delta = strings.ReplaceAll(delta, "\r\n", "\n")
+	delta = strings.ReplaceAll(delta, "\r", "\n")
+	muted := style.NewStyle().Foreground(sr.theme.TextMuted)
+	for delta != "" {
+		if view.endsWithNewline {
+			fmt.Fprint(sr.w, "  ")
+			view.endsWithNewline = false
+		}
+		idx := strings.IndexByte(delta, '\n')
+		if idx < 0 {
+			fmt.Fprint(sr.w, muted.Render(delta))
+			return
+		}
+		if idx > 0 {
+			fmt.Fprint(sr.w, muted.Render(delta[:idx]))
+		}
+		fmt.Fprint(sr.w, "\n")
+		view.endsWithNewline = true
+		delta = delta[idx+1:]
+	}
 }
 
 // showCollapsedLiveCallLocked updates a single compact progress row instead of
@@ -267,7 +302,7 @@ func (sr *StreamRenderer) showCollapsedLiveCallLocked(index int, view *liveCallV
 	}
 	clean = render.TailCells(clean, maxExcerpt)
 	label := fmt.Sprintf("↳ receiving %s #%d (%d bytes)", view.name, index+1, view.receivedBytes)
-	if clean != "" && maxExcerpt > 0 && (view.name == "write" || view.name == "edit") {
+	if clean != "" && maxExcerpt > 0 {
 		label = fmt.Sprintf("↳ receiving %s #%d: %s", view.name, index+1, clean)
 	}
 	line := style.NewStyle().Foreground(sr.theme.TextMuted).Render(label)

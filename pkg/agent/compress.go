@@ -320,16 +320,99 @@ func (a *Agent) CompressHistoryWithOutcome(
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, a.formatNotice("[system: context usage threshold reached. compressing older conversation history...]", "info", theme))
 
-	runSummaryAttempt := func() (*db.Message, error) {
-		dummyChan := make(chan StreamChunk, 100)
+	streamToTerminal := w != nil && w != io.Discard
+	mutedStyle := style.NewStyle().Foreground(theme.TextMuted)
+	thinkStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
+	showThinking := a != nil && a.ShouldShowThinking()
+	rawW := UnwrapWriter(w)
+
+	streamedText := false
+	runSummaryAttempt := func(attempt int) (*db.Message, error) {
+		if streamToTerminal && attempt > 0 {
+			fmt.Fprintln(w, a.formatNotice("  [retrying compression summary...]", "muted", theme))
+		}
+		chunkChan := make(chan StreamChunk, 100)
 		drained := make(chan struct{})
-		go func() {
-			for range dummyChan {
+		attemptStreamed := false
+		atLineStart := true
+		inThinking := false
+		var streamChars int
+		var genStart, lastDraw time.Time
+
+		writeSanitized := func(raw string, st style.Style) {
+			clean := sanitizeStreamDelta(raw)
+			if clean == "" {
+				return
 			}
-			close(drained)
+			for clean != "" {
+				if atLineStart {
+					fmt.Fprint(w, "  ")
+					atLineStart = false
+				}
+				idx := strings.IndexByte(clean, '\n')
+				if idx < 0 {
+					fmt.Fprint(w, st.Render(clean))
+					return
+				}
+				if idx > 0 {
+					fmt.Fprint(w, st.Render(clean[:idx]))
+				}
+				fmt.Fprint(w, "\n")
+				atLineStart = true
+				clean = clean[idx+1:]
+			}
+		}
+
+		go func() {
+			defer close(drained)
+			for chunk := range chunkChan {
+				if chunk.Content == "" {
+					continue
+				}
+				if genStart.IsZero() {
+					genStart = time.Now()
+					lastDraw = genStart
+				}
+				streamChars += len(chunk.Content)
+				if streamToTerminal {
+					switch chunk.Type {
+					case "reasoning":
+						if showThinking {
+							if !inThinking && !attemptStreamed {
+								inThinking = true
+							}
+							if inThinking {
+								writeSanitized(chunk.Content, thinkStyle)
+							}
+						}
+					case "text":
+						if inThinking {
+							if !atLineStart {
+								fmt.Fprint(w, "\n")
+								atLineStart = true
+							}
+							inThinking = false
+						}
+						writeSanitized(chunk.Content, mutedStyle)
+						attemptStreamed = true
+					}
+				}
+				if streamToTerminal && a != nil && a.UI != nil {
+					if now := time.Now(); now.Sub(lastDraw) >= 100*time.Millisecond {
+						live := a.LiveSettings()
+						toks := DisplayTokensFromChars(streamChars)
+						a.UI.UpdateStatus(live.Model, -1, -1, toks, CompactionLimit(a.GetEffectiveContextLimit(0)), true, CalcStreamTPS(toks, genStart, now), a.CountActiveTasks(), live.ShowTokens)
+						a.UI.DrawStatusBar(rawW, theme)
+						lastDraw = now
+					}
+				}
+			}
+			if streamToTerminal && !atLineStart {
+				fmt.Fprint(w, "\n")
+			}
 		}()
-		msg, _, _, callErr := a.StreamChatCompletionsIsolated(run.WithoutTaskInstructions(ctx), summaryMsgs, []string{}, dummyChan)
-		close(dummyChan)
+		msg, _, _, callErr := a.StreamChatCompletionsIsolated(run.WithoutTaskInstructions(ctx), summaryMsgs, []string{}, chunkChan)
+		close(chunkChan)
 		select {
 		case <-drained:
 		case <-time.After(2 * time.Second):
@@ -337,13 +420,16 @@ func (a *Agent) CompressHistoryWithOutcome(
 		if callErr == nil && (!hasUsableAssistantResponse(msg) || strings.TrimSpace(msg.Content) == "" || len(msg.ToolCalls) > 0) {
 			callErr = ErrEmptyResponse
 		}
+		if callErr == nil && attemptStreamed {
+			streamedText = true
+		}
 		return msg, callErr
 	}
 
-	summaryAssistantMsg, err := runSummaryAttempt()
+	summaryAssistantMsg, err := runSummaryAttempt(0)
 	if err != nil && ctx.Err() == nil {
 		// Retry once on transient/empty summarizer failure before giving up.
-		summaryAssistantMsg, err = runSummaryAttempt()
+		summaryAssistantMsg, err = runSummaryAttempt(1)
 	}
 	if err != nil {
 		compressionErr = err
@@ -428,10 +514,44 @@ func (a *Agent) CompressHistoryWithOutcome(
 	fmt.Fprintf(w, "  %d older messages condensed into 1 summary; %d recent messages retained.\n", len(toCompress), len(keptMessages))
 	fmt.Fprintf(w, "  Saved context summary: %d bytes.\n", len(summaryMsg.Content))
 	fmt.Fprintf(w, "  File references retained: %d read, %d modified.\n", len(readFiles), len(modifiedFiles))
-	fmt.Fprintln(w, "  Summary carried into the next agent turn:")
-	fmt.Fprintln(w, CompressionSummaryPreview(summaryMsg.Content))
+	if !streamedText {
+		fmt.Fprintln(w, "  Summary carried into the next agent turn:")
+		fmt.Fprintln(w, CompressionSummaryPreview(summaryMsg.Content))
+	}
 	fmt.Fprintln(w)
 	return
+}
+
+func sanitizeStreamDelta(input string) string {
+	input = strings.ToValidUTF8(input, "")
+	var out strings.Builder
+	out.Grow(len(input))
+	for i := 0; i < len(input); {
+		switch input[i] {
+		case '\r':
+			if i+1 < len(input) && input[i+1] == '\n' {
+				i++
+			}
+			out.WriteByte('\n')
+			i++
+		case '\n':
+			out.WriteByte('\n')
+			i++
+		case '\t':
+			out.WriteString("    ")
+			i++
+		case '\x1b':
+			i = style.SkipAnsiEscape(input, i)
+		default:
+			if input[i] < 0x20 || input[i] == 0x7f {
+				i++
+				continue
+			}
+			out.WriteByte(input[i])
+			i++
+		}
+	}
+	return out.String()
 }
 
 func markCompactionBoundary(messages []db.Message, summaryUsage *message.Usage) {

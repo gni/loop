@@ -330,7 +330,11 @@ func (r *HistoryReader) previous(chunk bool) ([]message.Message, error) {
 			return nil, fmt.Errorf("read session history: %w", err)
 		}
 		var entry session.Record
-		if err := json.Unmarshal(data, &entry); err != nil {
+		sessionsDir := ""
+		if r.store != nil && r.store.core != nil {
+			sessionsDir = r.store.core.dir
+		}
+		if err := decodeSessionRecord(sessionsDir, data, &entry); err != nil {
 			return nil, fmt.Errorf("decode session history: %w", err)
 		}
 		if span.context {

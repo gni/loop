@@ -266,7 +266,7 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 			t.stateMu.Unlock()
 		}
 		observed.Outcome, observed.TaskID = evidence.Started, id
-		return domaintool.RuntimeMessagef("task_spawned", "Task spawned in background with ID: %s (command: %s). Monitor output with /status (or 'get_task_status') or stop with /stop (or 'stop_task'). Toggle live stream via Ctrl+O.", id, bgCmd), nil
+		return domaintool.RuntimeMessagef("task_spawned", "Task spawned in background with ID: %s (command: %s). Monitor output with /status (or 'get_task_status'), stream live output with /task stream %s, or stop with /stop (or 'stop_task').", id, bgCmd, id), nil
 	}
 
 	maxTimeout := shellTimeout(ctx)

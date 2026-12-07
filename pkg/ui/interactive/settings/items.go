@@ -136,7 +136,8 @@ func buildConfigSettingItems(cloned *config.Config) []*interactive.SettingItem {
 		stringConfigItem("prompts_file", "prompts file", "User-editable prompt catalog layered over embedded defaults (empty uses ~/.loop/prompts.json)", &cloned.PromptsFile),
 		stringConfigItem("before_tool_hook", "before tool hook", "Shell command script invoked prior to running tool commands", &cloned.BeforeToolHook),
 		stringConfigItem("after_tool_hook", "after tool hook", "Shell command script invoked upon successful tool execution", &cloned.AfterToolHook),
-		stringConfigItem("debug_log_file", "debug log file", "Destination file path recording diagnostic agent trace payloads", &cloned.DebugLogFile),
+		stringConfigItem("debug_log_file", "debug log file", "Destination file path for debug execution logs (metadata-only unless debug_log_payloads is enabled)", &cloned.DebugLogFile),
+		boolConfigItem("debug_log_payloads", "debug log payloads", "Record exact API wire JSON requests (auth redacted), LLM responses, and tool payloads in debug_log_file", cloned),
 		stringConfigItem("cert_file", "cert file", "Client mTLS x509 certificate file path", &cloned.CertFile),
 		stringConfigItem("key_file", "key file", "Client mTLS private key file path", &cloned.KeyFile),
 		stringConfigItem("ca_file", "ca file", "Custom Certificate Authority bundle file path", &cloned.CAFile),
@@ -195,6 +196,55 @@ func BuildLimitSettingItems(cloned *config.Config, withPrefix bool) []*interacti
 	return items
 }
 
+// BuildCryptSettingItems builds interactive menu entries for every field in Config.Crypt.
+func BuildCryptSettingItems(cloned *config.Config, withPrefix bool) []*interactive.SettingItem {
+	specs := config.CryptSettingSpecs()
+	items := make([]*interactive.SettingItem, 0, len(specs))
+	for _, spec := range specs {
+		key := spec.Key
+		name := spec.Name
+		if withPrefix {
+			name = "crypt: " + name
+		}
+		if spec.Kind == "bool" {
+			items = append(items, &interactive.SettingItem{
+				ID:          key,
+				Name:        name,
+				Description: spec.Description,
+				IsBool:      true,
+				Value: func() string {
+					v, _ := cloned.CryptSettingValue(key)
+					return v
+				},
+				OnEdit: func(newVal string) error {
+					return cloned.SetCryptValue(key, newVal)
+				},
+			})
+			continue
+		}
+		options := append([]string(nil), spec.Options...)
+		valFn := func() string {
+			v, _ := cloned.CryptSettingValue(key)
+			return v
+		}
+		items = append(items, &interactive.SettingItem{
+			ID:          key,
+			Name:        name,
+			Category:    "Security",
+			Description: spec.Description,
+			Options:     options,
+			Value:       valFn,
+			OnEdit: func(newVal string) error {
+				if strings.TrimSpace(newVal) == "" {
+					return nil
+				}
+				return cloned.SetCryptValue(key, newVal)
+			},
+		})
+	}
+	return items
+}
+
 func matchOption(options []string, val string) (string, bool) {
 	for _, opt := range options {
 		if strings.EqualFold(opt, val) {
@@ -236,7 +286,14 @@ func intConfigItem(id, name, desc string, cfg *config.Config) *interactive.Setti
 
 func optionConfigItem(id, name, desc string, options []string, cfg *config.Config) *interactive.SettingItem {
 	value := func() string { current, _ := cfg.SettingValue(id); return current }
-	return &interactive.SettingItem{ID: id, Name: name, Description: desc, Options: options, Value: value, OnEdit: func(text string) error { return cfg.SetValue(id, text) }, OnAction: func() error { return cfg.SetValue(id, cycleOption(options, value())) }}
+	return &interactive.SettingItem{
+		ID:          id,
+		Name:        name,
+		Description: desc,
+		Options:     options,
+		Value:       value,
+		OnEdit:      func(text string) error { return cfg.SetValue(id, text) },
+	}
 }
 
 func selectConfigItem(id, name, desc string, getNames func() []string, target *string, label string) *interactive.SettingItem {

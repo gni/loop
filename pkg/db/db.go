@@ -328,7 +328,7 @@ func (s *JSONLStore) commitSessionRecordsLocked(ctx context.Context, sessionID s
 		}
 		record.ID = session.NewUUID()
 		record.Timestamp = nowTimestamp()
-		if err := writeJSONLine(f, record); err != nil {
+		if err := writeSessionLine(s.core.dir, f, record); err != nil {
 			return err
 		}
 		cached.count++

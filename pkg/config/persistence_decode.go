@@ -5,9 +5,16 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"loop/pkg/crypt"
 )
 
 func decodeMCPFile(data []byte, path string, cfg *Config) error {
+	var err error
+	data, _, err = crypt.UnsealIfEnvelope(filepath.Dir(path), "file:mcp.json", data)
+	if err != nil {
+		return fmt.Errorf("unseal %s: %w", path, err)
+	}
 	var servers map[string]MCPServerConfig
 	if err := json.Unmarshal(data, &servers); err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)
@@ -20,6 +27,11 @@ func decodeMCPFile(data []byte, path string, cfg *Config) error {
 }
 
 func decodeProvidersFile(data []byte, path string, cfg *Config) error {
+	var err error
+	data, _, err = crypt.UnsealIfEnvelope(filepath.Dir(path), "file:providers.json", data)
+	if err != nil {
+		return fmt.Errorf("unseal %s: %w", path, err)
+	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
 		return fmt.Errorf("parse %s: %w", path, err)

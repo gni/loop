@@ -130,11 +130,12 @@ func CanonicalSetting(key, value string) (string, string, error) {
 		"reasoning_badge": "show_reasoning_badge", "show_reasoning": "show_reasoning_badge", "collapse_badge": "show_collapse_badge", "show_collapse": "show_collapse_badge", "git_branch": "show_git_branch", "show_branch": "show_git_branch", "sticky_question": "show_sticky_question", "sticky_prompt": "show_sticky_question", "auto_badge": "show_auto_badge", "show_auto": "show_auto_badge", "hover": "hover_tooltips", "tooltips": "hover_tooltips", "native": "native_scroll", "native_scrollback": "native_scroll", "no_mouse": "native_scroll",
 		"auto_adapt": "auto_adapt_context", "direct": "direct_commands", "stream": "stream_writes", "stream_write": "stream_writes", "persistent_shell": "persistent_bash", "atomic_write": "atomic_writes", "file_guard_off": "disable_file_observation_guard", "skip": "skip_verify",
 		"fail_fast": "batch_fail_fast", "stop_on_batch_failure": "batch_fail_fast", "batch_lock": "batch_fail_fast",
+		"pqc": "crypt.enabled", "pqc_suite": "crypt.suite", "pqc_strict_tls": "crypt.strict_tls", "totp_algorithm": "crypt.totp_algorithm",
 		"url": "endpoint", "key": "api_key", "temp": "temperature", "reasoning": "reasoning_effort", "before_hook": "before_tool_hook", "after_hook": "after_tool_hook",
 		"page_size": "history_page_size", "history_chunk": "history_page_size", "history_lines": "history_page_size", "syntax": "syntax_theme",
 		"context_limit": "context_window_limit", "context": "context_window_limit", "min_context": "min_context_window", "compress_threshold": "compression_threshold", "compression_ratio": "compression_threshold",
 		"compaction_reserve": "limits.compaction_reserve_tokens", "reserve_tokens": "limits.compaction_reserve_tokens", "compaction_reserve_tokens": "limits.compaction_reserve_tokens", "max_tokens": "max_completion_tokens", "output_tokens": "max_completion_tokens", "max_steps": "max_reasoning_steps", "steps": "max_reasoning_steps",
-		"cert": "cert_file", "client_key": "key_file", "ca": "ca_file", "debug": "debug_log_file", "paste_lines": "max_paste_lines", "paste_threshold": "max_paste_lines", "paste_chars": "max_paste_chars", "llm_timeout": "timeout", "spill_limit": "max_tool_output_bytes", "guard_limit": "repeat_guard_limit",
+		"cert": "cert_file", "client_key": "key_file", "ca": "ca_file", "debug": "debug_log_file", "debug_payloads": "debug_log_payloads", "paste_lines": "max_paste_lines", "paste_threshold": "max_paste_lines", "paste_chars": "max_paste_chars", "llm_timeout": "timeout", "spill_limit": "max_tool_output_bytes", "guard_limit": "repeat_guard_limit",
 		"prompts": "prompts_file", "ask_user": "ask_user_mode", "disable_tools": "disabled_tools", "disable_tool": "disabled_tools",
 	}
 	if alias, ok := aliases[key]; ok {
@@ -166,6 +167,9 @@ func (cfg *Config) SetValue(key, value string) error {
 	}
 	if strings.HasPrefix(key, "limits.") {
 		return cfg.SetLimitValue(key, value)
+	}
+	if strings.HasPrefix(key, "crypt.") {
+		return cfg.SetCryptValue(key, value)
 	}
 	field, ok := settingField(key)
 	if !ok {
@@ -241,6 +245,9 @@ func (cfg *Config) SetValue(key, value string) error {
 	if key == "limits" {
 		cfg.Limits = limits.Resolve(cfg.Limits)
 	}
+	if key == "crypt" {
+		cfg.Crypt.normalize()
+	}
 	if key == "auto_approve" && cfg.AutoApprove {
 		cfg.GuidedMode = false
 	}
@@ -250,8 +257,12 @@ func (cfg *Config) SetValue(key, value string) error {
 
 // SettingValue returns an editable value. Callers must redact secrets for display.
 func (cfg *Config) SettingValue(key string) (string, error) {
-	if strings.HasPrefix(strings.ToLower(strings.TrimSpace(key)), "limits.") {
+	lower := strings.ToLower(strings.TrimSpace(key))
+	if strings.HasPrefix(lower, "limits.") {
 		return cfg.LimitSettingValue(key)
+	}
+	if strings.HasPrefix(lower, "crypt.") {
+		return cfg.CryptSettingValue(key)
 	}
 	field, ok := settingField(key)
 	if !ok {

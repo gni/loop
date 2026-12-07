@@ -190,7 +190,7 @@ func (s *JSONLStore) LatestForWorkspaceContext(ctx context.Context, workspace st
 				continue
 			}
 			var rec session.Record
-			if json.Unmarshal(line, &rec) == nil && rec.Type == "session" {
+			if decodeSessionRecord(dir, line, &rec) == nil && rec.Type == "session" {
 				sessionWorkspace = rec.Cwd
 			}
 			break

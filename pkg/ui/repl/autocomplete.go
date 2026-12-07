@@ -21,17 +21,20 @@ var baseAutocompleteCandidates = []string{
 	"/nostop", "/nostop setup", "/nostop eco ", "/nostop balanced ", "/nostop continuous ", "/nostop off", "/nostop status", "/loop",
 	"/guided", "/guided on", "/guided off", "/guided status", "/guided plan", "/guided approve",
 	"/plan", "/rollback", "/undo",
-	"/config ", "/config limits", "/config show", "/config show limits", "/config set ",
+	"/config ", "/config general", "/config appearance", "/config behavior", "/config context", "/config tools", "/config security", "/config crypt", "/config limits", "/config show", "/config show limits", "/config show crypt", "/config set ",
 	"/theme", "/theme create ", "/theme edit ", "/theme delete ", "/theme reload", "/theme path", "/theme next", "/theme prev", "/theme list",
 	"/clear", "/skills", "/skills load ",
 	"/resume", "/new", "/sessions",
 	"/session ", "/session list", "/session new", "/session load", "/session branch ", "/session clear",
 	"/help", "/commands", "/exit", "/quit", "/mcp",
+	"/debug", "/debug last", "/debug last meta", "/debug last messages", "/debug last tools", "/debug last raw", "/debug list", "/debug show ", "/debug save ", "/debug on", "/debug off", "/debug payloads on", "/debug payloads off",
+	"/crypt", "/crypt status", "/crypt auth", "/crypt seal", "/crypt lock", "/crypt totp qr", "/crypt totp verify ", "/crypt encrypt ", "/crypt decrypt ", "/crypt sign ", "/crypt verify ",
 	"/task ", "/task list", "/task view ", "/task stream ", "/task kill ", "/task remove ", "/task clear",
 	"/stop_task ", "/get_task_status ", "/task_list", "/task_clear",
 	"/kill ", "/stop", "/stop ", "/status", "/status ", "/taskstop ", "/tasks", "/ps",
 	"/toggle", "/collapse", "/expand",
 	"/provider ", "/provider list", "/provider add ", "/provider select ", "/provider model ", "/provider timeout ", "/provider remove ", "/p ",
+	"/model ", "/model find", "/model list", "/model clear", "/model set ",
 	"/templates", "/plugins", "/extensions", "/reload",
 	"/agent ", "/agent list", "/agent join ", "/agent spawn ",
 	"/agents ", "/agents list", "/agents join ", "/agents spawn ",
@@ -63,6 +66,11 @@ func firstMatchingPrefix(s string, prefixes ...string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// CompletePromptLine runs Tab completion for a prompt line at byte offset pos.
+func CompletePromptLine(line string, pos int, a *agent.Agent) (string, int, bool) {
+	return autoCompleteCallback(line, pos, '\t', a)
 }
 
 func autoCompleteCallback(line string, pos int, key rune, a *agent.Agent) (string, int, bool) {
@@ -117,22 +125,54 @@ func autoCompleteCallback(line string, pos int, key rune, a *agent.Agent) (strin
 
 		case strings.HasPrefix(prefixToPos, "/config "):
 			isSet := strings.HasPrefix(prefixToPos, "/config set ")
+			isShow := strings.HasPrefix(prefixToPos, "/config show ")
 			filterPrefix := strings.TrimPrefix(prefixToPos, "/config ")
+			categoryNames := []string{"general", "appearance", "behavior", "context", "tools", "security", "crypt", "limits"}
+			if isShow {
+				matches = matchPrefixWithSpace(categoryNames, strings.TrimPrefix(prefixToPos, "/config show "), nil)
+				break
+			}
 			var candidates []string
+			noSpace := map[string]bool{"show": true, "set": true}
 			if isSet {
 				filterPrefix = strings.TrimPrefix(prefixToPos, "/config set ")
 			} else {
 				candidates = append(candidates, "show", "set")
+				for _, cat := range categoryNames {
+					candidates = append(candidates, cat)
+					noSpace[cat] = true
+				}
 			}
 			candidates = append(candidates, configAutocompleteKeys...)
 			for _, c := range candidates {
 				if strings.HasPrefix(c, filterPrefix) {
-					if c != "show" && c != "set" {
+					if !noSpace[c] {
 						matches = append(matches, c+" ")
 					} else {
 						matches = append(matches, c)
 					}
 				}
+			}
+
+		case strings.HasPrefix(prefixToPos, "/model "):
+			filterPrefix := strings.TrimPrefix(prefixToPos, "/model ")
+			modelIDs := availableModelCandidates(a)
+			if subCmd, hasSub := firstMatchingPrefix(filterPrefix, "set ", "list ", "ls "); hasSub {
+				modelPrefix := strings.TrimPrefix(filterPrefix, subCmd)
+				matches = matchModelCandidates(modelIDs, modelPrefix)
+			} else if _, isFind := firstMatchingPrefix(filterPrefix, "find ", "discover "); isFind {
+				// Free-form filter argument for /model find [filter]; do not fall back to workspace paths.
+				return line, pos, false
+			} else {
+				matches = matchPrefixWithSpace(
+					[]string{"find", "list", "clear", "set"},
+					filterPrefix,
+					map[string]bool{"set": true},
+				)
+				matches = append(matches, matchModelCandidates(modelIDs, filterPrefix)...)
+			}
+			if len(matches) == 0 {
+				return line, pos, false
 			}
 
 		case strings.HasPrefix(prefixToPos, "/session "):
@@ -330,4 +370,48 @@ func completeWorkspacePaths(a *agent.Agent, rawPrefix, outputPrefix string) []st
 	}
 	sort.Strings(matches)
 	return matches
+}
+
+func availableModelCandidates(a *agent.Agent) []string {
+	if a == nil {
+		return nil
+	}
+	seen := make(map[string]bool)
+	var out []string
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	// Strictly opt-in: SessionModelIDs returns nil unless /model find was run.
+	for _, id := range a.SessionModelIDs() {
+		add(id)
+	}
+	a.LLMProviderMu.RLock()
+	if a.Config != nil && a.Config.Providers != nil {
+		if profile, ok := a.Config.Providers[a.Config.ActiveProvider]; ok {
+			for _, m := range profile.Models {
+				add(m.ID)
+			}
+		}
+	}
+	a.LLMProviderMu.RUnlock()
+	sort.Slice(out, func(i, j int) bool {
+		return strings.ToLower(out[i]) < strings.ToLower(out[j])
+	})
+	return out
+}
+
+func matchModelCandidates(candidates []string, prefix string) []string {
+	lowerPrefix := strings.ToLower(prefix)
+	var out []string
+	for _, id := range candidates {
+		if strings.HasPrefix(strings.ToLower(id), lowerPrefix) {
+			out = append(out, id)
+		}
+	}
+	return out
 }

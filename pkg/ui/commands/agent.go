@@ -245,8 +245,16 @@ func handleReloadCommand(a *agent.Agent, theme *style.UITheme, w io.Writer, kiRe
 		}
 	}
 	if a.ReloadResources != nil {
-		if err := a.ReloadResources(); err != nil {
-			fmt.Fprintf(w, "reload failed: %v\n", err)
+		var reloadErr error
+		activeTheme := style.GetTheme("plain")
+		if theme != nil {
+			activeTheme = *theme
+		}
+		runWithCommandSpinner(a, activeTheme, "reloading resources", func() {
+			reloadErr = a.ReloadResources()
+		})
+		if reloadErr != nil {
+			fmt.Fprintf(w, "reload failed: %v\n", reloadErr)
 		} else {
 			fmt.Fprintln(w, "reload ok")
 		}

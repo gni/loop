@@ -24,6 +24,7 @@ type turnLoader struct {
 	hasDots         bool
 	paused          bool
 	receivedContent bool
+	statusLabel     string
 	frameIndex      int
 	lastFeed        time.Time
 }
@@ -100,11 +101,11 @@ func (tl *turnLoader) run(ctx context.Context) {
 				tl.hasDots = true
 			}
 			frame := ""
-			waitingLabel := ""
+			waitingLabel := tl.statusLabel
 			if tl.hasDots {
 				frame = tl.currentFrame()
 				tl.frameIndex++
-				if tl.receivedContent && sinceFeed >= 1500*time.Millisecond {
+				if waitingLabel == "" && tl.receivedContent && sinceFeed >= 1500*time.Millisecond {
 					waitingLabel = "generating"
 				}
 			}
@@ -121,6 +122,7 @@ func (tl *turnLoader) PauseDots() {
 	}
 	tl.mu.Lock()
 	tl.hasDots = false
+	tl.statusLabel = ""
 	tl.lastFeed = time.Now()
 	tl.mu.Unlock()
 	tl.renderFrame("", "")
@@ -132,11 +134,25 @@ func (tl *turnLoader) ShowDots() {
 	}
 	tl.mu.Lock()
 	tl.hasDots = true
+	tl.statusLabel = ""
 	tl.lastFeed = time.Now()
 	frame := tl.currentFrame()
 	tl.frameIndex++
 	tl.mu.Unlock()
 	tl.renderFrame(frame, "")
+}
+
+// SetStatusLabel updates the live spinner label while streaming tool arguments
+// or waiting on deferred calls.
+func (tl *turnLoader) SetStatusLabel(label string) {
+	if tl == nil {
+		return
+	}
+	tl.mu.Lock()
+	tl.statusLabel = label
+	tl.receivedContent = true
+	tl.lastFeed = time.Now()
+	tl.mu.Unlock()
 }
 
 func (tl *turnLoader) Feed() {

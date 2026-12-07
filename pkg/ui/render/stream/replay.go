@@ -197,7 +197,7 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 				for _, line := range render.FormatEditDiffLines(call.editDiff, theme) {
 					fmt.Fprintln(w, line)
 				}
-			} else if !call.failed && ((collapsed && call.name == "write") || call.name == "edit") {
+			} else if !call.failed && ((collapsed && call.name != "bash" && call.name != "todo" && (call.name == "write" || call.bytes > 0)) || call.name == "edit") {
 				// Match the compact live progress format while receiving.
 				clean := safeLiveLabel(strings.Join(strings.Fields(call.content), " "))
 				maxExcerpt := 72
@@ -206,7 +206,7 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 				}
 				clean = render.TailCells(clean, maxExcerpt)
 				label := fmt.Sprintf("↳ receiving %s #%d (%d bytes)", call.name, call.index+1, call.bytes)
-				if (call.name == "write" || call.name == "edit") && clean != "" && maxExcerpt > 0 {
+				if clean != "" && maxExcerpt > 0 {
 					label = fmt.Sprintf("↳ receiving %s #%d: %s", call.name, call.index+1, clean)
 				}
 				if !call.completed {

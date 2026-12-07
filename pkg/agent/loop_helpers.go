@@ -233,17 +233,25 @@ func (a *Agent) consumeTurnChunks(
 // Semantic replays preserve incomplete lines; legacy renderers wait for a safe
 // boundary before their terminal-byte snapshot is used.
 func (a *Agent) refreshStreamPresentation(sr StreamRenderer) {
-	live := a.LiveSettings()
-	if view, ok := sr.(LiveCollapsePresenter); ok {
-		view.SetLiveCollapse(live.CollapseResults)
+	syncLive := func() {
+		live := a.LiveSettings()
+		if view, ok := sr.(LiveCollapsePresenter); ok {
+			view.SetLiveCollapse(live.CollapseResults)
+		}
+		if view, ok := sr.(LiveThemePresenter); ok {
+			view.SetTheme(style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme))
+		}
 	}
-	if view, ok := sr.(LiveThemePresenter); ok {
-		view.SetTheme(style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme))
-	}
+	syncLive()
 	if view, ok := sr.(ReplaySafety); ok && !view.SafeToReplay() {
 		return
 	}
 	if a.OnStreamProgress != nil && a.OnStreamProgress() {
+		// OnStreamProgress may apply queued Ctrl+O / navbar collapse or theme
+		// toggles and repaint the screen. Sync the updated live settings BEFORE
+		// invalidating tracked rows so InvalidateTrackedRows rehydrates live
+		// thinking/tool state for the new collapsed state rather than the old one.
+		syncLive()
 		if view, ok := sr.(TrackedRowInvalidator); ok {
 			view.InvalidateTrackedRows()
 		}

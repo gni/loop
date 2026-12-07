@@ -97,10 +97,10 @@ func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) er
 			return fmt.Errorf("load skills: %w", err)
 		}
 	}
-	logger := a.DebugLogger
+	logger := a.debugLogger()
 	loggerChanged := a.GetDebugLogPath() != ResolveDebugTarget(next.DebugLogFile)
 	if loggerChanged {
-		logger, err = openDebugLogger(next.DebugLogFile)
+		logger, err = openDebugLoggerWithOptions(next.DebugLogFile, next.DebugLogPayloads)
 		if err != nil {
 			return fmt.Errorf("open debug log: %w", err)
 		}
@@ -156,10 +156,15 @@ func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) er
 		a.SetSkillWarnings(skillWarnings)
 	}
 	if loggerChanged {
-		if a.DebugLogger != nil {
-			a.DebugLogger.Close()
-		}
+		a.stateMu.Lock()
+		oldLogger := a.DebugLogger
 		a.DebugLogger = logger
+		a.stateMu.Unlock()
+		if oldLogger != nil {
+			oldLogger.Close()
+		}
+	} else if logger != nil {
+		logger.SetIncludePayloads(next.DebugLogPayloads)
 	}
 	committed = true
 
@@ -185,11 +190,18 @@ func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) er
 }
 
 func tlsSettingsChanged(previous, next *config.Config) bool {
-	return previous == nil || previous.TLSVerify != next.TLSVerify || previous.CAFile != next.CAFile || previous.CertFile != next.CertFile || previous.KeyFile != next.KeyFile
+	return previous == nil ||
+		previous.TLSVerify != next.TLSVerify ||
+		previous.CAFile != next.CAFile ||
+		previous.CertFile != next.CertFile ||
+		previous.KeyFile != next.KeyFile ||
+		previous.Crypt.Enabled != next.Crypt.Enabled ||
+		previous.Crypt.Suite != next.Crypt.Suite ||
+		previous.Crypt.StrictTLS != next.Crypt.StrictTLS
 }
 
 func (a *Agent) httpClientForConfig(next *config.Config) (*http.Client, error) {
-	if a.HTTPClient != nil && !tlsSettingsChanged(a.Config, next) && next.CAFile == "" && next.CertFile == "" && next.KeyFile == "" {
+	if a.HTTPClient != nil && !tlsSettingsChanged(a.Config, next) && next.CAFile == "" && next.CertFile == "" && next.KeyFile == "" && !next.Crypt.Enabled {
 		return a.HTTPClient, nil
 	}
 	tlsConfig, err := config.GetTLSConfig(next)

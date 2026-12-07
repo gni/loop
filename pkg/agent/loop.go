@@ -405,6 +405,21 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 				toolStream.SetOnReady(func(_ int, _, _ string) {
 					presenter.EndLiveToolContent()
 				})
+				if loader != nil {
+					toolStream.SetProgressCallback(func(index int, name, _ string, size int) {
+						if name == "" {
+							return
+						}
+						label := fmt.Sprintf("streaming %s", name)
+						if index > 0 {
+							label = fmt.Sprintf("streaming #%d %s", index+1, name)
+						}
+						if size > 0 {
+							label = fmt.Sprintf("%s (%dB)", label, size)
+						}
+						loader.SetStatusLabel(label)
+					})
+				}
 			} else {
 				// Keep the original stream mode if the renderer has no live view.
 				toolStream = newToolStreamSequencer(sr, true)
@@ -430,15 +445,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			sr.Flush()
 			// Handle a toggle received with the last provider chunk before
 			// the live stream snapshot is released.
-			canReplay := true
-			if view, ok := sr.(ReplaySafety); ok {
-				canReplay = view.SafeToReplay()
-			}
-			if canReplay && a.OnStreamProgress != nil && a.OnStreamProgress() {
-				if view, ok := sr.(TrackedRowInvalidator); ok {
-					view.InvalidateTrackedRows()
-				}
-			}
+			a.refreshStreamPresentation(sr)
 			updateStreamStatus(false, liveTokens, CalcStreamTPS(liveTokens, liveGenStart, time.Now()))
 
 			a.CurrentStreamMu.Lock()
@@ -520,15 +527,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 
 			// Tool execution may run without provider chunks. Handle queued Ctrl+O
 			// after the tool results have entered saved conversation history.
-			canReplay := true
-			if view, ok := sr.(ReplaySafety); ok {
-				canReplay = view.SafeToReplay()
-			}
-			if canReplay && a.OnStreamProgress != nil && a.OnStreamProgress() {
-				if view, ok := sr.(TrackedRowInvalidator); ok {
-					view.InvalidateTrackedRows()
-				}
-			}
+			a.refreshStreamPresentation(sr)
 			if halted || aborted {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -593,9 +592,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 		if loader != nil {
 			loader.Stop()
 		}
-		if outcome.Status == run.LimitReached {
-			fmt.Fprintf(writerToUse, "\n%v\n", err)
-		} else if err != run.ErrBlocked {
+		if !errors.Is(err, run.ErrBlocked) {
 			var errorWriter io.Writer = writerToUse
 			if ncw != nil {
 				errorWriter = ncw

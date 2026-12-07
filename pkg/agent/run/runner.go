@@ -177,11 +177,11 @@ func Execute(ctx context.Context, policy Policy, driver Driver) (result Result, 
 			}
 			if ctx.Err() == nil && !errors.Is(err, retry.ErrExhausted) && !compacted && driver.Compact != nil && driver.IsContextOverflow != nil && driver.IsContextOverflow(err) {
 				if budgetErr := retry.Check(stepCtx); budgetErr != nil {
-					return recordInterrupted(errors.Join(err, budgetErr))
+					return recordInterrupted(fmt.Errorf("%w (%w)", err, budgetErr))
 				}
 				compacted = true
 				if compactErr := driver.Compact(stepCtx); compactErr != nil {
-					return recordInterrupted(errors.Join(err, compactErr))
+					return recordInterrupted(fmt.Errorf("%w (%w)", err, compactErr))
 				}
 				continue
 			}
@@ -189,7 +189,7 @@ func Execute(ctx context.Context, policy Policy, driver Driver) (result Result, 
 				return recordInterrupted(err)
 			}
 			if budgetErr := retry.Check(stepCtx); budgetErr != nil {
-				return recordInterrupted(errors.Join(err, budgetErr))
+				return recordInterrupted(fmt.Errorf("%w (%w)", err, budgetErr))
 			}
 			recoveries++
 			if driver.Pause != nil {

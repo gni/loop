@@ -116,6 +116,7 @@ func DefaultConfig() *Config {
 		},
 		ProjectResources: true,
 		Limits:           limits.Defaults(),
+		Crypt:            DefaultCryptConfig(),
 	}
 }
 
@@ -196,6 +197,7 @@ func (cfg *Config) applyDefaults() {
 		cfg.MaxCompletionTokens = defaultMaxCompletionTokens
 	}
 	cfg.Limits = limits.Resolve(cfg.Limits)
+	cfg.Crypt.normalize()
 	cfg.NormalizeSafety()
 }
 

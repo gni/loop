@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"loop/pkg/crypt"
 	"loop/pkg/storage"
 )
 
@@ -21,12 +22,16 @@ type storedAuthCredential struct {
 }
 
 func readAuthEntriesLocked(ctx context.Context, authPath string) (map[string]json.RawMessage, bool, error) {
-	data, err := storage.ReadFileContext(ctx, authPath, authStoreMaxBytes)
+	data, err := storage.ReadFileContext(ctx, authPath, authStoreMaxBytes*4)
 	if os.IsNotExist(err) {
 		return make(map[string]json.RawMessage), false, nil
 	}
 	if err != nil {
 		return nil, false, err
+	}
+	data, _, err = crypt.UnsealIfEnvelope(filepath.Dir(authPath), "file:auth.json", data)
+	if err != nil {
+		return nil, true, fmt.Errorf("read credentials: %w", err)
 	}
 	if len(data) > authStoreMaxBytes {
 		return nil, true, fmt.Errorf("credential file exceeds 1 MiB")
@@ -169,6 +174,10 @@ func syncProviderAuthFile(ctx context.Context, dir string, providers map[string]
 	}
 	if len(data) > authStoreMaxBytes {
 		return fmt.Errorf("credential file exceeds 1 MiB")
+	}
+	data, _, err = crypt.SealIfActive(dir, "file:auth.json", data)
+	if err != nil {
+		return fmt.Errorf("seal credentials: %w", err)
 	}
 	return WritePrivateFile(authPath, data)
 }

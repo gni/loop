@@ -270,6 +270,8 @@ func FormatPromptSeparatorWithAuto(showThinking bool, reasoningEffort string, sh
 // The spinner frame is placed first so it stays anchored at column 1 and never
 // shifts horizontally when the elapsed timer grows from seconds to minutes.
 func FormatStaticStatsContent(spinnerFrame string, statsText string, theme style.UITheme) string {
+	spinnerFrame = style.SanitizeSingleLineANSI(spinnerFrame)
+	statsText = style.SanitizeSingleLineANSI(statsText)
 	if spinnerFrame == "" && statsText == "" {
 		return ""
 	}

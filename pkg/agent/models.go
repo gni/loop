@@ -7,7 +7,9 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"loop/pkg/auth"
@@ -42,14 +44,169 @@ func DiscoverModels(ctx context.Context, cfg *config.Config, configPath string) 
 	return a.DiscoverModels(ctx)
 }
 
+// sessionModelsState holds opt-in remote model discovery results scoped to
+// the current interactive session and active provider endpoint.
+type sessionModelsState struct {
+	sessionModelsMu       sync.RWMutex
+	sessionModels         []model.Model
+	sessionModelsProvider string
+	sessionModelsEndpoint string
+}
+
+// FindSessionModels queries the active remote API for available models on
+// explicit user request (/model find) and stores them for the current session.
+// Discovery is strictly opt-in and is never invoked automatically.
+func (a *Agent) FindSessionModels(ctx context.Context) ([]model.Model, error) {
+	if a == nil {
+		return nil, fmt.Errorf("agent is unavailable")
+	}
+	remote, cfg, err := a.fetchRemoteModels(ctx)
+	if err != nil {
+		return nil, err
+	}
+	sort.Slice(remote, func(i, j int) bool {
+		return strings.ToLower(remote[i].ID) < strings.ToLower(remote[j].ID)
+	})
+	a.SetSessionModels(cfg.ActiveProvider, cfg.Endpoint, remote)
+	out := make([]model.Model, len(remote))
+	for i, m := range remote {
+		m.Input = append([]string(nil), m.Input...)
+		out[i] = m
+	}
+	return out, nil
+}
+
+// SetSessionModels stores discovered models for the given provider and endpoint.
+func (a *Agent) SetSessionModels(provider, endpoint string, models []model.Model) {
+	if a == nil {
+		return
+	}
+	copied := make([]model.Model, len(models))
+	for i, m := range models {
+		m.Input = append([]string(nil), m.Input...)
+		copied[i] = m
+	}
+	a.sessionModelsMu.Lock()
+	a.sessionModels = copied
+	a.sessionModelsProvider = provider
+	a.sessionModelsEndpoint = endpoint
+	a.sessionModelsMu.Unlock()
+}
+
+// ClearSessionModels clears any opt-in discovered models cached for the session.
+func (a *Agent) ClearSessionModels() {
+	if a == nil {
+		return
+	}
+	a.sessionModelsMu.Lock()
+	a.sessionModels = nil
+	a.sessionModelsProvider = ""
+	a.sessionModelsEndpoint = ""
+	a.sessionModelsMu.Unlock()
+}
+
+// SessionModels returns models discovered via /model find for the currently
+// active provider and endpoint, or nil if /model find has not been run.
+func (a *Agent) SessionModels() []model.Model {
+	if a == nil {
+		return nil
+	}
+	a.LLMProviderMu.RLock()
+	var activeProvider, endpoint string
+	if a.Config != nil {
+		activeProvider = a.Config.ActiveProvider
+		endpoint = a.Config.Endpoint
+	}
+	a.LLMProviderMu.RUnlock()
+
+	a.sessionModelsMu.RLock()
+	defer a.sessionModelsMu.RUnlock()
+	if len(a.sessionModels) == 0 || a.sessionModelsProvider != activeProvider || a.sessionModelsEndpoint != endpoint {
+		return nil
+	}
+	out := make([]model.Model, len(a.sessionModels))
+	for i, m := range a.sessionModels {
+		m.Input = append([]string(nil), m.Input...)
+		out[i] = m
+	}
+	return out
+}
+
+// SessionModelIDs returns the IDs of discovered session models for autocomplete and selection.
+func (a *Agent) SessionModelIDs() []string {
+	models := a.SessionModels()
+	if len(models) == 0 {
+		return nil
+	}
+	ids := make([]string, len(models))
+	for i, m := range models {
+		ids[i] = m.ID
+	}
+	return ids
+}
+
+// FindSessionModel looks up a discovered session model by exact or case-insensitive ID.
+func (a *Agent) FindSessionModel(id string) (model.Model, bool) {
+	target := strings.TrimSpace(id)
+	if target == "" {
+		return model.Model{}, false
+	}
+	models := a.SessionModels()
+	for _, m := range models {
+		if m.ID == target {
+			return m, true
+		}
+	}
+	for _, m := range models {
+		if strings.EqualFold(m.ID, target) {
+			return m, true
+		}
+	}
+	return model.Model{}, false
+}
+
 func (p *OpenAICompatibleProvider) selectedModel() model.Model {
 	if p == nil || p.Config == nil {
 		return model.Model{}
 	}
+	selected := model.Model{ID: p.Config.Model, Provider: p.Config.ActiveProvider}
+	hasConfigured := false
 	if entry, err := model.Resolve(p.Config.Models(), p.Config.ActiveProvider, p.Config.Model); err == nil {
-		return entry
+		selected = entry
+		hasConfigured = true
 	}
-	return model.Model{ID: p.Config.Model, Provider: p.Config.ActiveProvider}
+	if p.SessionModels != nil {
+		resolvedID := p.Config.ResolveModelAlias(p.Config.Model)
+		for _, discovered := range p.SessionModels() {
+			if discovered.Provider != p.Config.ActiveProvider {
+				continue
+			}
+			if discovered.ID != p.Config.Model && discovered.ID != resolvedID &&
+				!strings.EqualFold(discovered.ID, p.Config.Model) && !strings.EqualFold(discovered.ID, resolvedID) {
+				continue
+			}
+			if !hasConfigured {
+				return discovered
+			}
+			if selected.API == "" {
+				selected.API = discovered.API
+			}
+			if selected.ContextWindow <= 0 {
+				selected.ContextWindow = discovered.ContextWindow
+			}
+			if selected.MaxOutput <= 0 {
+				selected.MaxOutput = discovered.MaxOutput
+			}
+			if len(selected.Input) == 0 {
+				selected.Input = append([]string(nil), discovered.Input...)
+			}
+			if len(selected.Reasoning) == 0 {
+				selected.Reasoning = append([]string(nil), discovered.Reasoning...)
+			}
+			break
+		}
+	}
+	return selected
 }
 
 func (p *OpenAICompatibleProvider) validateCapabilities(ctx context.Context, messages []db.Message) error {
@@ -87,31 +244,31 @@ func (p *OpenAICompatibleProvider) validateCapabilities(ctx context.Context, mes
 	return nil
 }
 
-func (a *Agent) DiscoverModels(ctx context.Context) ([]model.Model, error) {
+func (a *Agent) fetchRemoteModels(ctx context.Context) ([]model.Model, *config.Config, error) {
 	if a == nil {
-		return nil, fmt.Errorf("provider config is nil")
+		return nil, nil, fmt.Errorf("provider config is nil")
 	}
 	a.LLMProviderMu.RLock()
 	cfg, err := config.Clone(a.Config)
 	client := a.HTTPClient
 	a.LLMProviderMu.RUnlock()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	profile := cfg.Providers[cfg.ActiveProvider]
 	endpoint, err := transporthttp.ModelDiscoveryURL(cfg.Endpoint, profile.API)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
 	request, err := http.NewRequestWithContext(ctx, "GET", endpoint, nil)
 	if err != nil {
-		return nil, transporthttp.RedactError(err)
+		return nil, nil, transporthttp.RedactError(err)
 	}
 	key, err := a.resolveCredentialForConfig(ctx, cfg)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	transporthttp.ApplyProviderAuthHeaders(request.Header, profile.API, key)
 	transporthttp.ApplyProviderHeaders(request.Header, profile.Headers)
@@ -124,26 +281,85 @@ func (a *Agent) DiscoverModels(ctx context.Context) ([]model.Model, error) {
 	requestClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	response, err := requestClient.Do(request)
 	if err != nil {
-		return nil, transporthttp.RedactError(err)
+		return nil, nil, transporthttp.RedactError(err)
 	}
 	defer response.Body.Close()
 	if response.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("model discovery returned HTTP %d", response.StatusCode)
+		errBody, readErr := io.ReadAll(io.LimitReader(response.Body, 4096))
+		return nil, nil, &transporthttp.StatusError{Code: response.StatusCode, Body: string(errBody), ReadError: readErr}
 	}
 	var data modelCatalog
 	const maxDiscoveryBytes = 4 << 20
 	body, err := io.ReadAll(io.LimitReader(response.Body, maxDiscoveryBytes+1))
 	if err != nil {
-		return nil, fmt.Errorf("read model discovery: %w", err)
+		return nil, nil, fmt.Errorf("read model discovery: %w", err)
 	}
 	if len(body) > maxDiscoveryBytes {
-		return nil, fmt.Errorf("model discovery exceeds 4 MiB")
-	}
-	if err := json.Unmarshal(body, &data); err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("model discovery exceeds 4 MiB")
 	}
 	if strings.TrimSpace(string(body)) == "null" {
-		return nil, fmt.Errorf("model discovery must return a JSON object")
+		return nil, nil, fmt.Errorf("model discovery must return a JSON object")
+	}
+	if err := json.Unmarshal(body, &data); err != nil {
+		return nil, nil, err
+	}
+
+	configured := make(map[string]model.Model)
+	for _, entry := range cfg.Models() {
+		if entry.Provider == cfg.ActiveProvider && entry.ID != "" {
+			configured[entry.ID] = entry
+		}
+	}
+	remote := make([]model.Model, 0, len(data.Data)+len(data.Models))
+	seen := make(map[string]int)
+	for _, entry := range append(data.Data, data.Models...) {
+		id := entry.modelID()
+		if id == "" {
+			continue
+		}
+		if idx, exists := seen[id]; exists {
+			if remote[idx].ContextWindow <= 0 {
+				remote[idx].ContextWindow = entry.contextLimit()
+			}
+			if remote[idx].MaxOutput <= 0 {
+				remote[idx].MaxOutput = entry.maxOutputLimit()
+			}
+			if len(remote[idx].Input) == 0 {
+				remote[idx].Input = entry.inputModalities()
+			}
+			continue
+		}
+		discovered := model.Model{
+			ID:            id,
+			Provider:      cfg.ActiveProvider,
+			API:           profile.API,
+			ContextWindow: entry.contextLimit(),
+			MaxOutput:     entry.maxOutputLimit(),
+			Input:         entry.inputModalities(),
+		}
+		if explicit, ok := configured[id]; ok {
+			// Explicit model metadata remains authoritative; fill missing fields.
+			if explicit.ContextWindow <= 0 {
+				explicit.ContextWindow = discovered.ContextWindow
+			}
+			if explicit.MaxOutput <= 0 {
+				explicit.MaxOutput = discovered.MaxOutput
+			}
+			if len(explicit.Input) == 0 {
+				explicit.Input = discovered.Input
+			}
+			discovered = explicit
+		}
+		seen[id] = len(remote)
+		remote = append(remote, discovered)
+	}
+	return remote, cfg, nil
+}
+
+func (a *Agent) DiscoverModels(ctx context.Context) ([]model.Model, error) {
+	remote, cfg, err := a.fetchRemoteModels(ctx)
+	if err != nil {
+		return nil, err
 	}
 	entries := cfg.Models()
 	seen := make(map[string]int)
@@ -152,32 +368,12 @@ func (a *Agent) DiscoverModels(ctx context.Context) ([]model.Model, error) {
 			seen[entry.ID] = index
 		}
 	}
-	for _, entry := range append(data.Data, data.Models...) {
-		id := entry.modelID()
-		if id == "" {
-			continue
-		}
-		if index, exists := seen[id]; exists {
-			// Explicit model metadata remains authoritative; fill missing fields.
-			if entries[index].ContextWindow <= 0 {
-				entries[index].ContextWindow = entry.contextLimit()
-			}
-			if entries[index].MaxOutput <= 0 {
-				entries[index].MaxOutput = entry.maxOutputLimit()
-			}
-			if len(entries[index].Input) == 0 {
-				entries[index].Input = entry.inputModalities()
-			}
+	for _, discovered := range remote {
+		if index, exists := seen[discovered.ID]; exists {
+			entries[index] = discovered
 		} else {
-			seen[id] = len(entries)
-			entries = append(entries, model.Model{
-				ID:            id,
-				Provider:      cfg.ActiveProvider,
-				API:           profile.API,
-				ContextWindow: entry.contextLimit(),
-				MaxOutput:     entry.maxOutputLimit(),
-				Input:         entry.inputModalities(),
-			})
+			seen[discovered.ID] = len(entries)
+			entries = append(entries, discovered)
 		}
 	}
 	return entries, nil
@@ -185,15 +381,21 @@ func (a *Agent) DiscoverModels(ctx context.Context) ([]model.Model, error) {
 
 // Accept explicit serving limits, never training-context or tokenizer metadata.
 type modelMetadata struct {
-	ID               string `json:"id"`
-	Name             string `json:"name"`
-	ContextLength    int    `json:"context_length"`
-	ContextWindow    int    `json:"context_window"`
-	MaxContextLength int    `json:"max_context_length"`
-	MaxModelLen      int    `json:"max_model_len"`
-	Input            int    `json:"inputTokenLimit"`
-	Output           int    `json:"outputTokenLimit"`
-	Limit            struct {
+	ID               string   `json:"id"`
+	Name             string   `json:"name"`
+	ContextLength    int      `json:"context_length"`
+	ContextWindow    int      `json:"context_window"`
+	MaxContextLength int      `json:"max_context_length"`
+	MaxModelLen      int      `json:"max_model_len"`
+	Input            int      `json:"inputTokenLimit"`
+	Output           int      `json:"outputTokenLimit"`
+	MaxOutputTokens  int      `json:"max_output_tokens"`
+	InputModalities  []string `json:"input_modalities"`
+	TopProvider      struct {
+		ContextLength       int `json:"context_length"`
+		MaxCompletionTokens int `json:"max_completion_tokens"`
+	} `json:"top_provider"`
+	Limit struct {
 		Context int `json:"context"`
 		Output  int `json:"output"`
 	} `json:"limit"`
@@ -225,11 +427,11 @@ func (m modelMetadata) modelID() string {
 }
 
 func (m modelMetadata) contextLimit() int {
-	return smallestContextLimit(m.ContextLength, m.ContextWindow, m.MaxContextLength, m.MaxModelLen, m.Input, m.Limit.Context, m.Meta.NCtx)
+	return smallestContextLimit(m.ContextLength, m.ContextWindow, m.MaxContextLength, m.MaxModelLen, m.Input, m.TopProvider.ContextLength, m.Limit.Context, m.Meta.NCtx)
 }
 
 func (m modelMetadata) maxOutputLimit() int {
-	return smallestContextLimit(m.Output, m.Limit.Output, m.Meta.LlamaSwap.MaxOutputTokens)
+	return smallestContextLimit(m.Output, m.MaxOutputTokens, m.TopProvider.MaxCompletionTokens, m.Limit.Output, m.Meta.LlamaSwap.MaxOutputTokens)
 }
 
 func (m modelMetadata) inputModalities() []string {
@@ -247,6 +449,9 @@ func (m modelMetadata) inputModalities() []string {
 		out = append(out, kind)
 	}
 	for _, raw := range m.Architecture.InputModalities {
+		add(raw)
+	}
+	for _, raw := range m.InputModalities {
 		add(raw)
 	}
 	if m.Modalities.Vision != nil {

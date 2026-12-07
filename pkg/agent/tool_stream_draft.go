@@ -6,6 +6,7 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
+	"loop/pkg/agent/tool"
 	filetool "loop/pkg/agent/tool/file"
 )
 
@@ -26,7 +27,10 @@ type streamedDraft struct {
 	escaped          bool
 	readingKey       bool
 	readingBody      bool
+	bodyNeedsNewline bool
 	valueNext        bool
+	objDepth         int
+	containerStack   []containerFrame
 	key              strings.Builder
 	lastKey          string
 	readingPath      bool
@@ -39,6 +43,39 @@ type streamedDraft struct {
 	liveTail         []rune
 	liveHead         int
 	pending          strings.Builder
+}
+
+type containerFrame struct {
+	kind byte // '{' or '['
+	key  string
+}
+
+func (d *streamedDraft) inArrayKey(target string) bool {
+	for i := len(d.containerStack) - 1; i >= 0; i-- {
+		if d.containerStack[i].kind == '[' {
+			return strings.EqualFold(d.containerStack[i].key, target)
+		}
+	}
+	return false
+}
+
+func (d *streamedDraft) currentArrayKey() string {
+	for i := len(d.containerStack) - 1; i >= 0; i-- {
+		if d.containerStack[i].kind == '[' {
+			return strings.ToLower(d.containerStack[i].key)
+		}
+	}
+	return ""
+}
+
+func (d *streamedDraft) insideDirectArray() bool {
+	return len(d.containerStack) > 0 && d.containerStack[len(d.containerStack)-1].kind == '['
+}
+
+func (d *streamedDraft) writeLiteral(s string) {
+	for _, r := range s {
+		d.appendPlain(r)
+	}
 }
 
 func (d *streamedDraft) appendVisible(r rune) {
@@ -82,6 +119,7 @@ func (d *streamedDraft) appendPlain(r rune) {
 }
 
 func (d *streamedDraft) appendJSON(fragment string) {
+	normTool := tool.NormalizeName(d.toolName)
 	for _, r := range fragment {
 		if d.inString {
 			if d.unicodeRemaining > 0 {
@@ -130,7 +168,7 @@ func (d *streamedDraft) appendJSON(fragment string) {
 					d.appendDecoded(utf8.RuneError)
 					d.highSurrogate = 0
 				}
-				if d.toolName == "todo" && d.readingBody && d.lastKey != "markdown" {
+				if d.readingBody && d.bodyNeedsNewline {
 					d.appendPlain('\n')
 				}
 				if d.edit && d.readingBody && !d.lineStart {
@@ -149,6 +187,7 @@ func (d *streamedDraft) appendJSON(fragment string) {
 				d.readingPath = false
 				d.readingKey = false
 				d.readingBody = false
+				d.bodyNeedsNewline = false
 				d.valueNext = false
 				continue
 			}
@@ -166,23 +205,85 @@ func (d *streamedDraft) appendJSON(fragment string) {
 		switch r {
 		case '"':
 			d.inString = true
+			d.bodyNeedsNewline = false
+			isArrayElem := d.insideDirectArray()
+			isValue := d.valueNext || isArrayElem
 			key := strings.ToLower(d.lastKey)
-			d.readingBody = d.valueNext && (key == "content" || key == "body" || key == "text" || key == "question" || key == "prompt")
-			if d.toolName == "write" {
+			if isArrayElem {
+				key = d.currentArrayKey()
+			}
+
+			d.readingBody = isValue && isDefaultStreamBodyKey(key)
+			if normTool == "write" {
 				d.readingBody = d.valueNext && (key == "content" || key == "code_content" || key == "codecontent" || key == "write_content" || key == "writecontent" || key == "file_content" || key == "filecontent" || key == "text" || key == "body" || key == "data" || key == "contents")
-			}
-			if d.toolName == "bash" {
+			} else if normTool == "bash" {
 				d.readingBody = d.valueNext && (key == "command" || key == "cmd" || key == "commandline" || key == "script" || key == "arguments")
-			}
-			if d.toolName == "todo" {
+			} else if normTool == "todo" {
 				d.readingBody = d.valueNext && (key == "markdown" || key == "task" || key == "description" || key == "title" || key == "content" || key == "desc" || key == "summary")
 				if d.readingBody && key != "markdown" {
-					for _, prefix := range "  • " {
-						d.appendPlain(prefix)
+					d.writeLiteral("  • ")
+					d.bodyNeedsNewline = true
+				}
+			} else if normTool == "create_subagent" {
+				d.readingBody = false
+				if isArrayElem && key == "skill_names" || (isArrayElem && key == "skills") {
+					d.readingBody = true
+					d.writeLiteral("  skill: ")
+					d.bodyNeedsNewline = true
+				} else if d.valueNext {
+					inInlineSkills := d.inArrayKey("inline_skills")
+					switch key {
+					case "system_prompt", "instructions", "instruction", "prompt", "role":
+						d.readingBody = true
+						d.bodyNeedsNewline = true
+						if inInlineSkills {
+							d.writeLiteral("    ")
+						}
+					case "description":
+						d.readingBody = true
+						d.bodyNeedsNewline = true
+						if inInlineSkills {
+							d.writeLiteral("    ")
+						}
+					case "name":
+						if inInlineSkills {
+							d.readingBody = true
+							d.writeLiteral("  • skill: ")
+							d.bodyNeedsNewline = true
+						}
 					}
 				}
-			}
-			if d.edit && d.valueNext {
+			} else if strings.HasPrefix(normTool, "subagent__") {
+				d.readingBody = false
+				if isArrayElem && (key == "constraints" || key == "relevant_paths") {
+					d.readingBody = true
+					d.writeLiteral("  - ")
+					d.bodyNeedsNewline = true
+				} else if d.valueNext {
+					switch key {
+					case "prompt", "output_contract":
+						d.readingBody = true
+						d.bodyNeedsNewline = true
+					}
+				}
+			} else if normTool == "ask_user" {
+				d.readingBody = false
+				if d.valueNext {
+					switch key {
+					case "question":
+						d.readingBody = true
+						d.bodyNeedsNewline = true
+					case "label":
+						d.readingBody = true
+						d.writeLiteral("  • ")
+						d.bodyNeedsNewline = true
+					case "description":
+						d.readingBody = true
+						d.writeLiteral("    ")
+						d.bodyNeedsNewline = true
+					}
+				}
+			} else if d.edit && d.valueNext {
 				switch key {
 				case "oldtext", "old_text", "old_string", "oldstring", "old", "old_str", "oldstr", "search", "targetcontent", "target_content":
 					d.readingBody = true
@@ -193,24 +294,65 @@ func (d *streamedDraft) appendJSON(fragment string) {
 					d.linePrefix = "+ "
 					d.lineStart = true
 				}
+			} else if d.readingBody && normTool != "write" && normTool != "bash" {
+				d.bodyNeedsNewline = true
 			}
-			d.readingPath = d.valueNext && d.toolName != "todo" && (key == "path" || key == "file_path" || key == "filename" || key == "pattern" || key == "query" || key == "url" || key == "name" || key == "task_id")
-			if d.toolName == "write" || d.toolName == "edit" {
-				d.readingPath = d.valueNext && filetool.IsFilePathKey(key)
+
+			allowPathUpdate := d.objDepth <= 1
+			d.readingPath = d.valueNext && allowPathUpdate && normTool != "todo" && (key == "path" || key == "file_path" || key == "filename" || key == "pattern" || key == "query" || key == "url" || key == "name" || key == "task_id" || key == "agent_name" || key == "subagent_name")
+			if normTool == "write" || normTool == "edit" {
+				d.readingPath = d.valueNext && allowPathUpdate && filetool.IsFilePathKey(key)
 			}
-			d.readingKey = !d.valueNext
+			// Never treat the top-level path key as both path and body simultaneously.
+			if d.readingPath {
+				d.readingBody = false
+				d.bodyNeedsNewline = false
+			}
+			d.readingKey = !isValue
 		case ':':
 			d.valueNext = true
 		case ',':
 			d.valueNext = false
 			// A later content field represents a different value.
-		case '{', '[':
+		case '{':
+			d.objDepth++
+			d.containerStack = append(d.containerStack, containerFrame{kind: '{', key: d.lastKey})
 			// A nested object or array consumes its parent's value. Without
 			// resetting valueNext, keys inside edit.updates are mistaken for
 			// string values and no replacement text is ever previewed.
 			d.valueNext = false
 			d.lastKey = ""
+		case '[':
+			d.containerStack = append(d.containerStack, containerFrame{kind: '[', key: d.lastKey})
+			d.valueNext = false
+			d.lastKey = ""
+		case '}':
+			if d.objDepth > 0 {
+				d.objDepth--
+			}
+			if n := len(d.containerStack); n > 0 {
+				d.containerStack = d.containerStack[:n-1]
+			}
+			d.valueNext = false
+		case ']':
+			if n := len(d.containerStack); n > 0 {
+				d.containerStack = d.containerStack[:n-1]
+			}
+			d.valueNext = false
 		}
+	}
+}
+
+func isDefaultStreamBodyKey(key string) bool {
+	switch key {
+	case "content", "body", "text", "question", "prompt",
+		"system_prompt", "instructions", "instruction", "role",
+		"message", "code", "script", "sql", "command",
+		"markdown", "yaml", "json", "payload", "data", "input",
+		"description", "summary", "output_contract":
+		return true
+	default:
+		return false
 	}
 }
 

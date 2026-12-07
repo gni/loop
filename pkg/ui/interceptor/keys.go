@@ -120,20 +120,6 @@ func (ki *KeyInterceptorReader) HandleCtrlO() {
 	if ki.Agent == nil || ki.Agent.Config == nil {
 		return
 	}
-	ki.Agent.TasksMu.Lock()
-	targetTaskId := ki.Agent.StreamingTask
-	ki.Agent.TasksMu.Unlock()
-	if targetTaskId == "" {
-		targetTaskId = ki.Agent.GetLastRunningTaskId()
-	}
-	if targetTaskId != "" {
-		dest := ki.W
-		if chatWriter := ki.Agent.GetChatWriter(); chatWriter != nil && chatWriter != os.Stderr {
-			dest = chatWriter
-		}
-		ki.Agent.ToggleStreaming(targetTaskId, dest)
-		return
-	}
 
 	// Config is also read by the stream renderer. Apply active changes on that
 	// same foreground path, preserving the parity of rapid repeated toggles.

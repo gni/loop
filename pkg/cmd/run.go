@@ -15,6 +15,7 @@ import (
 
 	"loop/pkg/agent"
 	"loop/pkg/config"
+	"loop/pkg/crypt"
 	"loop/pkg/db"
 	"loop/pkg/resources"
 	"loop/pkg/runtime"
@@ -45,6 +46,13 @@ func runRoot(cmd *cobra.Command, args []string) (runErr error) {
 	if !cmd.Flags().Changed("trust") && !ignoreProject && !noninteractive {
 		trusted = promptWorkspaceTrust(workspace)
 	}
+	configDir := resources.AgentDirectory(configPath)
+	pqcCleanup, err := prepareStartupPQC(cmd, configDir, noninteractive)
+	if err != nil {
+		return err
+	}
+	defer pqcCleanup()
+
 	cfg, err := config.LoadWorkspaceConfigContext(cmd.Context(), configPath, workspace, trusted)
 	if err != nil {
 		return err
@@ -53,6 +61,12 @@ func runRoot(cmd *cobra.Command, args []string) (runErr error) {
 		return err
 	}
 	applyFlagOverrides(cmd, cfg)
+	if cfg.Crypt.Enabled {
+		crypt.SetSessionEncryption(configDir, cfg.Crypt.EncryptSessions)
+		if v := crypt.ActiveVault(configDir); v != nil && v.Unlocked() {
+			_, _ = crypt.SealSensitiveFiles(configDir, v)
+		}
+	}
 	if cmd.Flags().Changed("nostop-interval") && !cmd.Flags().Changed("nostop") {
 		return fmt.Errorf("--nostop-interval requires --nostop <mode>")
 	}
