@@ -87,21 +87,19 @@ func RunningToolStatusLabel(toolName string) string {
 }
 
 func extractBacktickCommandAndOutput(content, prefix string) (string, string, bool) {
-	if !strings.HasPrefix(content, prefix) {
-		return "", "", false
-	}
-	_, after, ok := strings.Cut(content, "`")
+	rest, ok := strings.CutPrefix(content, prefix)
 	if !ok {
 		return "", "", false
 	}
-	rest := after
-	before, _, ok := strings.Cut(rest, "`")
+	cmdStr, afterClosing, ok := strings.Cut(rest, "`]")
 	if !ok {
-		return "", "", false
+		cmdStr, afterClosing, ok = strings.Cut(rest, "`")
+		if !ok {
+			return "", "", false
+		}
 	}
-	cmdStr := before
 	var output string
-	if _, after, ok := strings.Cut(rest, "\n"); ok {
+	if _, after, ok := strings.Cut(afterClosing, "\n"); ok {
 		output = after
 	}
 	return cmdStr, output, true
@@ -214,33 +212,11 @@ func PrintSessionHistory(
 					fmt.Fprintln(w)
 				}
 				rawCmdLines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(cmdStr, "\r\n", "\n"), "\r", "\n"), "\n")
-				trimmedOut := strings.TrimRight(output, "\r\n")
-				hasHiddenOut := trimmedOut != "" && !manualShellHasError(trimmedOut) && ManualShellOutputLineCount(trimmedOut) > 0
-				collapsible := len(rawCmdLines) > 1 || hasHiddenOut
-				shellID := fmt.Sprintf("shell:%d", i)
-				itemCollapse := collapse
-				if collapsible {
-					itemCollapse = effectiveCollapse(collapse, shellID, hooks.CollapseOverrides)
-					notifyCollapsible(hooks, shellID, itemCollapse, CollapsibleStart)
-				}
-				hiddenCmdLines := 0
-				if itemCollapse && len(rawCmdLines) > 1 {
-					hiddenCmdLines = len(rawCmdLines) - 1
-					rawCmdLines = rawCmdLines[:1]
-				}
-				cmdSuffix := ""
-				if hiddenCmdLines > 0 {
-					unit := "lines"
-					if hiddenCmdLines == 1 {
-						unit = "line"
-					}
-					cmdSuffix = style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render(fmt.Sprintf(" (+%d %s)", hiddenCmdLines, unit))
-				}
 				if bashSyntaxColor {
 					cmdLines := syntax.HighlightBashCommandLines(rawCmdLines, theme)
 					for idx, styled := range cmdLines {
 						if idx == 0 {
-							fmt.Fprintf(w, "%s%s%s\n", promptStyle.Render("▹ !"), styled, cmdSuffix)
+							fmt.Fprintf(w, "%s%s\n", promptStyle.Render("▹ !"), styled)
 						} else {
 							fmt.Fprintf(w, "   %s\n", styled)
 						}
@@ -248,28 +224,21 @@ func PrintSessionHistory(
 				} else {
 					for idx, raw := range rawCmdLines {
 						if idx == 0 {
-							fmt.Fprintf(w, "%s%s%s\n", promptStyle.Render("▹ !"), textStyle.Render(raw), cmdSuffix)
+							fmt.Fprintf(w, "%s%s\n", promptStyle.Render("▹ !"), textStyle.Render(raw))
 						} else {
 							fmt.Fprintf(w, "   %s\n", textStyle.Render(raw))
 						}
 					}
 				}
-				if collapsible {
-					notifyCollapsible(hooks, shellID, itemCollapse, CollapsibleHeaderEnd)
-				}
 				if output != "" {
-					if itemCollapse && trimmedOut != "" && !manualShellHasError(trimmedOut) {
-						if count := ManualShellOutputLineCount(trimmedOut); count > 0 {
-							RenderCollapsedNotice(w, count, theme)
-						}
-					} else if bashSyntaxColor {
+					if bashSyntaxColor {
 						renderManualShellHistoryOutput(w, cmdStr, output, theme)
 					} else {
 						fmt.Fprint(w, output)
 					}
-				}
-				if collapsible {
-					notifyCollapsible(hooks, shellID, itemCollapse, CollapsibleEnd)
+					if !strings.HasSuffix(output, "\n") {
+						fmt.Fprintln(w)
+					}
 				}
 				lastRole = "user"
 				continue
@@ -553,15 +522,6 @@ func ManualShellOutputLineCount(output string) int {
 		return len(strings.Split(trimmed, "\n"))
 	}
 	return count
-}
-
-func manualShellHasError(output string) bool {
-	for _, line := range strings.Split(output, "\n") {
-		if strings.TrimSpace(line) == "error:" {
-			return true
-		}
-	}
-	return false
 }
 
 func renderManualShellHistoryOutput(w io.Writer, cmdStr, output string, theme style.UITheme) {
