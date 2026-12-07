@@ -51,7 +51,7 @@ func (a *Agent) LoadMemoryContext() string {
 			if optional && policy == "auto" {
 				// Use a deterministic top-down excerpt (empty query) so the
 				// system prompt prefix never shifts when the user prompt changes.
-				text = relevantKnowledge(text, "", max(512, min(4096, a.GetEffectiveContextLimit(0)/8)))
+				text = relevantKnowledge(text, "", max(512, min(4096, a.GetContextCeiling()/8)))
 			}
 			fmt.Fprintf(&output, "\n\n%s (%s):\n%s", kind, path, text)
 		}

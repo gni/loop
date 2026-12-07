@@ -24,7 +24,7 @@ import (
 
 type OpenAICompatibleProvider struct {
 	ResolveCredential          func(context.Context) (string, error)
-	SessionModels              func() []model.Model
+	SessionModels              func(provider, endpoint string) []model.Model
 	Config                     *config.Config
 	HTTPClient                 *http.Client
 	ThinkingSupported          bool
@@ -38,15 +38,16 @@ type OpenAICompatibleProvider struct {
 	ContextLimitChecked        bool
 	ContextLimitMu             sync.RWMutex
 
-	thinkingMu        sync.Mutex
-	probeMu           sync.Mutex
-	tokenCounterMu    sync.Mutex
-	tokenCounter      *requestTokenCounter
-	contextBudgetMu   sync.RWMutex
-	contextBudget     *ContextBudget
-	ChunkDropObserver ChunkDropObserver
-	OnWireRequest     func(WireExchange) int
-	OnWireResponse    func(id int, statusCode int, duration time.Duration, err error, errorBody string, msg *db.Message)
+	thinkingMu         sync.Mutex
+	probeMu            sync.Mutex
+	tokenCounterMu     sync.Mutex
+	tokenCounter       *requestTokenCounter
+	contextBudgetMu    sync.RWMutex
+	contextBudget      *ContextBudget
+	ChunkDropObserver  ChunkDropObserver
+	OnWireRequest      func(WireExchange) int
+	OnWireRawToolCalls func(id int, calls []db.ToolCall)
+	OnWireResponse     func(id int, statusCode int, duration time.Duration, err error, errorBody string, msg *db.Message)
 	// PostFinishGrace bounds how long a stream waits for trailing usage chunks
 	// or [DONE] after finish_reason has already arrived. Defaults to 5s.
 	PostFinishGrace time.Duration
@@ -635,6 +636,9 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	assistantMsg := buildMessage()
 	if len(toolCallsMap) > 0 {
 		argumentBuffers.flush(toolCallsMap)
+		if wireID > 0 && p.OnWireRawToolCalls != nil {
+			p.OnWireRawToolCalls(wireID, orderedToolCalls(toolCallsMap))
+		}
 		if err := validateProviderCalls(toolCallsMap); err != nil {
 			return assistantMsg, err
 		}

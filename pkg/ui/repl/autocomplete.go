@@ -27,7 +27,7 @@ var baseAutocompleteCandidates = []string{
 	"/resume", "/new", "/sessions",
 	"/session ", "/session list", "/session new", "/session load", "/session branch ", "/session clear",
 	"/help", "/commands", "/exit", "/quit", "/mcp",
-	"/debug", "/debug last", "/debug last meta", "/debug last messages", "/debug last tools", "/debug last raw", "/debug list", "/debug show ", "/debug save ", "/debug on", "/debug off", "/debug payloads on", "/debug payloads off",
+	"/debug", "/debug last", "/debug last meta", "/debug last messages", "/debug last tools", "/debug last response", "/debug last raw", "/debug list", "/debug show ", "/debug save ", "/debug on", "/debug off", "/debug payloads on", "/debug payloads off",
 	"/crypt", "/crypt status", "/crypt auth", "/crypt seal", "/crypt lock", "/crypt totp qr", "/crypt totp verify ", "/crypt encrypt ", "/crypt decrypt ", "/crypt sign ", "/crypt verify ",
 	"/task ", "/task list", "/task view ", "/task stream ", "/task kill ", "/task remove ", "/task clear",
 	"/stop_task ", "/get_task_status ", "/task_list", "/task_clear",

@@ -118,7 +118,16 @@ func (a *Agent) SessionModels() []model.Model {
 		endpoint = a.Config.Endpoint
 	}
 	a.LLMProviderMu.RUnlock()
+	return a.SessionModelsFor(activeProvider, endpoint)
+}
 
+// SessionModelsFor returns discovered session models scoped to the given
+// provider and endpoint without acquiring LLMProviderMu, making it safe to
+// invoke while LLMProviderMu is already held.
+func (a *Agent) SessionModelsFor(activeProvider, endpoint string) []model.Model {
+	if a == nil {
+		return nil
+	}
 	a.sessionModelsMu.RLock()
 	defer a.sessionModelsMu.RUnlock()
 	if len(a.sessionModels) == 0 || a.sessionModelsProvider != activeProvider || a.sessionModelsEndpoint != endpoint {
@@ -177,7 +186,7 @@ func (p *OpenAICompatibleProvider) selectedModel() model.Model {
 	}
 	if p.SessionModels != nil {
 		resolvedID := p.Config.ResolveModelAlias(p.Config.Model)
-		for _, discovered := range p.SessionModels() {
+		for _, discovered := range p.SessionModels(p.Config.ActiveProvider, p.Config.Endpoint) {
 			if discovered.Provider != p.Config.ActiveProvider {
 				continue
 			}

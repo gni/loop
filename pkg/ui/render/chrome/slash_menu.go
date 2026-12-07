@@ -242,6 +242,7 @@ func builtinSubcommands(cmd string) []SlashCommandItem {
 			{Name: "/debug last meta", Description: "show URL, headers, status, and top-level JSON fields of last request"},
 			{Name: "/debug last messages", Description: "show only the messages array from the last API request JSON"},
 			{Name: "/debug last tools", Description: "show only the tools array from the last API request JSON"},
+			{Name: "/debug last response", Description: "show raw server tool_calls, tokens, and response text from last call"},
 			{Name: "/debug last raw", Description: "print exact compact wire JSON bytes of the last API request"},
 			{Name: "/debug list", Description: "list recent captured API wire requests in memory"},
 			{Name: "/debug save", Args: "[path]", Description: "save exact last API request JSON to a workspace file", TakesArgs: true},

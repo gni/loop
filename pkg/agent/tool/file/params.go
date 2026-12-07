@@ -85,6 +85,17 @@ var (
 		"</think>",
 		"<think>",
 	}
+	leakedJSONPathMarks = []string{
+		`", "path":`,
+		`","path":`,
+		`", "file_path":`,
+		`","file_path":`,
+		`"tool_uses"`,
+		`"recipient_name`,
+		`{"parameters":`,
+		`"parameters": {`,
+		`"}}`,
+	}
 	pathMapKeys = []string{
 		"path", "Path", "file_path", "filePath", "FilePath",
 		"target_file", "targetFile", "TargetFile",
@@ -167,14 +178,25 @@ func HasLeakedToolMarkup(s string) bool {
 }
 
 func earliestLeakedToolMarkup(s string) int {
-	if !strings.Contains(s, "<") {
+	hasAngle := strings.Contains(s, "<")
+	hasQuote := strings.Contains(s, "\"")
+	if !hasAngle && !hasQuote {
 		return -1
 	}
 	lower := strings.ToLower(s)
 	earliest := -1
-	for _, mark := range leakedPathMarks {
-		if idx := strings.Index(lower, mark); idx >= 0 && (earliest < 0 || idx < earliest) {
-			earliest = idx
+	if hasAngle {
+		for _, mark := range leakedPathMarks {
+			if idx := strings.Index(lower, mark); idx >= 0 && (earliest < 0 || idx < earliest) {
+				earliest = idx
+			}
+		}
+	}
+	if hasQuote {
+		for _, mark := range leakedJSONPathMarks {
+			if idx := strings.Index(lower, mark); idx >= 0 && (earliest < 0 || idx < earliest) {
+				earliest = idx
+			}
 		}
 	}
 	return earliest

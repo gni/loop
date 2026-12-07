@@ -26,13 +26,12 @@ func DrawStaticStatsLine(w io.Writer, theme style.UITheme, spinnerFrame, textToD
 	for row := style.ConsoleScrollBottom(height, max(0, pasteLinesOffset)) + 1; row < statsRow; row++ {
 		fmt.Fprintf(&buf, "\x1b[%d;1H\x1b[2K", row)
 	}
-	fmt.Fprintf(&buf, "\x1b[%d;1H", statsRow)
+	fmt.Fprintf(&buf, "\x1b[%d;1H\x1b[2K", statsRow)
 
 	if content := FormatStaticStatsContent(spinnerFrame, textToDraw, theme); content != "" {
 		buf.WriteString(content)
 		buf.WriteString(terminal.ResetAttributes)
 	}
-	buf.WriteString("\x1b[K")
 	buf.WriteString("\x1b8")
 	if sync {
 		buf.WriteString(terminal.EndSyncOutput)
@@ -54,10 +53,10 @@ func DrawStaticPromptSeparatorWithHover(w io.Writer, showThinking bool, reasonin
 	if sync {
 		buf.WriteString(terminal.BeginSyncOutput)
 	}
-	fmt.Fprintf(&buf, "\x1b7\x1b[%d;1H", sepRow)
+	fmt.Fprintf(&buf, "\x1b7\x1b[%d;1H\x1b[2K", sepRow)
 	buf.WriteString(line)
 	buf.WriteString(terminal.ResetAttributes)
-	buf.WriteString("\x1b[K\x1b8")
+	buf.WriteString("\x1b8")
 	if sync {
 		buf.WriteString(terminal.EndSyncOutput)
 	}
@@ -81,8 +80,8 @@ func DrawStatusBarWithHover(w io.Writer, theme style.UITheme, width, height, scr
 	} else {
 		fmt.Fprintf(&buf, "\x1b[1;%dr", scrollBottom)
 	}
-	fmt.Fprintf(&buf, "\x1b[%d;1H%s%s\x1b[K", height-1, sepLine, terminal.ResetAttributes)
-	fmt.Fprintf(&buf, "\x1b[%d;1H%s%s\x1b[K", height, newStatusBarText, terminal.ResetAttributes)
+	fmt.Fprintf(&buf, "\x1b[%d;1H\x1b[2K%s%s", height-1, sepLine, terminal.ResetAttributes)
+	fmt.Fprintf(&buf, "\x1b[%d;1H\x1b[2K%s%s", height, newStatusBarText, terminal.ResetAttributes)
 	buf.WriteString("\x1b8")
 	if sync {
 		buf.WriteString(terminal.EndSyncOutput)

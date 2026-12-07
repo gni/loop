@@ -25,17 +25,15 @@ func handleContextCommand(
 ) {
 	pTok, _, _ := calcHistoryTokens()
 	effLimit := a.GetEffectiveContextLimit(pTok)
-	serverLimit := 0
-	if d, ok := a.LLMProvider.(agent.ContextLimitDetector); ok {
-		serverLimit = d.GetDetectedContextLimit()
-	}
+	serverLimit := a.DetectedContextLimit()
 	if serverLimit == 0 {
-		if p, ok := a.LLMProvider.(*agent.OpenAICompatibleProvider); ok && !p.ThinkingSupportChecked {
+		if p, ok := a.LLMProvider.(*agent.OpenAICompatibleProvider); ok && !p.ThinkingProbeChecked() {
 			p.ProbeServerCapabilities(context.Background())
-			serverLimit = p.GetDetectedContextLimit()
+			serverLimit = a.DetectedContextLimit()
 			effLimit = a.GetEffectiveContextLimit(pTok)
 		}
 	}
+	ceilingLimit := a.GetContextCeiling()
 
 	if len(parts) == 1 {
 		headerStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
@@ -46,11 +44,12 @@ func handleContextCommand(
 		fmt.Fprintln(w, headerStyle.Render("│  CONTEXT WINDOW & ADAPTIVE SIZING CONFIGURATION                                                   │"))
 		fmt.Fprintln(w, headerStyle.Render("├───────────────────────────────────────────────────────────────────────────────────────────────────┤"))
 		fmt.Fprintf(w, "  %s:\n", titleStyle.Render("Context Status"))
-		compactionLimit := a.CompactionLimit(effLimit)
+		compactionLimit := a.CompactionLimit(ceilingLimit)
 		thresholdPct := int(a.CompressionThreshold()*100.0 + 0.5)
 		fmt.Fprintf(w, "    Current Prompt Tokens:  %s\n", valueStyle.Render(fmt.Sprintf("%d", pTok)))
 		fmt.Fprintf(w, "    Auto-Compaction Limit:  %s tokens (%d%% threshold)\n", valueStyle.Render(fmt.Sprintf("%d", compactionLimit)), thresholdPct)
 		fmt.Fprintf(w, "    Effective Active Tier:  %s tokens\n", valueStyle.Render(fmt.Sprintf("%d", effLimit)))
+		fmt.Fprintf(w, "    Effective Ceiling:      %s tokens\n", valueStyle.Render(fmt.Sprintf("%d", ceilingLimit)))
 		fmt.Fprintf(w, "    Configured Ceiling:     %s tokens\n", valueStyle.Render(fmt.Sprintf("%d", a.Config.ContextWindowLimit)))
 		if serverLimit > 0 {
 			fmt.Fprintf(w, "    Server Detected Limit:  %s tokens\n", valueStyle.Render(fmt.Sprintf("%d", serverLimit)))
@@ -92,12 +91,19 @@ func handleContextCommand(
 		arg := strings.ToLower(parts[1])
 		enable := arg == "auto" || arg == "on" || arg == "enable"
 		next.AutoAdaptContext = enable
+		if enable {
+			p := strings.ToLower(strings.TrimSpace(next.ContextProfile))
+			if p == "8k" || p == "local-8k" {
+				next.ContextProfile = ""
+			}
+		}
 		if !applyContext() {
 			return
 		}
 		newLimit := a.GetEffectiveContextLimit(pTok)
+		newCeiling := a.GetContextCeiling()
 		if enable {
-			fmt.Fprintf(w, "context auto-adaptation enabled (active tier: %d tokens).\n", newLimit)
+			fmt.Fprintf(w, "context auto-adaptation enabled (active tier: %d tokens, ceiling: %d tokens).\n", newLimit, newCeiling)
 		} else {
 			fmt.Fprintf(w, "context auto-adaptation disabled (ceiling: %d tokens).\n", newLimit)
 		}
@@ -109,10 +115,13 @@ func handleContextCommand(
 			return
 		}
 		next.ContextWindowLimit = newLimit
+		if newLimit <= next.MinContextWindow {
+			next.AutoAdaptContext = false
+		}
 		if !applyContext() {
 			return
 		}
 		activeLimit := a.GetEffectiveContextLimit(pTok)
-		fmt.Fprintf(w, "context window limit set to %d tokens (active limit: %d tokens).\n", newLimit, activeLimit)
+		fmt.Fprintf(w, "context window limit set to %d tokens (active limit: %d tokens, ceiling: %d tokens).\n", newLimit, activeLimit, a.GetContextCeiling())
 	}
 }

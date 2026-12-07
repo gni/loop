@@ -343,7 +343,7 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, includeSubagentTools 
 	return SystemPromptConfig{
 		Catalog:         a.PromptCatalog(),
 		Task:            a.knowledgeObjective(),
-		ContextTokens:   a.GetEffectiveContextLimit(0),
+		ContextTokens:   a.GetContextCeiling(),
 		BaseInstruction: instruction,
 		WorkspaceRoot:   tool.FirstNonEmpty(a.WorkspaceRoot, "."),
 		SkillsDir:       skillsDir,

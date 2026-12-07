@@ -22,7 +22,9 @@ type handoffArguments struct {
 
 func prepareHandoff(ctx tool.AgentContext, arguments string, inherited []string) (string, error) {
 	budget := maxHandoffBytes
-	if capacity, ok := ctx.(interface{ GetEffectiveContextLimit(int) int }); ok {
+	if capacity, ok := ctx.(interface{ GetContextCeiling() int }); ok {
+		budget = min(budget, max(1024, capacity.GetContextCeiling()))
+	} else if capacity, ok := ctx.(interface{ GetEffectiveContextLimit(int) int }); ok {
 		budget = min(budget, max(1024, capacity.GetEffectiveContextLimit(0)))
 	}
 	if len(arguments) > budget*6 {

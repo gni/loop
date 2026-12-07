@@ -28,19 +28,20 @@ type WireResponseSnapshot struct {
 // WireExchange stores the exact HTTP wire request (redacted URL and headers,
 // byte-for-byte JSON body) and outcome for one inference call.
 type WireExchange struct {
-	ID         int
-	Timestamp  time.Time
-	API        string
-	Model      string
-	Method     string
-	URL        string
-	Headers    map[string]string
-	Body       []byte
-	StatusCode int
-	Duration   time.Duration
-	Error      string
-	ErrorBody  string
-	Response   *WireResponseSnapshot
+	ID           int
+	Timestamp    time.Time
+	API          string
+	Model        string
+	Method       string
+	URL          string
+	Headers      map[string]string
+	Body         []byte
+	StatusCode   int
+	Duration     time.Duration
+	Error        string
+	ErrorBody    string
+	RawToolCalls []db.ToolCall
+	Response     *WireResponseSnapshot
 }
 
 func cloneWireExchange(ex WireExchange) WireExchange {
@@ -48,6 +49,9 @@ func cloneWireExchange(ex WireExchange) WireExchange {
 	out.Headers = maps.Clone(ex.Headers)
 	if ex.Body != nil {
 		out.Body = append([]byte(nil), ex.Body...)
+	}
+	if ex.RawToolCalls != nil {
+		out.RawToolCalls = append([]db.ToolCall(nil), ex.RawToolCalls...)
 	}
 	if ex.Response != nil {
 		respCopy := *ex.Response
@@ -121,6 +125,23 @@ func (a *Agent) BeginWireExchange(ex WireExchange) int {
 		dl.LogWireRequest(stored)
 	}
 	return id
+}
+
+// RecordWireRawToolCalls stores the raw tool calls assembled directly from the
+// server stream before client-side bleed sanitization or canonicalization.
+func (a *Agent) RecordWireRawToolCalls(id int, calls []db.ToolCall) {
+	if a == nil || id <= 0 || len(calls) == 0 {
+		return
+	}
+	copied := append([]db.ToolCall(nil), calls...)
+	a.wireMu.Lock()
+	for i := len(a.wireExchanges) - 1; i >= 0; i-- {
+		if a.wireExchanges[i].ID == id {
+			a.wireExchanges[i].RawToolCalls = copied
+			break
+		}
+	}
+	a.wireMu.Unlock()
 }
 
 // FinishWireExchange attaches HTTP status, latency, error details, and parsed

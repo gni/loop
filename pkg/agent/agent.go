@@ -106,13 +106,14 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 		Guided:           NewGuidedController(guidedEnabled),
 	}
 	a.LLMProvider = &OpenAICompatibleProvider{
-		Config:            cfg,
-		HTTPClient:        httpClient,
-		ChunkDropObserver: a.recordDroppedChunk,
-		ResolveCredential: a.resolveCredential,
-		OnWireRequest:     a.BeginWireExchange,
-		OnWireResponse:    a.FinishWireExchange,
-		SessionModels:     a.SessionModels,
+		Config:             cfg,
+		HTTPClient:         httpClient,
+		ChunkDropObserver:  a.recordDroppedChunk,
+		ResolveCredential:  a.resolveCredential,
+		OnWireRequest:      a.BeginWireExchange,
+		OnWireRawToolCalls: a.RecordWireRawToolCalls,
+		OnWireResponse:     a.FinishWireExchange,
+		SessionModels:      a.SessionModelsFor,
 	}
 
 	a.FileObservations.SetDisabled(cfg != nil && !cfg.FileObservationGuard)

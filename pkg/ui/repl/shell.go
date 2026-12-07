@@ -81,7 +81,6 @@ func (shell *manualShell) execute(
 	bashSyntaxColor := liveSettings.BashSyntaxColor
 	collapseResults := liveSettings.CollapseResults
 	promptStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
-	ppWriter.BeginScrollEntry()
 	if strings.HasPrefix(strings.TrimLeft(line, " \t"), "!") {
 		cleaned := strings.ReplaceAll(strings.ReplaceAll(cmdStr, "\r\n", "\n"), "\r", "\n")
 		rawLines := strings.Split(cleaned, "\n")
@@ -222,6 +221,9 @@ func (shell *manualShell) execute(
 	output := sanitizedCommandOutput(stdout)
 	errOutput := sanitizedCommandOutput(stderr)
 
+	if collapseResults && err != nil && errOutput != "" {
+		fmt.Fprintln(ppWriter, errOutput)
+	}
 	if err != nil {
 		fmt.Fprintf(ppWriter, "command failed: %v\n", err)
 	}
@@ -240,9 +242,8 @@ func (shell *manualShell) execute(
 		combined = "(command completed with no output)"
 	}
 	if collapseResults && err == nil {
-		trimmedOut := strings.TrimRight(combined, "\r\n")
-		if trimmedOut != "" {
-			render.RenderCollapsedNotice(ppWriter, len(strings.Split(trimmedOut, "\n")), theme)
+		if lineCount := render.ManualShellOutputLineCount(combined); lineCount > 0 {
+			render.RenderCollapsedNotice(ppWriter, lineCount, theme)
 		}
 	}
 
@@ -279,7 +280,6 @@ func startManualCommandIndicator(theme style.UITheme, showMicroseconds bool) fun
 	return func() {
 		close(stop)
 		<-stopped
-		doneMark := style.ActivitySpinnerIdle(theme) + " "
-		ui.DrawStaticStatsLine(os.Stderr, theme, "", doneMark+elapsedText())
+		ui.DrawStaticStatsLine(os.Stderr, theme, "", "")
 	}
 }

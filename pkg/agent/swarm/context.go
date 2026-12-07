@@ -171,6 +171,13 @@ func (mac *multiAgentContext) InvalidateReadCoverage(path string) {
 	}
 }
 
+func (mac *multiAgentContext) GetContextCeiling() int {
+	if mac.ma != nil && mac.ma.BaseAgent != nil {
+		return mac.ma.BaseAgent.GetContextCeiling()
+	}
+	return 8192
+}
+
 func (mac *multiAgentContext) GetEffectiveContextLimit(tokens int) int {
 	if mac.ma != nil && mac.ma.BaseAgent != nil {
 		return mac.ma.BaseAgent.GetEffectiveContextLimit(tokens)

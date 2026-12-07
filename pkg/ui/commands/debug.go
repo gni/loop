@@ -45,7 +45,7 @@ func handleDebugCommand(a *agent.Agent, parts []string, w io.Writer) {
 		renderWireExchange(w, ex, mode)
 	case "show":
 		if len(parts) < 3 {
-			fmt.Fprintln(w, "usage: /debug show <id> [meta|messages|tools|raw]")
+			fmt.Fprintln(w, "usage: /debug show <id> [meta|messages|tools|response|raw]")
 			return
 		}
 		id, err := strconv.Atoi(strings.TrimSpace(parts[2]))
@@ -90,7 +90,29 @@ func handleDebugCommand(a *agent.Agent, parts []string, w io.Writer) {
 		}
 		handleDebugPayloadsUpdate(a, enabled, w)
 	default:
-		fmt.Fprintln(w, "usage: /debug [status | list | last [meta|messages|tools|raw] | show <id> [mode] | save [path] [raw] | on [path] | off | payloads on|off]")
+		fmt.Fprintln(w, "usage: /debug [status | list | last [meta|messages|tools|response|raw] | show <id> [mode] | save [path] [raw] | on [path] | off | payloads on|off]")
+	}
+}
+
+// HandleActiveTurnDebugCommand executes non-blocking /debug controls immediately
+// while a turn is actively running so users can save the latest API exchange or
+// toggle debug logging without waiting for generation to stop.
+func HandleActiveTurnDebugCommand(a *agent.Agent, parts []string) (string, bool) {
+	if a == nil || len(parts) < 2 {
+		return "", false
+	}
+	sub := strings.ToLower(strings.TrimSpace(parts[1]))
+	switch sub {
+	case "save", "dump", "on", "enable", "off", "disable", "payloads", "payload":
+		var buf bytes.Buffer
+		handleDebugCommand(a, parts, &buf)
+		lines := strings.Split(strings.TrimSpace(buf.String()), "\n")
+		if len(lines) > 0 && strings.TrimSpace(lines[0]) != "" {
+			return strings.TrimSpace(lines[0]), true
+		}
+		return "debug command applied", true
+	default:
+		return "", false
 	}
 }
 
@@ -129,11 +151,11 @@ func renderDebugStatus(a *agent.Agent, w io.Writer) {
 			len(exchanges), last.ID, last.Method, last.URL, last.API, last.StatusCode, len(last.Body), last.Duration.Round(time.Millisecond))
 	}
 	fmt.Fprintln(w, "commands:")
-	fmt.Fprintln(w, "  /debug last [meta|messages|tools|raw]  inspect exact wire JSON sent to the API endpoint")
-	fmt.Fprintln(w, "  /debug list | /debug show <id> [mode]  list or inspect recent captured API requests")
-	fmt.Fprintln(w, "  /debug save [path] [raw]               write exact last wire JSON to a file (default: last_api_request.json)")
-	fmt.Fprintln(w, "  /debug on [path] | /debug off          enable or disable debug_log_file")
-	fmt.Fprintln(w, "  /debug payloads on|off                 toggle full wire JSON & payload logging in debug_log_file")
+	fmt.Fprintln(w, "  /debug last [meta|messages|tools|response|raw]  inspect exact wire JSON and server response")
+	fmt.Fprintln(w, "  /debug list | /debug show <id> [mode]           list or inspect recent captured API requests")
+	fmt.Fprintln(w, "  /debug save [path] [raw]                        write exact last wire JSON to a file (default: last_api_request.json)")
+	fmt.Fprintln(w, "  /debug on [path] | /debug off                   enable or disable debug_log_file")
+	fmt.Fprintln(w, "  /debug payloads on|off                          toggle full wire JSON & payload logging in debug_log_file")
 }
 
 func renderWireExchangeList(a *agent.Agent, w io.Writer) {
@@ -153,7 +175,7 @@ func renderWireExchangeList(a *agent.Agent, w io.Writer) {
 		fmt.Fprintf(w, "  #%d [%s] %s %s  api=%s model=%s  %s  %d bytes  %v\n",
 			ex.ID, ex.Timestamp.Format("15:04:05"), ex.Method, ex.URL, ex.API, ex.Model, status, len(ex.Body), ex.Duration.Round(time.Millisecond))
 	}
-	fmt.Fprintln(w, "tip: run /debug show <id> [meta|messages|tools|raw] or /debug last")
+	fmt.Fprintln(w, "tip: run /debug show <id> [meta|messages|tools|response|raw] or /debug last")
 }
 
 func renderWireExchange(w io.Writer, ex agent.WireExchange, mode string) {
@@ -190,21 +212,65 @@ func renderWireExchange(w io.Writer, ex agent.WireExchange, mode string) {
 	switch mode {
 	case "meta", "summary":
 		renderWirePayloadSummary(w, ex.Body)
+		renderWireResponseSnapshot(w, ex, false)
 	case "messages", "msgs":
 		renderWirePayloadField(w, ex.Body, "messages", "input", "contents")
 	case "tools":
 		renderWirePayloadField(w, ex.Body, "tools")
+	case "response", "resp", "res":
+		renderWireResponseSnapshot(w, ex, true)
 	case "", "full", "pretty", "json":
 		fmt.Fprintln(w, "Body JSON:")
 		fmt.Fprintln(w, formatPrettyJSON(ex.Body))
+		renderWireResponseSnapshot(w, ex, false)
 	default:
-		fmt.Fprintf(w, "unknown mode %q (use meta, messages, tools, raw, or omit for full JSON)\n", mode)
+		fmt.Fprintf(w, "unknown mode %q (use meta, messages, tools, response, raw, or omit for full JSON)\n", mode)
 		return
 	}
 
 	if strings.TrimSpace(ex.ErrorBody) != "" {
 		fmt.Fprintln(w, "Server Error Body:")
 		fmt.Fprintln(w, formatPrettyJSON([]byte(ex.ErrorBody)))
+	}
+}
+
+func renderWireResponseSnapshot(w io.Writer, ex agent.WireExchange, includeText bool) {
+	if ex.Response == nil && len(ex.RawToolCalls) == 0 {
+		if includeText {
+			fmt.Fprintln(w, "Response: (pending or no parsed response captured yet)")
+		}
+		return
+	}
+	fmt.Fprintln(w, "Response:")
+	if ex.Response != nil {
+		fmt.Fprintf(w, "  stop_reason=%q  prompt_tokens=%d  completion_tokens=%d  cache_read=%d  cache_write=%d\n",
+			ex.Response.StopReason, ex.Response.PromptTokens, ex.Response.CompletionTokens,
+			ex.Response.CacheReadTokens, ex.Response.CacheWriteTokens)
+	}
+	rawCalls := ex.RawToolCalls
+	if len(rawCalls) > 0 {
+		fmt.Fprintf(w, "  Server ToolCalls (raw before sanitization: %d):\n", len(rawCalls))
+		for i, tc := range rawCalls {
+			fmt.Fprintf(w, "    [%d] id=%s name=%s raw_args=%s\n", i, tc.ID, tc.Function.Name, tc.Function.Arguments)
+			if ex.Response != nil && i < len(ex.Response.ToolCalls) && ex.Response.ToolCalls[i].Function.Arguments != tc.Function.Arguments {
+				fmt.Fprintf(w, "        sanitized_args=%s\n", ex.Response.ToolCalls[i].Function.Arguments)
+			}
+		}
+	} else if ex.Response != nil && len(ex.Response.ToolCalls) > 0 {
+		fmt.Fprintf(w, "  ToolCalls (%d):\n", len(ex.Response.ToolCalls))
+		for i, tc := range ex.Response.ToolCalls {
+			fmt.Fprintf(w, "    [%d] id=%s name=%s args=%s\n", i, tc.ID, tc.Function.Name, tc.Function.Arguments)
+		}
+	} else {
+		fmt.Fprintln(w, "  ToolCalls: 0")
+	}
+	if includeText && ex.Response != nil {
+		if ex.Response.ReasoningContent != "" {
+			fmt.Fprintf(w, "  Reasoning (%d bytes):\n%s\n", len(ex.Response.ReasoningContent), ex.Response.ReasoningContent)
+		}
+		if ex.Response.Content != "" {
+			fmt.Fprintf(w, "  Content (%d bytes):\n%s\n", len(ex.Response.Content), ex.Response.Content)
+		}
 	}
 }
 

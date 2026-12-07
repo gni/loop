@@ -208,8 +208,10 @@ func PrintSessionHistory(
 				}
 				if output != "" {
 					trimmedOut := strings.TrimRight(output, "\r\n")
-					if collapse && trimmedOut != "" {
-						RenderCollapsedNotice(w, len(strings.Split(trimmedOut, "\n")), theme)
+					if collapse && trimmedOut != "" && !manualShellHasError(trimmedOut) {
+						if count := ManualShellOutputLineCount(trimmedOut); count > 0 {
+							RenderCollapsedNotice(w, count, theme)
+						}
 					} else if bashSyntaxColor {
 						renderManualShellHistoryOutput(w, cmdStr, output, theme)
 					} else {
@@ -431,6 +433,36 @@ func messageLineChanges(msg db.Message) *evidence.LineChanges {
 		return nil
 	}
 	return msg.Evidence.LineChanges
+}
+
+// ManualShellOutputLineCount returns the number of actual command output lines
+// in a stored manual shell transcript, excluding synthetic section headers.
+func ManualShellOutputLineCount(output string) int {
+	trimmed := strings.TrimRight(output, "\r\n")
+	if trimmed == "" {
+		return 0
+	}
+	count := 0
+	for _, line := range strings.Split(trimmed, "\n") {
+		switch strings.TrimSpace(line) {
+		case "stdout:", "stderr:", "error:":
+			continue
+		}
+		count++
+	}
+	if count == 0 {
+		return len(strings.Split(trimmed, "\n"))
+	}
+	return count
+}
+
+func manualShellHasError(output string) bool {
+	for _, line := range strings.Split(output, "\n") {
+		if strings.TrimSpace(line) == "error:" {
+			return true
+		}
+	}
+	return false
 }
 
 func renderManualShellHistoryOutput(w io.Writer, cmdStr, output string, theme style.UITheme) {

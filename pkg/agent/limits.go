@@ -10,7 +10,7 @@ func (a *Agent) GetToolOutputByteLimit() int {
 			budget = a.Config.MaxToolOutputBytes
 		}
 		a.LLMProviderMu.RUnlock()
-		budget = min(budget, max(512, a.GetEffectiveContextLimit(0)/2))
+		budget = min(budget, max(512, a.GetContextCeiling()/2))
 	}
 	return budget
 }

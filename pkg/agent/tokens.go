@@ -3,6 +3,7 @@ package agent
 import (
 	"encoding/json"
 	"math"
+	"strings"
 	"time"
 
 	"loop/pkg/agent/tool"
@@ -153,12 +154,58 @@ func CacheTokenTotals(history []db.Message) (int, int) {
 
 var DefaultContextTiers = []int{8192, 16384, 32768, 65536, 131072, 262144, 524288, 1048576}
 
+func isExplicitSmallContextProfile(profile string) bool {
+	p := strings.ToLower(strings.TrimSpace(profile))
+	return p == "8k" || p == "local-8k"
+}
+
+// ResolveContextCeiling returns the maximum usable context window for cfg and
+// the detected server/model limit. When auto-adaptation is enabled and
+// context_window_limit is still at the conservative 8k default (without an
+// explicit 8k profile), a larger serverLimit raises the ceiling so dynamic
+// tier scaling can actually grow past 8k.
+func ResolveContextCeiling(cfg *config.Config, serverLimit int) int {
+	if cfg == nil {
+		if serverLimit > 0 {
+			return serverLimit
+		}
+		return config.DefaultContextWindowLimit
+	}
+	configuredLimit := cfg.ContextWindowLimit
+	if configuredLimit <= 0 {
+		configuredLimit = config.DefaultContextWindowLimit
+	}
+	if cfg.AutoAdaptContext && serverLimit > configuredLimit &&
+		configuredLimit <= config.DefaultContextWindowLimit &&
+		!isExplicitSmallContextProfile(cfg.ContextProfile) {
+		return serverLimit
+	}
+	if serverLimit > 0 {
+		return min(configuredLimit, serverLimit)
+	}
+	return configuredLimit
+}
+
+func adaptiveTierPromotionRatio(threshold float64) float64 {
+	promote := 0.70
+	if threshold > 0 && threshold < 0.80 {
+		promote = max(0.40, threshold-0.10)
+	}
+	return promote
+}
+
 func GetAdaptiveContextLimit(currentTokens int, serverLimit int, configuredLimit int, minWindow int, autoAdapt bool) int {
+	return getAdaptiveContextLimit(currentTokens, serverLimit, configuredLimit, minWindow, autoAdapt, 0, false)
+}
+
+func getAdaptiveContextLimit(currentTokens int, serverLimit int, configuredLimit int, minWindow int, autoAdapt bool, threshold float64, expandDefaultCeiling bool) int {
 	maxCeiling := configuredLimit
 	if maxCeiling <= 0 {
 		maxCeiling = config.DefaultContextWindowLimit
 	}
-	if serverLimit > 0 {
+	if autoAdapt && expandDefaultCeiling && serverLimit > maxCeiling && maxCeiling <= config.DefaultContextWindowLimit {
+		maxCeiling = serverLimit
+	} else if serverLimit > 0 {
 		maxCeiling = min(maxCeiling, serverLimit)
 	}
 
@@ -175,6 +222,7 @@ func GetAdaptiveContextLimit(currentTokens int, serverLimit int, configuredLimit
 
 	reserve := min(4096, max(1, maxCeiling/4))
 	neededTokens := min(currentTokens, maxCeiling) + reserve
+	promoteRatio := adaptiveTierPromotionRatio(threshold)
 
 	tiers := []int{minWindow}
 	for _, t := range DefaultContextTiers {
@@ -187,10 +235,14 @@ func GetAdaptiveContextLimit(currentTokens int, serverLimit int, configuredLimit
 	}
 
 	for _, tier := range tiers {
-		if tier >= neededTokens {
-			if tier > maxCeiling {
-				return maxCeiling
-			}
+		if tier >= maxCeiling {
+			return maxCeiling
+		}
+		// Promote strictly before approaching the current tier's compaction
+		// threshold so auto-adapt never traps compaction at intermediate tiers
+		// (e.g. 27.8k < 32k-4k on 32k/64k/128k tiers).
+		promoteAt := int(float64(tier) * promoteRatio)
+		if tier >= neededTokens && (promoteAt <= 0 || currentTokens < promoteAt) {
 			return tier
 		}
 	}
@@ -202,6 +254,8 @@ func ResolveAdaptiveContextLimit(cfg *config.Config, serverLimit, currentTokens 
 	autoAdapt := true
 	minWindow := config.DefaultMinContextWindow
 	configuredLimit := config.DefaultContextWindowLimit
+	threshold := 0.0
+	expandDefault := true
 	if cfg != nil {
 		autoAdapt = cfg.AutoAdaptContext
 		if cfg.MinContextWindow > 0 {
@@ -210,8 +264,10 @@ func ResolveAdaptiveContextLimit(cfg *config.Config, serverLimit, currentTokens 
 		if cfg.ContextWindowLimit > 0 {
 			configuredLimit = cfg.ContextWindowLimit
 		}
+		threshold = cfg.CompressionThreshold
+		expandDefault = !isExplicitSmallContextProfile(cfg.ContextProfile)
 	}
-	return GetAdaptiveContextLimit(currentTokens, serverLimit, configuredLimit, minWindow, autoAdapt)
+	return getAdaptiveContextLimit(currentTokens, serverLimit, configuredLimit, minWindow, autoAdapt, threshold, expandDefault)
 }
 
 func CalculateHistoryTokens(history []db.Message) (int, int) {
@@ -326,12 +382,8 @@ func (a *Agent) GetLatestAssistantCompletionTokens(messages []db.Message) int {
 	return 0
 }
 
-func (a *Agent) GetEffectiveContextLimit(currentPromptTokens int) int {
-	if a == nil {
-		return config.DefaultContextWindowLimit
-	}
+func (a *Agent) detectedServerContextLimitLocked() int {
 	serverLimit := 0
-	a.LLMProviderMu.RLock()
 	if detector, ok := a.LLMProvider.(ContextLimitDetector); ok {
 		serverLimit = detector.GetDetectedContextLimit()
 	}
@@ -342,7 +394,38 @@ func (a *Agent) GetEffectiveContextLimit(currentPromptTokens int) int {
 			}
 		}
 	}
-	limit := ResolveAdaptiveContextLimit(a.Config, serverLimit, currentPromptTokens)
+	return serverLimit
+}
+
+// DetectedContextLimit returns the smallest positive context window reported by
+// server probing or active model metadata (including /model find session models).
+func (a *Agent) DetectedContextLimit() int {
+	if a == nil {
+		return 0
+	}
+	a.LLMProviderMu.RLock()
+	defer a.LLMProviderMu.RUnlock()
+	return a.detectedServerContextLimitLocked()
+}
+
+// GetContextCeiling returns the maximum usable context window for the active
+// provider and configuration (used for compaction, tool output budgets, and
+// capacity planning rather than the idle adaptive tier floor).
+func (a *Agent) GetContextCeiling() int {
+	if a == nil {
+		return config.DefaultContextWindowLimit
+	}
+	a.LLMProviderMu.RLock()
+	defer a.LLMProviderMu.RUnlock()
+	return ResolveContextCeiling(a.Config, a.detectedServerContextLimitLocked())
+}
+
+func (a *Agent) GetEffectiveContextLimit(currentPromptTokens int) int {
+	if a == nil {
+		return config.DefaultContextWindowLimit
+	}
+	a.LLMProviderMu.RLock()
+	limit := ResolveAdaptiveContextLimit(a.Config, a.detectedServerContextLimitLocked(), currentPromptTokens)
 	a.LLMProviderMu.RUnlock()
 
 	return limit

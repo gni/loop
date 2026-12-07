@@ -324,7 +324,28 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 			ui.TerminalMu.Lock()
 			ui.DrawConsoleStaticControlsLocked(os.Stderr, a, kiReader, false)
 			ui.TerminalMu.Unlock()
+			ppWriter.BeginScrollEntry()
+			for _, previous := range messages {
+				if previous.Role != "system" {
+					fmt.Fprintln(ppWriter)
+					break
+				}
+			}
+			beforeCount := len(messages)
+			chatHistory.BeginTurn()
 			shell.execute(cmdStr, line, promptPrefix, a, ppWriter, &messages, currentSessionID, kiReader, theme)
+			if len(messages) > beforeCount {
+				chatHistory.FinishTurn(messages[beforeCount:])
+			} else {
+				chatHistory.FinishTurn(nil)
+			}
+			if kiReader.ApplyPendingCollapse() || kiReader.ConsumePendingThemeRefresh() {
+				if a.LiveSettings().NativeScroll {
+					ui.RedrawScreen(os.Stderr, a, kiReader)
+				} else {
+					chatHistory.RepaintTurns()
+				}
+			}
 			refreshREPLStatus(a, messages, allowedTools, mam, kiReader, false)
 			continue
 		}

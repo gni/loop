@@ -150,6 +150,13 @@ func handleActiveTurnSlashCommand(
 		showNotice("theme: " + canon)
 		return true
 
+	case "/debug":
+		if notice, handled := commands.HandleActiveTurnDebugCommand(a, parts); handled {
+			showNotice(notice)
+			return true
+		}
+		return false
+
 	case "/config", "/set":
 		if cmd == "/config" && len(parts) == 1 {
 			openActiveTurnConfigModal(kiReader, showNotice, "general")

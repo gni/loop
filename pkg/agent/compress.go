@@ -149,7 +149,13 @@ func (a *Agent) AutoCompactionDue(messages []db.Message, promptTokens, completio
 // the already retained suffix again can otherwise summarize it after every hi.
 // Explicit compression and recovery after a real overflow bypass this gate.
 func (a *Agent) autoCompactionDue(messages []db.Message, promptTokens, completionTokens, effectiveLimit int) bool {
-	if len(messages) <= 4 || !a.CompactionTrigger(promptTokens, completionTokens, effectiveLimit) {
+	compactionEffective := effectiveLimit
+	if a != nil {
+		if ceiling := a.GetContextCeiling(); ceiling > compactionEffective {
+			compactionEffective = ceiling
+		}
+	}
+	if len(messages) <= 4 || !a.CompactionTrigger(promptTokens, completionTokens, compactionEffective) {
 		return false
 	}
 	for index := len(messages) - 1; index >= 0; index-- {
@@ -294,7 +300,8 @@ func (a *Agent) CompressHistoryWithOutcome(
 		a.emit(Event{Type: "compaction_end", SessionID: sessionID, IsError: compressionErr != nil, Data: metrics})
 	}()
 
-	keepBudget := min(a.GetLimits().CompactionKeepRecentTokens, max(512, a.GetEffectiveContextLimit(0)/3))
+	ceilingLimit := a.GetContextCeiling()
+	keepBudget := min(a.GetLimits().CompactionKeepRecentTokens, max(512, ceilingLimit/3))
 	keepMsgCount := keepRecentMessageCount(snapshot, keepBudget)
 	keepIdx := len(snapshot) - keepMsgCount
 	if keepIdx <= 1 {
@@ -304,7 +311,7 @@ func (a *Agent) CompressHistoryWithOutcome(
 
 	toCompress := snapshot[1:keepIdx]
 
-	transcriptBudget := min(64000, max(4000, a.GetEffectiveContextLimit(0)*2))
+	transcriptBudget := min(64000, max(4000, ceilingLimit*2))
 	transcript := compactionTranscript(toCompress, transcriptBudget)
 	readFilesMap, modifiedFilesMap := observedCompactionFiles(toCompress)
 
@@ -401,7 +408,7 @@ func (a *Agent) CompressHistoryWithOutcome(
 					if now := time.Now(); now.Sub(lastDraw) >= 100*time.Millisecond {
 						live := a.LiveSettings()
 						toks := DisplayTokensFromChars(streamChars)
-						a.UI.UpdateStatus(live.Model, -1, -1, toks, CompactionLimit(a.GetEffectiveContextLimit(0)), true, CalcStreamTPS(toks, genStart, now), a.CountActiveTasks(), live.ShowTokens)
+						a.UI.UpdateStatus(live.Model, -1, -1, toks, a.CompactionLimit(ceilingLimit), true, CalcStreamTPS(toks, genStart, now), a.CountActiveTasks(), live.ShowTokens)
 						a.UI.DrawStatusBar(rawW, theme)
 						lastDraw = now
 					}

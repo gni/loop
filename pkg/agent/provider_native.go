@@ -442,6 +442,9 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 	}
 
 	state.argumentBuffers.flush(state.calls)
+	if wireID > 0 && len(state.calls) > 0 && p.OnWireRawToolCalls != nil {
+		p.OnWireRawToolCalls(wireID, orderedToolCalls(state.calls))
+	}
 	if err := validateProviderCalls(state.calls); err != nil {
 		return result, err
 	}

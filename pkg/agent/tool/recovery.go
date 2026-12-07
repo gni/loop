@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 
 	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/domain/diagnostic"
@@ -49,7 +50,7 @@ func RecoveryFor(name, arguments string, err error) *diagnostic.Recovery {
 		recovery.Tool, next = "read", map[string]any{"path": target}
 	case diagnostic.MissingPath:
 		recovery.Instruction = "Locate the intended path before trying again. A missing path does not establish that a new file should be created."
-		if target != "" {
+		if target != "" && !filetool.HasLeakedToolMarkup(target) && !strings.ContainsAny(target, "\r\n\"'{}[]") {
 			recovery.Tool, next = "find_files", map[string]any{"pattern": filepath.Base(target), "limit": 20}
 		}
 	case diagnostic.PermissionDenied:

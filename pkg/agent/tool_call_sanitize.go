@@ -37,9 +37,12 @@ func sanitizeProviderCalls(calls map[int]*db.ToolCall) {
 }
 
 // sanitizeToolCallArguments repairs tool arguments corrupted by server-side
-// XML tool-call parser bleeds without altering legitimate file contents or code.
+// XML or JSON tool-call parser bleeds without altering legitimate file contents or code.
 func sanitizeToolCallArguments(name, arguments string) (string, bool) {
-	if !strings.Contains(arguments, "<") {
+	if !strings.Contains(arguments, "<") &&
+		!strings.Contains(arguments, `\"`) &&
+		!strings.Contains(arguments, "tool_uses") &&
+		!strings.Contains(arguments, "recipient_name") {
 		return arguments, false
 	}
 	trimmed := strings.TrimSpace(arguments)
@@ -85,7 +88,7 @@ func sanitizeToolArgObject(normName string, obj map[string]any) bool {
 }
 
 func sanitizeToolArgField(normName, key, val string) (string, bool) {
-	if !strings.Contains(val, "<") {
+	if !strings.ContainsAny(val, "<\"") {
 		return val, false
 	}
 	lowerKey := strings.ToLower(strings.TrimSpace(key))

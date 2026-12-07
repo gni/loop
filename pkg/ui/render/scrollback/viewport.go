@@ -174,7 +174,7 @@ func DrawChatViewportOverlay(w io.Writer, rows, previous []string) {
 		}
 		if !havePrev {
 			begin()
-			fmt.Fprintf(&frame, "\x1b[%d;1H%s%s\x1b[K", row+1, text, terminal.ResetAttributes)
+			fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s%s", row+1, text, terminal.ResetAttributes)
 			continue
 		}
 
@@ -182,7 +182,7 @@ func DrawChatViewportOverlay(w io.Writer, rows, previous []string) {
 		prev, okPrev := parseOverlayRow(previous[row])
 		if !okCur || !okPrev {
 			begin()
-			fmt.Fprintf(&frame, "\x1b[%d;1H%s%s\x1b[K", row+1, text, terminal.ResetAttributes)
+			fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s%s", row+1, text, terminal.ResetAttributes)
 			continue
 		}
 		maxLen := max(len(cur), len(prev))
@@ -284,7 +284,7 @@ func DrawChatViewportAtomic(w io.Writer, rows, previous []string, hint, previous
 			continue
 		}
 		begin()
-		fmt.Fprintf(&frame, "\x1b[%d;1H%s%s\x1b[K", row+1, text, terminal.ResetAttributes)
+		fmt.Fprintf(&frame, "\x1b[%d;1H\x1b[2K%s%s", row+1, text, terminal.ResetAttributes)
 	}
 	statsText := hint
 	if statsText == "" {

@@ -73,17 +73,23 @@ func (p *OpenAICompatibleProvider) budgetRequestContextWithFallback(ctx context.
 	if anchorIdx >= 0 && anchorIdx < len(clean) {
 		initialTokens = anchorPrompt + requestTokensFor(clean[anchorIdx:], preserveReasoning)
 	}
-	contextLimit := ResolveAdaptiveContextLimit(p.Config, p.GetDetectedContextLimit(), initialTokens)
+	serverLimit := p.GetDetectedContextLimit()
+	selected := p.selectedModel()
+	if selected.ContextWindow > 0 && (serverLimit <= 0 || selected.ContextWindow < serverLimit) {
+		serverLimit = selected.ContextWindow
+	}
+	ceilingLimit := ResolveContextCeiling(p.Config, serverLimit)
+	contextLimit := ResolveAdaptiveContextLimit(p.Config, serverLimit, initialTokens)
 	taskLimit := run.RequestTokenLimit(ctx)
 	if taskLimit < 0 {
 		return nil, 0, run.ErrTokenBudget
 	}
 	if taskLimit > 0 {
+		ceilingLimit = min(ceilingLimit, taskLimit)
 		contextLimit = min(contextLimit, taskLimit)
 	}
-	selected := p.selectedModel()
-	if selected.ContextWindow > 0 {
-		contextLimit = min(contextLimit, selected.ContextWindow)
+	if contextLimit > ceilingLimit {
+		contextLimit = ceilingLimit
 	}
 	output := config.DefaultMaxCompletionTokens
 	if p.Config != nil && p.Config.MaxCompletionTokens > 0 {
@@ -92,25 +98,34 @@ func (p *OpenAICompatibleProvider) budgetRequestContextWithFallback(ctx context.
 	if selected.MaxOutput > 0 {
 		output = min(output, selected.MaxOutput)
 	}
-	output = min(output, max(1, contextLimit/4))
-	floor := min(output, limits.For(p).CompletionTokenFloor, max(1, contextLimit/16))
-	// JSON framing, tool wrappers, and tokenizer differences are not captured
-	// by the character-based fallback estimate. Preserve a small safety margin.
-	headroom := max(64, contextLimit/20)
-	available := contextLimit - floor - headroom
+	output = min(output, max(1, ceilingLimit/4))
+
+	var floor, headroom, available, preferredOutput, preferredAvailable int
+	recomputeWindow := func(limit int) {
+		contextLimit = limit
+		floor = min(output, limits.For(p).CompletionTokenFloor, max(1, contextLimit/16))
+		// JSON framing, tool wrappers, and tokenizer differences are not captured
+		// by the character-based fallback estimate. Preserve a small safety margin.
+		headroom = max(64, contextLimit/20)
+		available = contextLimit - floor - headroom
+		// Reserve only a practical output floor before mutating or evicting history.
+		// Using the full MaxCompletionTokens ceiling (e.g. 32k on a 128k window)
+		// here would trigger premature history compaction around 89k tokens and
+		// wipe the KV cache long before auto-compaction (109k), even though
+		// budget.Output already clamps max_tokens smoothly to ceilingLimit-used-headroom.
+		preferredOutput = min(output, max(floor, min(2048, contextLimit/16)))
+		preferredAvailable = contextLimit - preferredOutput - headroom
+	}
+	recomputeWindow(contextLimit)
+	if available <= 0 && p.Config != nil && p.Config.AutoAdaptContext && contextLimit < ceilingLimit {
+		recomputeWindow(ceilingLimit)
+	}
 	if available <= 0 {
 		if taskLimit > 0 {
 			return nil, 0, run.ErrTokenBudget
 		}
 		return nil, 0, &run.InferenceFailure{Kind: run.ContextOverflow, Cause: fmt.Errorf("reserved output exceeds model context limit %d", contextLimit)}
 	}
-	// Reserve only a practical output floor before mutating or evicting history.
-	// Using the full MaxCompletionTokens ceiling (e.g. 32k on a 128k window)
-	// here would trigger premature history compaction around 89k tokens and
-	// wipe the KV cache long before auto-compaction (109k), even though
-	// budget.Output already clamps max_tokens smoothly to contextLimit-used-headroom.
-	preferredOutput := min(output, max(floor, min(2048, contextLimit/16)))
-	preferredAvailable := contextLimit - preferredOutput - headroom
 	originalCount := len(clean)
 	// A measured request may have a different token density than the fallback.
 	// Retain the conservative ratio if the server becomes unavailable mid-trim.
@@ -148,9 +163,26 @@ func (p *OpenAICompatibleProvider) budgetRequestContextWithFallback(ctx context.
 				used = int(scaled)
 			}
 		}
+		if p.Config != nil && p.Config.AutoAdaptContext && contextLimit < ceilingLimit {
+			promoted := ResolveAdaptiveContextLimit(p.Config, serverLimit, used)
+			if taskLimit > 0 {
+				promoted = min(promoted, taskLimit)
+			}
+			promoted = min(promoted, ceilingLimit)
+			if promoted > contextLimit {
+				recomputeWindow(promoted)
+			}
+			if used > preferredAvailable && contextLimit < ceilingLimit {
+				recomputeWindow(ceilingLimit)
+			}
+		}
+		outputCeiling := contextLimit
+		if p.Config != nil && p.Config.AutoAdaptContext && ceilingLimit > outputCeiling {
+			outputCeiling = ceilingLimit
+		}
 		budget := contextBreakdownFor(clean, schemaTokens, preserveReasoning)
 		budget.Limit, budget.Input, budget.Headroom = contextLimit, used, headroom
-		budget.Output = max(0, min(output, contextLimit-used-headroom))
+		budget.Output = max(0, min(output, outputCeiling-used-headroom))
 		budget.Measured, budget.Removed = measured, originalCount-len(clean)
 		p.setContextBudget(budget)
 		if used <= preferredAvailable {
