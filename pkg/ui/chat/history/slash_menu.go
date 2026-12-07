@@ -600,6 +600,52 @@ func (h *ChatHistory) acceptSlashItemLocked(idx int) (emit []byte, syncDraft str
 	return append([]byte(string(interceptor.PromptReplaceLineKey)), '\r'), "", false
 }
 
+// AcceptSlashMenuEnter resolves Enter synchronously from PromptEditor against
+// the exact current prompt draft, preventing fast/pasted slash commands from
+// racing with asynchronous input-filter state.
+func (h *ChatHistory) AcceptSlashMenuEnter(draft string) (replacement string, submit bool, handled bool) {
+	if h == nil || !h.slashMenuOpenAtomic.Load() {
+		return "", false, false
+	}
+	ui.TerminalMu.Lock()
+	defer ui.TerminalMu.Unlock()
+	if !h.shouldRenderSlashMenuLocked() {
+		return "", false, false
+	}
+	idx := min(max(0, h.slashSelected), len(h.slashItems)-1)
+	item := h.slashItems[idx]
+	if !h.slashForced && !item.TakesArgs && strings.TrimSpace(draft) == item.Name {
+		h.setSlashMenuOpenLocked(false)
+		h.slashItems = nil
+		h.slashQuery = ""
+		h.slashTitle = ""
+		h.slashSelected = 0
+		h.slashScroll = 0
+		h.paintLocked()
+		h.redrawPromptSeparatorLocked()
+		return "", false, false
+	}
+	replacement = item.Name
+	if item.TakesArgs && !strings.HasSuffix(replacement, " ") {
+		replacement += " "
+	}
+	h.slashForced = false
+	if item.TakesArgs {
+		h.slashDismissedQuery = ""
+		return replacement, false, true
+	}
+	h.slashDismissedQuery = replacement
+	h.setSlashMenuOpenLocked(false)
+	h.slashItems = nil
+	h.slashQuery = ""
+	h.slashTitle = ""
+	h.slashSelected = 0
+	h.slashScroll = 0
+	h.paintLocked()
+	h.redrawPromptSeparatorLocked()
+	return replacement, true, true
+}
+
 func (h *ChatHistory) handleSlashMenuEnter() (handled bool, emit []byte) {
 	if !h.slashMenuOpenAtomic.Load() || h.reader == nil || (!h.reader.IsAtMainPrompt.Load() && !h.reader.ActiveTurn.Load()) {
 		return false, nil

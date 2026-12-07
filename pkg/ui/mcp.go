@@ -13,6 +13,7 @@ import (
 	"loop/pkg/agent/swarm"
 	"loop/pkg/config"
 	"loop/pkg/db"
+	"loop/pkg/ui/interactive"
 	imcp "loop/pkg/ui/interactive/mcp"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/style"
@@ -111,7 +112,11 @@ func HandleMCPCommand(
 		}, Statuses: a.MCPServerStatuses, Configuration: a.Configuration})
 		InitStatusBar(os.Stderr)
 		if errInteractive != nil {
-			fmt.Fprintf(w, "MCP settings menu failed: %v\n", errInteractive)
+			if errors.Is(errInteractive, interactive.ErrSelectionCancelled) {
+				fmt.Fprintln(w, "MCP configuration cancelled (changes were not saved; press Esc or Ctrl+S to save).")
+			} else {
+				fmt.Fprintf(w, "MCP settings menu failed: %v\n", errInteractive)
+			}
 		} else if newConfig != nil && (a.Config.MCP != newConfig.MCP || !config.MCPServersEqual(a.Config.MCPServers, newConfig.MCPServers)) {
 			applyMCP(newConfig)
 		}

@@ -1,6 +1,7 @@
 package history
 
 import (
+	"fmt"
 	"strings"
 	"unicode/utf8"
 
@@ -123,6 +124,23 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 	}
 }
 
+func (h *ChatHistory) reportConfigSaveError(err error) {
+	if err == nil || h == nil || h.a == nil {
+		return
+	}
+	msg := fmt.Sprintf("setting updated in memory, but could not save to %s: %v", h.a.SaveConfigPath(), err)
+	live := h.a.LiveSettings()
+	noticeStyle := ui.NoticeStyle(style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme), msg)
+	if hw := h.Writer(); hw != nil && !h.closed.Load() {
+		hw.EnsureNewline()
+		fmt.Fprintln(hw, noticeStyle.Render(msg))
+		return
+	}
+	if h.reader != nil && h.reader.W != nil {
+		fmt.Fprintln(h.reader.W, noticeStyle.Render(msg))
+	}
+}
+
 func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte) {
 	if h.a == nil || h.reader == nil {
 		return false, nil
@@ -139,12 +157,15 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 		}); err != nil {
 			return false, nil
 		}
-		_ = h.a.SaveConfig()
+		saveErr := h.a.SaveConfig()
 		live := h.a.LiveSettings()
 		theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 		ui.TerminalMu.Lock()
 		ui.DrawStaticPromptSeparatorLocked(h.reader.W, live.ShowThinking, live.ReasoningEffort, theme)
 		ui.TerminalMu.Unlock()
+		if saveErr != nil {
+			h.reportConfigSaveError(saveErr)
+		}
 		return true, nil
 	case render.HoverReasoningBadge:
 		order := []string{"off", "low", "medium", "high", "max"}
@@ -164,12 +185,15 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 		}); err != nil {
 			return false, nil
 		}
-		_ = h.a.SaveConfig()
+		saveErr := h.a.SaveConfig()
 		live := h.a.LiveSettings()
 		theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 		ui.TerminalMu.Lock()
 		ui.DrawStaticPromptSeparatorLocked(h.reader.W, live.ShowThinking, live.ReasoningEffort, theme)
 		ui.TerminalMu.Unlock()
+		if saveErr != nil {
+			h.reportConfigSaveError(saveErr)
+		}
 		return true, nil
 	case render.HoverCollapseBadge:
 		if h.reader.ActiveTurn.Load() {
@@ -181,7 +205,7 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 		}); err != nil {
 			return false, nil
 		}
-		_ = h.a.SaveConfig()
+		saveErr := h.a.SaveConfig()
 		live := h.a.LiveSettings()
 		ui.SetCollapseStatus(live.CollapseResults)
 		theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
@@ -195,6 +219,9 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 			h.paintLocked()
 		}
 		ui.TerminalMu.Unlock()
+		if saveErr != nil {
+			h.reportConfigSaveError(saveErr)
+		}
 		return true, nil
 	case render.HoverQueueBadge:
 		if h.reader.QueueLen() == 0 {
@@ -247,8 +274,10 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 			if !blocked {
 				switch string(key) {
 				case "\r":
-					if handled, emit := h.handleSlashMenuEnter(); handled {
-						return emit
+					if h.reader != nil && h.reader.ActiveTurn.Load() {
+						if handled, emit := h.handleSlashMenuEnter(); handled {
+							return emit
+						}
 					}
 				case "\x1b":
 					if handled, emit := h.handleSlashMenuEscape(); handled {
@@ -375,8 +404,13 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 	if !approval && !mouse && h.slashMenuOpenAtomic.Load() {
 		switch action {
 		case "\r":
-			if handled, emit := h.handleSlashMenuEnter(); handled {
-				return emit
+			// At the main prompt, PromptEditor handles slash-menu Enter synchronously
+			// against the exact current line so burst/pasted commands like
+			// "/config set <key> <val>\r" cannot race with stale menu state.
+			if h.reader != nil && h.reader.ActiveTurn.Load() {
+				if handled, emit := h.handleSlashMenuEnter(); handled {
+					return emit
+				}
 			}
 		case "\x1b":
 			if handled, emit := h.handleSlashMenuEscape(); handled {

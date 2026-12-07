@@ -238,14 +238,11 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	}
 	prev := a.Config
 	prevGuided := cur.GuidedMode
+	prevPromptState := livePromptState(cur)
 
+	// UI & display settings (all except NativeScroll, which changes terminal mode).
 	cur.CollapseResults = normalizedNext.CollapseResults
 	cur.ShowThinking = normalizedNext.ShowThinking
-	cur.GuidedMode = normalizedNext.GuidedMode
-	cur.AutoApprove = normalizedNext.AutoApprove
-	cur.ParallelToolCalls = normalizedNext.ParallelToolCalls
-	cur.BatchFailFast = normalizedNext.BatchFailFast
-	cur.ReasoningEffort = normalizedNext.ReasoningEffort
 	cur.Theme = normalizedNext.Theme
 	cur.SyntaxTheme = normalizedNext.SyntaxTheme
 	cur.BashSyntaxColor = normalizedNext.BashSyntaxColor
@@ -266,12 +263,71 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	cur.LogoBrightness = normalizedNext.LogoBrightness
 	cur.PromptMaxLines = normalizedNext.PromptMaxLines
 	cur.HistoryPageSize = normalizedNext.HistoryPageSize
+	cur.MaxPasteLines = normalizedNext.MaxPasteLines
+	cur.MaxPasteChars = normalizedNext.MaxPasteChars
+
+	// Safe scalar inference settings (provider/endpoint/model/APIKey/capabilities stay structural).
+	cur.ReasoningEffort = normalizedNext.ReasoningEffort
+	cur.Temperature = normalizedNext.Temperature
+	cur.FrequencyPenalty = normalizedNext.FrequencyPenalty
+	cur.PresencePenalty = normalizedNext.PresencePenalty
+	cur.MaxCompletionTokens = normalizedNext.MaxCompletionTokens
+	cur.CompactPrompt = normalizedNext.CompactPrompt
+	cur.ToolExposure = normalizedNext.ToolExposure
+	cur.Timeout = normalizedNext.Timeout
+	if cur.ActiveProvider != "" && cur.ActiveProvider == normalizedNext.ActiveProvider && cur.Providers != nil {
+		if curProf, ok := cur.Providers[cur.ActiveProvider]; ok {
+			if nextProf, okNext := normalizedNext.Providers[cur.ActiveProvider]; okNext && nextProf.Timeout == normalizedNext.Timeout {
+				curProf.Timeout = normalizedNext.Timeout
+				cur.Providers[cur.ActiveProvider] = curProf
+			}
+		}
+	}
+	cur.PromptCacheBreakpoints = normalizedNext.PromptCacheBreakpoints
+
+	// Context, compression, step, and subagent budget settings.
+	cur.MaxReasoningSteps = normalizedNext.MaxReasoningSteps
+	cur.AdaptiveSteps = normalizedNext.AdaptiveSteps
+	cur.SubagentTimeout = normalizedNext.SubagentTimeout
+	cur.SubagentTokenBudget = normalizedNext.SubagentTokenBudget
+	cur.MaxSubagentDepth = normalizedNext.MaxSubagentDepth
+	cur.ContextWindowLimit = normalizedNext.ContextWindowLimit
+	cur.ContextProfile = normalizedNext.ContextProfile
+	cur.AutoAdaptContext = normalizedNext.AutoAdaptContext
+	cur.HistoryCompression = normalizedNext.HistoryCompression
+	cur.MinContextWindow = normalizedNext.MinContextWindow
+	cur.CompressionThreshold = normalizedNext.CompressionThreshold
+	cur.RecapInterval = normalizedNext.RecapInterval
+	cur.Recap = normalizedNext.Recap
+
+	// Behavior, execution guards, and memory settings (hooks & disabled_tools stay structural).
+	cur.GuidedMode = normalizedNext.GuidedMode
+	cur.AutoApprove = normalizedNext.AutoApprove
+	cur.ParallelToolCalls = normalizedNext.ParallelToolCalls
+	cur.BatchFailFast = normalizedNext.BatchFailFast
 	cur.AskUserMode = normalizedNext.AskUserMode
 	cur.DirectCommands = normalizedNext.DirectCommands
+	cur.RepeatReminderThresholds = normalizedNext.RepeatReminderThresholds
+	cur.RepeatGuardLimit = normalizedNext.RepeatGuardLimit
+	cur.PersistentBash = normalizedNext.PersistentBash
+	cur.AtomicWrites = normalizedNext.AtomicWrites
+	cur.StrictSyntax = normalizedNext.StrictSyntax
 	cur.FileObservationGuard = normalizedNext.FileObservationGuard
+	cur.ShellTimeout = normalizedNext.ShellTimeout
+	cur.ShellScanDefaults = normalizedNext.ShellScanDefaults
+	cur.ExtensionTimeout = normalizedNext.ExtensionTimeout
+	cur.MaxToolOutputBytes = normalizedNext.MaxToolOutputBytes
+	cur.ContextFiles = normalizedNext.ContextFiles
+	cur.MemoryPolicy = normalizedNext.MemoryPolicy
 	cur.DebugLogPayloads = normalizedNext.DebugLogPayloads
+	cur.Nostop = normalizedNext.Nostop
 	cur.Limits = limits.Resolve(normalizedNext.Limits)
 	cur.NormalizeSafety()
+
+	if err = cur.ValidateSettings(); err != nil {
+		a.LLMProviderMu.Unlock()
+		return false, false, err
+	}
 
 	hasStructural = !reflect.DeepEqual(cur, normalizedNext)
 	applied = !reflect.DeepEqual(prev, cur)
@@ -279,7 +335,10 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	if applied {
 		a.Config = cur
 		a.ensureGuided().SetEnabled(cur.GuidedMode)
-		if cur.GuidedMode != prevGuided {
+		if a.FileObservations != nil {
+			a.FileObservations.SetDisabled(!cur.FileObservationGuard)
+		}
+		if cur.GuidedMode != prevGuided || livePromptState(cur) != prevPromptState {
 			a.markSystemPromptDirty()
 		}
 		uiSink = a.UI
@@ -295,4 +354,41 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 		}
 	}
 	return applied, hasStructural, nil
+}
+
+type promptAffectingLiveState struct {
+	compactPrompt      bool
+	toolExposure       string
+	contextFiles       bool
+	memoryPolicy       string
+	contextProfile     string
+	contextWindowLimit int
+	autoAdaptContext   bool
+	minContextWindow   int
+	recap              bool
+	recapInterval      int
+	askUserMode        string
+	persistentBash     bool
+	strictSyntax       bool
+}
+
+func livePromptState(cfg *config.Config) promptAffectingLiveState {
+	if cfg == nil {
+		return promptAffectingLiveState{}
+	}
+	return promptAffectingLiveState{
+		compactPrompt:      cfg.CompactPrompt,
+		toolExposure:       cfg.ToolExposure,
+		contextFiles:       cfg.ContextFiles,
+		memoryPolicy:       cfg.MemoryPolicy,
+		contextProfile:     cfg.ContextProfile,
+		contextWindowLimit: cfg.ContextWindowLimit,
+		autoAdaptContext:   cfg.AutoAdaptContext,
+		minContextWindow:   cfg.MinContextWindow,
+		recap:              cfg.Recap,
+		recapInterval:      cfg.RecapInterval,
+		askUserMode:        cfg.AskUserMode,
+		persistentBash:     cfg.PersistentBash,
+		strictSyntax:       cfg.StrictSyntax,
+	}
 }

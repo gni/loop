@@ -194,7 +194,7 @@ func (h *ChatHistory) ResetSession(id string, initial []db.Message) error {
 	}
 	if notice != "" {
 		live := h.a.LiveSettings()
-		noticeStyle := style.NewStyle().Foreground(style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme).Success).Italic(true)
+		noticeStyle := ui.NoticeStyle(style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme), notice)
 		_, _ = h.writer.WriteLocked([]byte(noticeStyle.Render(notice) + "\n"))
 	}
 	h.setSessionContext(id)

@@ -77,6 +77,16 @@ func RestoreAfterModal(w io.Writer, a *agent.Agent, kiReader *keyInterceptorRead
 	}
 }
 
+// NoticeStyle styles a screen-redraw notice using the error color for failure
+// messages and the success color otherwise.
+func NoticeStyle(theme style.UITheme, notice string) style.Style {
+	lower := strings.ToLower(notice)
+	if strings.Contains(lower, "could not save") || strings.Contains(lower, "failed") || strings.Contains(lower, "error") {
+		return style.NewStyle().Foreground(theme.Error).Italic(true)
+	}
+	return style.NewStyle().Foreground(theme.Success).Italic(true)
+}
+
 func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader, notice string) {
 	TerminalMu.Lock()
 	uiImpl := getUI()
@@ -97,7 +107,7 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 		TerminalMu.Unlock()
 		if notice != "" {
 			live := a.LiveSettings()
-			noticeStyle := style.NewStyle().Foreground(style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme).Success).Italic(true)
+			noticeStyle := NoticeStyle(style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme), notice)
 			if hw := history.Writer(); hw != nil {
 				hw.EnsureNewline()
 				fmt.Fprintln(hw, noticeStyle.Render(notice))
@@ -143,7 +153,7 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 	}
 
 	if notice != "" {
-		noticeStyle := style.NewStyle().Foreground(activeTheme.Success).Italic(true)
+		noticeStyle := NoticeStyle(activeTheme, notice)
 		fmt.Fprintln(cwBuf, noticeStyle.Render(notice))
 		fmt.Fprintln(cwBuf)
 	}

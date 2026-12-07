@@ -17,8 +17,13 @@ func saveProjectConfig(ctx context.Context, cfg *Config) error {
 		return err
 	}
 	current.UpdateActiveProvider()
+	baseCfg, err := Clone(cfg.ProjectBase)
+	if err != nil {
+		return err
+	}
+	baseCfg.UpdateActiveProvider()
 	values := projectValue(reflect.ValueOf(current)).(map[string]any)
-	base := projectValue(reflect.ValueOf(cfg.ProjectBase)).(map[string]any)
+	base := projectValue(reflect.ValueOf(baseCfg)).(map[string]any)
 	delta, changed := projectDifference(values, base)
 	patch := make(map[string]any)
 	if changed {
@@ -75,8 +80,19 @@ func projectValue(value reflect.Value) any {
 		result := make(map[string]any)
 		for i := 0; i < value.NumField(); i++ {
 			field := value.Type().Field(i)
+			if !field.IsExported() {
+				continue
+			}
+			if field.Anonymous && field.Tag.Get("json") == "" {
+				if embedded, ok := projectValue(value.Field(i)).(map[string]any); ok {
+					for k, v := range embedded {
+						result[k] = v
+					}
+				}
+				continue
+			}
 			key := strings.Split(field.Tag.Get("json"), ",")[0]
-			if !field.IsExported() || key == "" || key == "-" {
+			if key == "" || key == "-" {
 				continue
 			}
 			result[key] = projectValue(value.Field(i))

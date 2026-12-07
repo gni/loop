@@ -255,7 +255,7 @@ func RunCategorizedSettingsLoop(
 							noticeText = err.Error()
 							noticeIsError = true
 						} else if changed {
-							noticeText = msg
+							noticeText = msg + " (press Esc or Ctrl+S to save)"
 							noticeIsError = false
 						}
 					} else {
@@ -272,7 +272,7 @@ func RunCategorizedSettingsLoop(
 		}
 
 		key := string(keyData)
-		if (termW < 18 || termH < 6) && key != "\x1b" && key != "\x03" && key != "\x04" {
+		if (termW < 18 || termH < 6) && key != "\x1b" && key != "\x13" && key != "\x03" && key != "\x04" {
 			continue
 		}
 
@@ -319,7 +319,7 @@ func RunCategorizedSettingsLoop(
 					noticeText = err.Error()
 					noticeIsError = true
 				} else {
-					noticeText = fmt.Sprintf("%s -> %s", items[selectedIdx].Name, items[selectedIdx].Value())
+					noticeText = fmt.Sprintf("%s -> %s (press Esc or Ctrl+S to save)", items[selectedIdx].Name, items[selectedIdx].Value())
 					noticeIsError = false
 				}
 				comp.Invalidate()
@@ -334,7 +334,7 @@ func RunCategorizedSettingsLoop(
 					noticeText = err.Error()
 					noticeIsError = true
 				} else {
-					noticeText = fmt.Sprintf("%s -> %s", items[selectedIdx].Name, items[selectedIdx].Value())
+					noticeText = fmt.Sprintf("%s -> %s (press Esc or Ctrl+S to save)", items[selectedIdx].Name, items[selectedIdx].Value())
 					noticeIsError = false
 				}
 				comp.Invalidate()
@@ -343,8 +343,10 @@ func RunCategorizedSettingsLoop(
 				noticeText = ""
 			}
 			continue
+		case "\x13": // Ctrl+S: save and exit
+			return nil
 		case "\x03", "\x04":
-			return fmt.Errorf("cancelled")
+			return ErrSelectionCancelled
 		case " ":
 			if searchQuery == "" && len(items) > 0 && selectedIdx >= 0 && selectedIdx < len(items) {
 				item := items[selectedIdx]
@@ -353,7 +355,7 @@ func RunCategorizedSettingsLoop(
 						noticeText = err.Error()
 						noticeIsError = true
 					} else {
-						noticeText = fmt.Sprintf("%s -> %s", item.Name, item.Value())
+						noticeText = fmt.Sprintf("%s -> %s (press Esc or Ctrl+S to save)", item.Name, item.Value())
 						noticeIsError = false
 					}
 					comp.Invalidate()
@@ -369,7 +371,7 @@ func RunCategorizedSettingsLoop(
 					noticeText = err.Error()
 					noticeIsError = true
 				} else if changed {
-					noticeText = msg
+					noticeText = msg + " (press Esc or Ctrl+S to save)"
 					noticeIsError = false
 				}
 			}
@@ -589,12 +591,15 @@ func renderCategorizedSettingsRows(
 
 	rows = append(rows, extras...)
 
-	footer := "  Tab/Shift+Tab category · ↑↓ move · ←→/Space cycle · Enter/click edit · Esc save"
-	if availW < 82 {
-		footer = "  Tab cat · ↑↓ move · ←→ cycle · Enter/click · Esc save"
+	footer := "  Tab/Shift+Tab category · ↑↓ move · ←→/Space cycle · Enter/click edit · Esc/Ctrl+S save · Ctrl+C cancel"
+	if availW < 104 {
+		footer = "  Tab cat · ↑↓ move · ←→ cycle · Enter/click · Esc/Ctrl+S save · Ctrl+C cancel"
 	}
-	if availW < 54 {
-		footer = "  Tab cat · ↑↓ · Enter/click · Esc"
+	if availW < 78 {
+		footer = "  Tab cat · ↑↓ · Enter · Esc save · Ctrl+C cancel"
+	}
+	if availW < 50 {
+		footer = "  Tab · ↑↓ · Esc save · ^C cancel"
 	}
 	rows = append(rows, muted.Render(style.TruncateCells(footer, availW)))
 

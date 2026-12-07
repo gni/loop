@@ -1,6 +1,7 @@
 package repl
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"reflect"
@@ -115,7 +116,11 @@ func handleActiveTurnSlashCommand(
 			showNotice(err.Error())
 			return true
 		}
-		_ = a.SaveConfig()
+		if saveErr := a.SaveConfig(); saveErr != nil {
+			refreshActiveTurnChrome(kiReader)
+			showNotice(fmt.Sprintf("reasoning effort: %s (could not save: %v)", effort, saveErr))
+			return true
+		}
 		refreshActiveTurnChrome(kiReader)
 		showNotice("reasoning effort: " + effort)
 		return true
@@ -138,7 +143,7 @@ func handleActiveTurnSlashCommand(
 			showNotice(err.Error())
 			return true
 		}
-		_ = a.SaveConfig()
+		saveErr := a.SaveConfig()
 		live := a.LiveSettings()
 		resolved := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 		kiReader.SetTheme(resolved)
@@ -147,7 +152,11 @@ func handleActiveTurnSlashCommand(
 		} else {
 			refreshActiveTurnChrome(kiReader)
 		}
-		showNotice("theme: " + canon)
+		if saveErr != nil {
+			showNotice(fmt.Sprintf("theme: %s (could not save: %v)", canon, saveErr))
+		} else {
+			showNotice("theme: " + canon)
+		}
 		return true
 
 	case "/debug":
@@ -222,13 +231,17 @@ func handleActiveTurnBoolToggle(
 		showNotice(err.Error())
 		return true
 	}
-	_ = kiReader.Agent.SaveConfig()
+	saveErr := kiReader.Agent.SaveConfig()
 	refreshActiveTurnChrome(kiReader)
 	state := "off"
 	if enabled {
 		state = "on"
 	}
-	showNotice(fmt.Sprintf("%s: %s", label, state))
+	if saveErr != nil {
+		showNotice(fmt.Sprintf("%s: %s (could not save: %v)", label, state, saveErr))
+	} else {
+		showNotice(fmt.Sprintf("%s: %s", label, state))
+	}
 	return true
 }
 
@@ -289,7 +302,11 @@ func openActiveTurnConfigModal(kiReader *interceptor.KeyInterceptorReader, showN
 
 		notice := ""
 		if runErr != nil {
-			notice = fmt.Sprintf("settings menu failed: %v", runErr)
+			if errors.Is(runErr, interactive.ErrSelectionCancelled) {
+				notice = "settings cancelled (changes not saved)"
+			} else {
+				notice = fmt.Sprintf("settings menu failed: %v", runErr)
+			}
 		} else if next != nil && !reflect.DeepEqual(cfg, next) {
 			applied, hasStructural, applyErr := a.ApplyLiveConfigFields(next)
 			if applyErr != nil {
@@ -299,19 +316,25 @@ func openActiveTurnConfigModal(kiReader *interceptor.KeyInterceptorReader, showN
 				// structural changes too; otherwise preserve the applied live ones.
 				if fullErr := a.UpdateConfig(next); agent.ConfigApplied(fullErr) {
 					limits.Set(a.Config.Limits)
-					_ = a.SaveConfig()
-					notice = "config updated"
+					if saveErr := a.SaveConfig(); saveErr != nil {
+						notice = fmt.Sprintf("config applied in memory, but could not save to %s: %v", a.SaveConfigPath(), saveErr)
+					} else {
+						notice = "config updated. saved to " + a.SaveConfigPath()
+					}
 				} else if applied {
-					_ = a.SaveConfig()
-					notice = "live settings applied; model/provider changes require idle"
+					if saveErr := a.SaveConfig(); saveErr != nil {
+						notice = fmt.Sprintf("live settings applied, but could not save (%v); model/provider/MCP/TLS changes require idle", saveErr)
+					} else {
+						notice = "live settings saved; model/provider/MCP/TLS changes require idle"
+					}
 				} else {
-					notice = "model/provider changes require idle (wait or press Esc)"
+					notice = "model/provider/MCP/TLS changes require idle (wait or press Esc)"
 				}
 			} else if applied {
 				if saveErr := a.SaveConfig(); saveErr != nil {
-					notice = "settings applied in memory (could not save)"
+					notice = fmt.Sprintf("settings applied in memory, but could not save to %s: %v", a.SaveConfigPath(), saveErr)
 				} else {
-					notice = "config updated"
+					notice = "config updated. saved to " + a.SaveConfigPath()
 				}
 			}
 

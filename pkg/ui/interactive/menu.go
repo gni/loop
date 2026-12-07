@@ -600,8 +600,10 @@ func RunSettingsMenuLoop(rlInput io.Reader, rlOutput io.Writer, theme style.UITh
 				}
 			}
 			continue
+		case "\x13": // Ctrl+S: save and exit
+			return nil
 		case "\x03", "\x04":
-			return fmt.Errorf("cancelled")
+			return ErrSelectionCancelled
 		case " ":
 			if searchQuery == "" && len(filtered) > 0 && selectedIdx >= 0 && selectedIdx < len(filtered) {
 				item := filtered[selectedIdx]

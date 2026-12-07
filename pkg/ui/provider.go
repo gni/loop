@@ -126,7 +126,11 @@ func HandleProviderCommand(
 				updated = true
 			}
 		} else if errInteractive != nil {
-			fmt.Fprintf(w, "error: provider configuration failed: %v\n", errInteractive)
+			if errors.Is(errInteractive, interactive.ErrSelectionCancelled) {
+				fmt.Fprintln(w, "provider configuration cancelled (changes were not saved; press Esc or Ctrl+S to save).")
+			} else {
+				fmt.Fprintf(w, "error: provider configuration failed: %v\n", errInteractive)
+			}
 		}
 
 		RestoreAfterModal(w, a, kiReader)

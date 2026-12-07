@@ -92,6 +92,9 @@ func RunInteractiveProviderConfig(
 							curr := cloned.Providers[pName]
 							curr.Model = strings.TrimSpace(newVal)
 							cloned.Providers[pName] = curr
+							if pName == cloned.ActiveProvider {
+								cloned.Model = curr.Model
+							}
 							return nil
 						},
 					},
@@ -150,6 +153,9 @@ func RunInteractiveProviderConfig(
 								curr := cloned.Providers[pName]
 								curr.Timeout = 0
 								cloned.Providers[pName] = curr
+								if pName == cloned.ActiveProvider {
+									cloned.Timeout = 0
+								}
 								return nil
 							}
 							sec, err := strconv.Atoi(newVal)
@@ -159,6 +165,9 @@ func RunInteractiveProviderConfig(
 							curr := cloned.Providers[pName]
 							curr.Timeout = sec
 							cloned.Providers[pName] = curr
+							if pName == cloned.ActiveProvider {
+								cloned.Timeout = sec
+							}
 							return nil
 						},
 					},

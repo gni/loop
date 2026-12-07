@@ -2,15 +2,148 @@ package config
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
+	"sync"
 
 	"loop/pkg/crypt"
 	"loop/pkg/storage"
 )
+
+type sidecarDigests struct {
+	mcp       [32]byte
+	providers [32]byte
+	auth      [32]byte
+	hasMCP    bool
+	hasProv   bool
+	hasAuth   bool
+}
+
+var (
+	savedSidecarMu      sync.RWMutex
+	savedSidecarDigests = make(map[string]sidecarDigests)
+)
+
+func normalizeConfigDirKey(dir string) string {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return ""
+	}
+	if abs, err := filepath.Abs(dir); err == nil {
+		return filepath.Clean(abs)
+	}
+	return filepath.Clean(dir)
+}
+
+func providerAuthDigest(providers map[string]ProviderConfig) [32]byte {
+	h := sha256.New()
+	names := make([]string, 0, len(providers))
+	for name := range providers {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
+		profile := providers[name]
+		key := strings.TrimSpace(profile.APIKey)
+		if key == "" {
+			continue
+		}
+		if _, isEnv := parseEnvVarKey(key); isEnv {
+			continue
+		}
+		h.Write([]byte(name))
+		h.Write([]byte{0})
+		h.Write([]byte(profile.Endpoint))
+		h.Write([]byte{0})
+		h.Write([]byte(key))
+		h.Write([]byte{0})
+	}
+	var sum [32]byte
+	copy(sum[:], h.Sum(nil))
+	return sum
+}
+
+func computeConfigSidecarDigests(cfg *Config) (sidecarDigests, error) {
+	cloned, err := Clone(cfg)
+	if err != nil {
+		return sidecarDigests{}, err
+	}
+	cloned.NormalizeSafety()
+	cloned.UpdateActiveProvider()
+	cloned.ensureDefaultProvider()
+	mcpPlain, err := encodeMCPFile(cloned.MCPServers)
+	if err != nil {
+		return sidecarDigests{}, err
+	}
+	provPlain, err := encodeProvidersFile(cloned.ActiveProvider, cloned.Providers)
+	if err != nil {
+		return sidecarDigests{}, err
+	}
+	return sidecarDigests{
+		mcp:       sha256.Sum256(mcpPlain),
+		providers: sha256.Sum256(provPlain),
+		auth:      providerAuthDigest(cloned.Providers),
+		hasMCP:    true,
+		hasProv:   true,
+		hasAuth:   true,
+	}, nil
+}
+
+func recordSidecarDigests(dir string, d sidecarDigests) {
+	key := normalizeConfigDirKey(dir)
+	if key == "" {
+		return
+	}
+	savedSidecarMu.Lock()
+	savedSidecarDigests[key] = d
+	savedSidecarMu.Unlock()
+}
+
+func lookupSidecarDigests(dir string) (sidecarDigests, bool) {
+	key := normalizeConfigDirKey(dir)
+	if key == "" {
+		return sidecarDigests{}, false
+	}
+	savedSidecarMu.RLock()
+	d, ok := savedSidecarDigests[key]
+	savedSidecarMu.RUnlock()
+	return d, ok
+}
+
+func prepareSidecarForSave(
+	ctx context.Context,
+	dir, filename, purpose string,
+	plainData []byte,
+	digest, savedDigest [32]byte,
+	hasSaved bool,
+) ([]byte, bool, error) {
+	v := crypt.ActiveVault(dir)
+	if v != nil && v.Unlocked() {
+		sealed, _, err := crypt.SealIfActive(dir, purpose, plainData)
+		if err != nil {
+			return nil, false, fmt.Errorf("seal %s: %w", filename, err)
+		}
+		return sealed, true, nil
+	}
+	sidecarPath := filepath.Join(dir, filename)
+	existing, readErr := storage.ReadFileContext(ctx, sidecarPath, 16<<20)
+	if readErr == nil && crypt.IsSealedEnvelope(existing) {
+		if hasSaved && digest == savedDigest {
+			return nil, false, nil
+		}
+		return nil, false, fmt.Errorf("cannot update PQC-encrypted %s while vault is locked: %w", filename, crypt.ErrVaultLocked)
+	}
+	if readErr != nil && !os.IsNotExist(readErr) {
+		return nil, false, fmt.Errorf("read %s before save: %w", filename, readErr)
+	}
+	return plainData, true, nil
+}
 
 func encodeMCPFile(servers map[string]MCPServerConfig) ([]byte, error) {
 	if servers == nil {
@@ -234,6 +367,9 @@ func loadConfigWithRaw(ctx context.Context, path string) (*Config, []byte, error
 	if err := applyTimeoutEnvironment(cfg); err != nil {
 		return nil, nil, err
 	}
+	if digests, err := computeConfigSidecarDigests(cfg); err == nil {
+		recordSidecarDigests(dir, digests)
+	}
 
 	return cfg, data, nil
 }
@@ -316,27 +452,47 @@ func saveConfig(ctx context.Context, path string, cfg *Config, createOnly bool) 
 	if err := syncProviderAuthFile(ctx, dir, cfg.Providers); err != nil {
 		return err
 	}
-	mcpData, err := encodeMCPFile(cfg.MCPServers)
+	saved, hasSaved := lookupSidecarDigests(dir)
+
+	mcpPlain, err := encodeMCPFile(cfg.MCPServers)
 	if err != nil {
 		return err
 	}
-	mcpData, _, err = crypt.SealIfActive(dir, "file:mcp.json", mcpData)
-	if err != nil {
-		return fmt.Errorf("seal MCP configuration: %w", err)
-	}
-	providerData, err := encodeProvidersFile(cfg.ActiveProvider, cfg.Providers)
+	mcpHash := sha256.Sum256(mcpPlain)
+	mcpData, includeMCP, err := prepareSidecarForSave(ctx, dir, "mcp.json", "file:mcp.json", mcpPlain, mcpHash, saved.mcp, hasSaved && saved.hasMCP)
 	if err != nil {
 		return err
 	}
-	providerData, _, err = crypt.SealIfActive(dir, "file:providers.json", providerData)
+
+	providerPlain, err := encodeProvidersFile(cfg.ActiveProvider, cfg.Providers)
 	if err != nil {
-		return fmt.Errorf("seal provider configuration: %w", err)
+		return err
 	}
-	return writeConfigBundle(ctx, []configFileUpdate{
-		{path: path, data: data},
-		{path: filepath.Join(dir, "mcp.json"), data: mcpData},
-		{path: filepath.Join(dir, "providers.json"), data: providerData},
-	}, createOnly)
+	provHash := sha256.Sum256(providerPlain)
+	providerData, includeProv, err := prepareSidecarForSave(ctx, dir, "providers.json", "file:providers.json", providerPlain, provHash, saved.providers, hasSaved && saved.hasProv)
+	if err != nil {
+		return err
+	}
+
+	updates := []configFileUpdate{{path: path, data: data}}
+	if includeMCP {
+		updates = append(updates, configFileUpdate{path: filepath.Join(dir, "mcp.json"), data: mcpData})
+	}
+	if includeProv {
+		updates = append(updates, configFileUpdate{path: filepath.Join(dir, "providers.json"), data: providerData})
+	}
+	if err := writeConfigBundle(ctx, updates, createOnly); err != nil {
+		return err
+	}
+	recordSidecarDigests(dir, sidecarDigests{
+		mcp:       mcpHash,
+		providers: provHash,
+		auth:      providerAuthDigest(cfg.Providers),
+		hasMCP:    true,
+		hasProv:   true,
+		hasAuth:   true,
+	})
+	return nil
 }
 
 func WritePrivateFile(path string, data []byte) error {

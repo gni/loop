@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -61,7 +62,11 @@ func handleConfigCommand(
 		ui.InitStatusBar(os.Stderr)
 		if err != nil {
 			ui.RestoreAfterModal(w, a, kiReader)
-			fmt.Fprintf(w, "settings menu failed: %v\n", err)
+			if errors.Is(err, interactive.ErrSelectionCancelled) {
+				fmt.Fprintln(w, "settings cancelled (changes were not saved; press Esc or Ctrl+S to save).")
+			} else {
+				fmt.Fprintf(w, "settings menu failed: %v\n", err)
+			}
 			return
 		}
 		if next == nil || reflect.DeepEqual(a.Config, next) {
@@ -99,8 +104,9 @@ func handleConfigCommand(
 	if history := ui.GetUI().GetChatHistory(); history != nil {
 		history.SetPageSize(a.Config.HistoryPageSize)
 	}
-	saved := saveConfigUpdate(a, w)
-	notice := configUpdateNotice(saved, a.ConfigPath)
+	saveErr := saveConfigUpdate(a, w)
+	savePath := a.SaveConfigPath()
+	notice := configUpdateNotice(saveErr, savePath)
 	if applyErr != nil {
 		notice += "\n" + applyErr.Error()
 	}
@@ -132,8 +138,8 @@ func handleConfigCommand(
 	if applyErr != nil {
 		fmt.Fprintln(w, applyErr)
 	}
-	if saved {
-		fmt.Fprintf(w, "config updated. saved to %s\n", a.ConfigPath)
+	if saveErr == nil {
+		fmt.Fprintf(w, "config updated. saved to %s\n", savePath)
 	}
 	syncCommandStatus(a, messages, *theme, w, kiReader, calcHistoryTokens, true)
 }
@@ -206,9 +212,8 @@ func ApplyActiveTurnConfigSet(a *agent.Agent, parts []string) (applied bool, str
 	var errBuf strings.Builder
 	canonical, _, _ := config.CanonicalSetting(key, value)
 	if canonical == "context_window_limit" && strings.EqualFold(value, "auto") {
-		return false, true, ""
-	}
-	if !setConfigValue(next, key, value, &errBuf) {
+		next.AutoAdaptContext = true
+	} else if !setConfigValue(next, key, value, &errBuf) {
 		msg := strings.TrimSpace(errBuf.String())
 		if msg == "" {
 			msg = fmt.Sprintf("invalid config setting: %s", key)
@@ -230,23 +235,23 @@ func ApplyActiveTurnConfigSet(a *agent.Agent, parts []string) (applied bool, str
 		history.SetPageSize(next.HistoryPageSize)
 	}
 	if saveErr := a.SaveConfig(); saveErr != nil {
-		return true, false, fmt.Sprintf("applied %s = %s (could not save)", key, value)
+		return true, false, fmt.Sprintf("applied %s = %s (could not save: %v)", key, value, saveErr)
 	}
 	return true, false, fmt.Sprintf("applied %s = %s", key, value)
 }
 
-func configUpdateNotice(saved bool, path string) string {
-	if !saved {
-		return "config applied in memory, but could not save to " + path
+func configUpdateNotice(saveErr error, path string) string {
+	if saveErr != nil {
+		return fmt.Sprintf("config applied in memory, but could not save to %s: %v", path, saveErr)
 	}
 	return "config updated. saved to " + path
 }
 
 // saveConfigUpdate reports an applied-but-not-persisted setting rather than success.
-func saveConfigUpdate(a *agent.Agent, w io.Writer) bool {
+func saveConfigUpdate(a *agent.Agent, w io.Writer) error {
 	if err := a.SaveConfig(); err != nil {
-		fmt.Fprintf(w, "config applied in memory, but could not save to %s: %v\n", a.ConfigPath, err)
-		return false
+		fmt.Fprintf(w, "config applied in memory, but could not save to %s: %v\n", a.SaveConfigPath(), err)
+		return err
 	}
-	return true
+	return nil
 }

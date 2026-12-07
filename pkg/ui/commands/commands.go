@@ -308,9 +308,13 @@ func HandleSlashCommand(
 			fmt.Fprintln(w, err)
 			return true, false
 		}
-		saveConfigUpdate(a, w)
+		saveErr := saveConfigUpdate(a, w)
 		ui.SetCollapseStatus(a.LiveSettings().CollapseResults)
-		ui.RedrawScreen(w, a, kiReader)
+		if saveErr != nil {
+			ui.RedrawScreenWithNotice(w, a, kiReader, configUpdateNotice(saveErr, a.SaveConfigPath()))
+		} else {
+			ui.RedrawScreen(w, a, kiReader)
+		}
 		return true, false
 	case "/queue", "/queues":
 		if kiReader == nil {

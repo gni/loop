@@ -80,7 +80,7 @@ type InferenceConfig struct {
 	APIKey                 string                    `json:"api_key,omitempty"`
 	Model                  string                    `json:"model,omitempty"`
 	Temperature            float64                   `json:"temperature"`
-	FrequencyPenalty       float64                   `json:"frequency_penalty,omitempty"`
+	FrequencyPenalty       float64                   `json:"frequency_penalty"`
 	PresencePenalty        float64                   `json:"presence_penalty,omitempty"`
 	SystemInstruction      string                    `json:"system_instruction"`
 	ChatCapabilities       ChatCapabilities          `json:"chat_capabilities"`
@@ -90,7 +90,7 @@ type InferenceConfig struct {
 	MaxCompletionTokens    int                       `json:"max_completion_tokens,omitempty"`
 	CompactPrompt          bool                      `json:"compact_prompt"`
 	ToolExposure           string                    `json:"tool_exposure,omitempty"`
-	Timeout                int                       `json:"timeout,omitempty"`
+	Timeout                int                       `json:"timeout"`
 	PromptCacheBreakpoints bool                      `json:"prompt_cache_breakpoints"`
 }
 

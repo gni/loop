@@ -89,6 +89,22 @@ func (e *PromptEditor) ReadLine() (string, error) {
 					} else {
 						pending = pending[1:]
 					}
+					if e.menu != nil && e.menu.SlashMenuActive() {
+						if accepter, ok := e.menu.(interface {
+							AcceptSlashMenuEnter(string) (string, bool, bool)
+						}); ok {
+							if replacement, submit, handled := accepter.AcceptSlashMenuEnter(line); handled {
+								line = replacement
+								pos = len(line)
+								e.reader.SetPromptDraft(line, utf8.RuneCountInString(line))
+								if !submit {
+									e.menu.SyncSlashMenu(line)
+									dirty = true
+									continue
+								}
+							}
+						}
+					}
 					if len(pending) > 0 {
 						e.pending = append([]byte(nil), pending...)
 					}

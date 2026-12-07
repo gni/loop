@@ -10,17 +10,43 @@ import (
 	"loop/pkg/domain/session"
 )
 
+// SaveConfigPath returns the file path that SaveConfig persists to.
+// When a trusted workspace overrides settings via .loop/config.json, edits save
+// as a delta to that project file so they survive restarts without overwriting
+// global defaults with workspace-specific settings.
+func (a *Agent) SaveConfigPath() string {
+	if a == nil {
+		return ""
+	}
+	a.LLMProviderMu.RLock()
+	defer a.LLMProviderMu.RUnlock()
+	if a.Config != nil && a.Config.ProjectPath != "" && a.Config.ProjectBase != nil {
+		return a.Config.ProjectPath
+	}
+	return a.ConfigPath
+}
+
+func (a *Agent) saveConfigContext() context.Context {
+	if a != nil && a.Lifetime != nil {
+		return a.Lifetime
+	}
+	return context.Background()
+}
+
 // SaveConfig snapshots settings under their owning lock and permits shutdown to
 // interrupt lock acquisition before the configuration transaction starts.
 func (a *Agent) SaveConfig() error {
 	a.LLMProviderMu.Lock()
 	snapshot, err := config.Clone(a.Config)
 	path := a.ConfigPath
+	if snapshot != nil && snapshot.ProjectPath != "" && snapshot.ProjectBase != nil {
+		path = snapshot.ProjectPath
+	}
 	a.LLMProviderMu.Unlock()
 	if err != nil {
 		return err
 	}
-	return config.SaveConfigContext(a.Context(), path, snapshot)
+	return config.SaveConfigContext(a.saveConfigContext(), path, snapshot)
 }
 
 func (a *Agent) SaveMessage(id string, msg db.Message) error {

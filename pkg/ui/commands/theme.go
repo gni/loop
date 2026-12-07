@@ -111,7 +111,7 @@ func handleThemeCommand(
 			fmt.Fprintf(w, "theme update failed: %v\n", err)
 			return
 		}
-		saved := saveConfigUpdate(a, w)
+		saveErr := saveConfigUpdate(a, w)
 		updatedLive := a.LiveSettings()
 		ui.GetUI().SetActiveThemeName(target)
 		*theme = style.ResolveConfiguredTheme(updatedLive.Theme, updatedLive.SyntaxTheme)
@@ -125,8 +125,8 @@ func handleThemeCommand(
 		if notice == "" {
 			notice = fmt.Sprintf("theme switched to %s.", target)
 		}
-		if !saved {
-			notice = fmt.Sprintf("%s (could not save config to %s)", notice, a.ConfigPath)
+		if saveErr != nil {
+			notice = fmt.Sprintf("%s (could not save config to %s: %v)", notice, a.SaveConfigPath(), saveErr)
 		}
 		if kiReader != nil {
 			ui.RedrawScreenWithNotice(w, a, kiReader, notice)

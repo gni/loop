@@ -88,7 +88,13 @@ func RunInteractiveToolsConfig(a *agent.Agent, theme style.UITheme, rlInput io.R
 		return RunSettingsMenuLoop(sr, rlOutput, theme, "tool permissions & availability", itemsProvider, extraRender)
 	})
 	if saveErr != nil {
+		if errors.Is(err, ErrSelectionCancelled) {
+			err = nil
+		}
 		return errors.Join(err, fmt.Errorf("tool permissions applied in memory, but could not save: %w", saveErr))
+	}
+	if errors.Is(err, ErrSelectionCancelled) {
+		return nil
 	}
 	return err
 }

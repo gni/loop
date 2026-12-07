@@ -99,6 +99,8 @@ func syncProviderAuthFile(ctx context.Context, dir string, providers map[string]
 		return nil
 	}
 	authPath := filepath.Join(dir, "auth.json")
+	currentDigest := providerAuthDigest(providers)
+	saved, hasSaved := lookupSidecarDigests(dir)
 	hasLiteralKey := false
 	for _, profile := range providers {
 		key := strings.TrimSpace(profile.APIKey)
@@ -110,9 +112,32 @@ func syncProviderAuthFile(ctx context.Context, dir string, providers map[string]
 			break
 		}
 	}
+	// If provider literal API keys have not changed since this config dir was
+	// loaded or last saved, skip touching auth.json so unrelated settings can
+	// still save while the PQC vault is locked or auth.json is read-only.
+	if hasSaved && saved.hasAuth && currentDigest == saved.auth {
+		if !hasLiteralKey {
+			return nil
+		}
+		if _, err := os.Stat(authPath); err == nil {
+			return nil
+		}
+	}
 	if !hasLiteralKey {
 		if _, err := os.Stat(authPath); os.IsNotExist(err) {
 			return nil
+		}
+	}
+
+	// Never downgrade or fail unrelated saves on an already PQC-sealed auth.json
+	// when the vault is locked.
+	v := crypt.ActiveVault(dir)
+	if v == nil || !v.Unlocked() {
+		if existing, err := storage.ReadFileContext(ctx, authPath, authStoreMaxBytes*4); err == nil && crypt.IsSealedEnvelope(existing) {
+			if !hasLiteralKey && !hasSaved {
+				return nil
+			}
+			return fmt.Errorf("cannot update PQC-encrypted auth.json while vault is locked: %w", crypt.ErrVaultLocked)
 		}
 	}
 
