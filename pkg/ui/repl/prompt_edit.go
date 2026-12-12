@@ -87,6 +87,25 @@ func handlePromptEditKey(line string, pos int, key rune, a *agent.Agent, history
 		newPrefix := string(runes[:start])
 		reader.ResetHistoryIndex()
 		return newPrefix + string(runes[index:]), len(newPrefix), true
+	case interceptor.PromptDeleteWordForwardKey:
+		if pos >= len(line) {
+			return line, pos, true
+		}
+		runes := []rune(line)
+		index := utf8.RuneCountInString(line[:pos])
+		end := index
+		for end < len(runes) && unicode.IsSpace(runes[end]) && runes[end] != '\n' {
+			end++
+		}
+		for end < len(runes) && !unicode.IsSpace(runes[end]) {
+			end++
+		}
+		if end == index && end < len(runes) {
+			end++
+		}
+		newPrefix := string(runes[:index])
+		reader.ResetHistoryIndex()
+		return newPrefix + string(runes[end:]), len(newPrefix), true
 	case interceptor.PromptKillToEndKey:
 		if pos >= len(line) {
 			return line, pos, true

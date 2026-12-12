@@ -57,19 +57,23 @@ func SkipAnsiEscape(s string, start int) int {
 
 // StripAnsi removes ANSI escape codes from str.
 func StripAnsi(str string) string {
-	if !strings.ContainsRune(str, '\x1b') {
+	first := strings.IndexByte(str, '\x1b')
+	if first < 0 {
 		return str
 	}
 	var sb strings.Builder
 	sb.Grow(len(str))
-	for i := 0; i < len(str); {
-		if str[i] == '\x1b' {
-			i = SkipAnsiEscape(str, i)
-			continue
+	sb.WriteString(str[:first])
+	for i := SkipAnsiEscape(str, first); i < len(str); {
+		rel := strings.IndexByte(str[i:], '\x1b')
+		if rel < 0 {
+			sb.WriteString(str[i:])
+			break
 		}
-		r, size := utf8.DecodeRuneInString(str[i:])
-		sb.WriteRune(r)
-		i += size
+		if rel > 0 {
+			sb.WriteString(str[i : i+rel])
+		}
+		i = SkipAnsiEscape(str, i+rel)
 	}
 	return sb.String()
 }
@@ -79,14 +83,28 @@ func TruncateRunes(s string, maxRunes int) string {
 	if maxRunes <= 0 {
 		return ""
 	}
-	runes := []rune(s)
-	if len(runes) <= maxRunes {
+	if len(s) <= maxRunes {
 		return s
 	}
-	if maxRunes <= 3 {
-		return string(runes[:maxRunes])
+	keep := maxRunes
+	if maxRunes > 3 {
+		keep = maxRunes - 3
 	}
-	return string(runes[:maxRunes-3]) + "..."
+	cutIdx := -1
+	count := 0
+	for i := range s {
+		if count == keep {
+			cutIdx = i
+		}
+		count++
+		if count > maxRunes {
+			if maxRunes <= 3 {
+				return s[:cutIdx]
+			}
+			return s[:cutIdx] + "..."
+		}
+	}
+	return s
 }
 
 // CellWidth computes the terminal column width of text without heap-allocating a stripped copy.
@@ -133,6 +151,15 @@ func TruncateCells(text string, limit int) string {
 			out.WriteString(text[i:end])
 			hasEscape = true
 			i = end
+			continue
+		}
+		if b := text[i]; b >= 0x20 && b < 0x7f && (i+1 == len(text) || text[i+1] < utf8.RuneSelf) {
+			if n+1 > limit-1 {
+				break
+			}
+			out.WriteByte(b)
+			n++
+			i++
 			continue
 		}
 		cluster, cells, sz := NextGrapheme(text[i:])
@@ -188,6 +215,15 @@ func HardWrapAnsiLine(line string, limit int) []string {
 			cur.WriteString(seq)
 			activeSGR.Apply(seq)
 			i = end
+			continue
+		}
+		if b := line[i]; b >= 0x20 && b < 0x7f && (i+1 == len(line) || line[i+1] < utf8.RuneSelf) {
+			if col > 0 && col+1 > limit {
+				flushRow()
+			}
+			cur.WriteByte(b)
+			col++
+			i++
 			continue
 		}
 		cluster, cw, sz := NextGrapheme(line[i:])

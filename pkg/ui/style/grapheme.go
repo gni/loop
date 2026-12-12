@@ -43,6 +43,12 @@ func isEmojiPresentationBase(r rune) bool {
 
 // RuneWidth counts terminal columns for an isolated rune rather than bytes or code points.
 func RuneWidth(r rune) int {
+	if r >= 0x20 && r < 0x7f {
+		return 1
+	}
+	if r < 0x20 || r == 0x7f {
+		return 0
+	}
 	if isZeroWidthRune(r) {
 		return 0
 	}
@@ -60,6 +66,10 @@ func RuneWidth(r rune) int {
 func NextGrapheme(s string) (cluster string, cellWidth int, size int) {
 	if len(s) == 0 {
 		return "", 0, 0
+	}
+	// Fast path: printable ASCII not followed by a non-ASCII combining/selector byte.
+	if b := s[0]; b >= 0x20 && b < 0x7f && (len(s) == 1 || s[1] < utf8.RuneSelf) {
+		return s[:1], 1, 1
 	}
 	first, sz := utf8.DecodeRuneInString(s)
 	end := sz

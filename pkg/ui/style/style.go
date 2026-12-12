@@ -1,7 +1,6 @@
 package style
 
 import (
-	"fmt"
 	"image/color"
 	"math"
 	"os"
@@ -165,28 +164,50 @@ func rgbToANSI16(r, g, b uint8, isBG bool) int {
 	return 30 + idx
 }
 
+func appendColorEscape(dst []byte, c *colorVal, isBG bool) []byte {
+	if c == nil {
+		return dst
+	}
+	switch detectColorProfile() {
+	case profileNone:
+		return dst
+	case profileANSI16:
+		dst = append(dst, "\x1b["...)
+		dst = strconv.AppendInt(dst, int64(rgbToANSI16(c.R, c.G, c.B, isBG)), 10)
+		return append(dst, 'm')
+	case profile256:
+		if isBG {
+			dst = append(dst, "\x1b[48;5;"...)
+		} else {
+			dst = append(dst, "\x1b[38;5;"...)
+		}
+		dst = strconv.AppendInt(dst, int64(rgbToANSI256(c.R, c.G, c.B)), 10)
+		return append(dst, 'm')
+	default:
+		if isBG {
+			dst = append(dst, "\x1b[48;2;"...)
+		} else {
+			dst = append(dst, "\x1b[38;2;"...)
+		}
+		dst = strconv.AppendInt(dst, int64(c.R), 10)
+		dst = append(dst, ';')
+		dst = strconv.AppendInt(dst, int64(c.G), 10)
+		dst = append(dst, ';')
+		dst = strconv.AppendInt(dst, int64(c.B), 10)
+		return append(dst, 'm')
+	}
+}
+
 func formatColorEscape(c *colorVal, isBG bool) string {
 	if c == nil {
 		return ""
 	}
-	switch detectColorProfile() {
-	case profileNone:
+	var buf [32]byte
+	out := appendColorEscape(buf[:0], c, isBG)
+	if len(out) == 0 {
 		return ""
-	case profileANSI16:
-		return fmt.Sprintf("\x1b[%dm", rgbToANSI16(c.R, c.G, c.B, isBG))
-	case profile256:
-		code := 38
-		if isBG {
-			code = 48
-		}
-		return fmt.Sprintf("\x1b[%d;5;%dm", code, rgbToANSI256(c.R, c.G, c.B))
-	default:
-		code := 38
-		if isBG {
-			code = 48
-		}
-		return fmt.Sprintf("\x1b[%d;2;%d;%d;%dm", code, c.R, c.G, c.B)
 	}
+	return string(out)
 }
 
 // FormatRGBForeground returns ANSI foreground start and reset escapes matching
@@ -416,30 +437,31 @@ func (s Style) Strikethrough(v bool) Style {
 	return s
 }
 
-func (s Style) GetSequence() (string, string) {
-	var ansiStart strings.Builder
+func (s Style) appendSequence(dst []byte) []byte {
 	if s.bold {
-		ansiStart.WriteString("\x1b[1m")
+		dst = append(dst, "\x1b[1m"...)
 	}
 	if s.italic {
-		ansiStart.WriteString("\x1b[3m")
+		dst = append(dst, "\x1b[3m"...)
 	}
 	if s.underline {
-		ansiStart.WriteString("\x1b[4m")
+		dst = append(dst, "\x1b[4m"...)
 	}
 	if s.strike {
-		ansiStart.WriteString("\x1b[9m")
+		dst = append(dst, "\x1b[9m"...)
 	}
-	if fg := formatColorEscape(s.fg, false); fg != "" {
-		ansiStart.WriteString(fg)
-	}
-	if bg := formatColorEscape(s.bg, true); bg != "" {
-		ansiStart.WriteString(bg)
-	}
-	if ansiStart.Len() == 0 {
+	dst = appendColorEscape(dst, s.fg, false)
+	dst = appendColorEscape(dst, s.bg, true)
+	return dst
+}
+
+func (s Style) GetSequence() (string, string) {
+	var buf [96]byte
+	seq := s.appendSequence(buf[:0])
+	if len(seq) == 0 {
 		return "", ""
 	}
-	return ansiStart.String(), "\x1b[0m"
+	return string(seq), "\x1b[0m"
 }
 
 func (s Style) MarginLeft(v int) Style {
@@ -472,18 +494,31 @@ func (s Style) BorderForeground(c color.Color) Style {
 }
 
 func (s Style) Render(args ...string) string {
-	str := strings.Join(args, " ")
+	var str string
+	switch len(args) {
+	case 0:
+	case 1:
+		str = args[0]
+	default:
+		str = strings.Join(args, " ")
+	}
 
 	// Fast path for plain inline styled text with no box geometry.
 	if s.maxWidth <= 0 && s.borderType == noBorder &&
 		s.paddingLeft == 0 && s.paddingRight == 0 && s.paddingTop == 0 && s.paddingBottom == 0 &&
 		s.marginLeft == 0 && s.marginRight == 0 && s.marginTop == 0 && s.marginBottom == 0 &&
-		!strings.ContainsRune(str, '\n') {
-		ansiStart, ansiEnd := s.GetSequence()
-		if ansiStart == "" {
+		strings.IndexByte(str, '\n') < 0 {
+		var seqBuf [96]byte
+		seq := s.appendSequence(seqBuf[:0])
+		if len(seq) == 0 {
 			return str
 		}
-		return ansiStart + str + ansiEnd
+		var out strings.Builder
+		out.Grow(len(seq) + len(str) + 4)
+		out.Write(seq)
+		out.WriteString(str)
+		out.WriteString("\x1b[0m")
+		return out.String()
 	}
 
 	if s.maxWidth > 0 {

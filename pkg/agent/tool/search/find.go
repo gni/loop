@@ -95,7 +95,8 @@ func (t *findTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 	}
 
 	workspaceRoot := ctx.GetWorkspaceRoot()
-	gitIgnorePatterns := LoadGitIgnore(workspaceRoot)
+	gitIgnore := compileGitIgnore(workspaceRoot, LoadGitIgnore(workspaceRoot))
+	globMatcher := compileGlob(pattern)
 
 	var matchedPaths []string
 	totalMatches := 0
@@ -113,7 +114,7 @@ func (t *findTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 
 	if !info.IsDir() {
 		rel := RelSlashPath(workspaceRoot, safePath)
-		if MatchGlob(pattern, rel, filepath.Base(safePath)) {
+		if globMatcher.Match(rel, filepath.Base(safePath)) {
 			recordMatch(rel)
 		}
 	} else {
@@ -133,13 +134,13 @@ func (t *findTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 			if path == safePath {
 				return nil
 			}
-			if skip, skipErr := ShouldSkipWalkEntry(path, d, workspaceRoot, gitIgnorePatterns); skip {
+			if skip, skipErr := gitIgnore.shouldSkipWalkEntry(path, d); skip {
 				return skipErr
 			}
 
 			rel := RelSlashPath(workspaceRoot, path)
 			relToSearch := RelSlashPath(safePath, path)
-			if MatchGlob(pattern, rel, d.Name()) || (relToSearch != rel && MatchGlob(pattern, relToSearch, d.Name())) {
+			if globMatcher.Match(rel, d.Name()) || (relToSearch != rel && globMatcher.Match(relToSearch, d.Name())) {
 				recordMatch(rel)
 				if limitReached {
 					return fs.SkipAll

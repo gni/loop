@@ -80,10 +80,6 @@ func (p *OpenAICompatibleProvider) api() string {
 	return "chat-completions"
 }
 
-func (p *OpenAICompatibleProvider) nativeRequest(messages []db.Message, tools []tool.Tool) (string, map[string]any, error) {
-	return p.nativeRequestContext(nil, messages, tools)
-}
-
 func (p *OpenAICompatibleProvider) nativeRequestContext(ctx context.Context, messages []db.Message, tools []tool.Tool) (string, map[string]any, error) {
 	if p == nil || p.Config == nil {
 		return "", nil, fmt.Errorf("provider config is nil")

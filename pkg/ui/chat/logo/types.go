@@ -74,7 +74,6 @@ func (v vec3) add(o vec3) vec3    { return vec3{v.x + o.x, v.y + o.y, v.z + o.z}
 func (v vec3) sub(o vec3) vec3    { return vec3{v.x - o.x, v.y - o.y, v.z - o.z} }
 func (v vec3) mul(s float64) vec3 { return vec3{v.x * s, v.y * s, v.z * s} }
 func (v vec3) dot(o vec3) float64 { return v.x*o.x + v.y*o.y + v.z*o.z }
-func (v vec3) lenSq() float64     { return v.x*v.x + v.y*v.y + v.z*v.z }
 func (v vec3) length() float64    { return math.Sqrt(v.x*v.x + v.y*v.y + v.z*v.z) }
 func (v vec3) mix(o vec3, t float64) vec3 {
 	u := 1.0 - t
@@ -395,15 +394,6 @@ func evalQuadBezier(a, ctrl, b vec3, t float64) vec3 {
 		y: a.y*w0 + ctrl.y*w1 + b.y*w2,
 		z: a.z*w0 + ctrl.z*w1 + b.z*w2,
 	}
-}
-
-func evalQuadBezierTangent(a, ctrl, b vec3, t float64) vec3 {
-	u := 1.0 - t
-	return vec3{
-		x: 2.0*u*(ctrl.x-a.x) + 2.0*t*(b.x-ctrl.x),
-		y: 2.0*u*(ctrl.y-a.y) + 2.0*t*(b.y-ctrl.y),
-		z: 2.0*u*(ctrl.z-a.z) + 2.0*t*(b.z-ctrl.z),
-	}.normalize()
 }
 
 // hashU32 is a fast, pure deterministic avalanche hash (zero global RNG state).

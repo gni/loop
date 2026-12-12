@@ -223,11 +223,6 @@ func (p *OpenAICompatibleProvider) probeServerCapabilitiesHTTP(ctx context.Conte
 	return info
 }
 
-func (p *OpenAICompatibleProvider) readServerMetadata(ctx context.Context, endpoint string, limit int64, target any) bool {
-	ok, _ := p.readServerMetadataStatus(ctx, endpoint, limit, target)
-	return ok
-}
-
 func (p *OpenAICompatibleProvider) readServerMetadataStatus(ctx context.Context, endpoint string, limit int64, target any) (bool, int) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

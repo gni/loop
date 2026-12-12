@@ -1,11 +1,11 @@
 package style
 
 import (
-	"fmt"
 	"image/color"
-	"strconv"
 	"strings"
 )
+
+const hexUpperDigits = "0123456789ABCDEF"
 
 type colorVal struct {
 	R, G, B uint8
@@ -21,7 +21,13 @@ func (c colorVal) RGBA() (r, g, b, a uint32) {
 
 // Hex formats a colorVal as uppercase #RRGGBB.
 func (c colorVal) Hex() string {
-	return fmt.Sprintf("#%02X%02X%02X", c.R, c.G, c.B)
+	buf := [7]byte{
+		'#',
+		hexUpperDigits[c.R>>4], hexUpperDigits[c.R&0x0f],
+		hexUpperDigits[c.G>>4], hexUpperDigits[c.G&0x0f],
+		hexUpperDigits[c.B>>4], hexUpperDigits[c.B&0x0f],
+	}
+	return string(buf[:])
 }
 
 // ColorHex formats any color.Color as #RRGGBB (or "" if nil).
@@ -30,6 +36,19 @@ func ColorHex(c color.Color) string {
 		return cv.Hex()
 	}
 	return ""
+}
+
+func hexNibble(b byte) (uint8, bool) {
+	switch {
+	case b >= '0' && b <= '9':
+		return b - '0', true
+	case b >= 'a' && b <= 'f':
+		return b - 'a' + 10, true
+	case b >= 'A' && b <= 'F':
+		return b - 'A' + 10, true
+	default:
+		return 0, false
+	}
 }
 
 // IsValidHexColor reports whether s is a valid #RGB or #RRGGBB hex color.
@@ -42,9 +61,7 @@ func IsValidHexColor(s string) bool {
 		return false
 	}
 	for i := 0; i < len(s); i++ {
-		c := s[i]
-		isHex := (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')
-		if !isHex {
+		if _, ok := hexNibble(s[i]); !ok {
 			return false
 		}
 	}
@@ -64,13 +81,32 @@ func Color(hex string) colorVal {
 		hex = hex[1:]
 	}
 	if len(hex) == 3 {
-		hex = string([]byte{hex[0], hex[0], hex[1], hex[1], hex[2], hex[2]})
+		r, _ := hexNibble(hex[0])
+		g, _ := hexNibble(hex[1])
+		b, _ := hexNibble(hex[2])
+		return colorVal{R: r<<4 | r, G: g<<4 | g, B: b<<4 | b}
 	}
 	if len(hex) == 6 {
-		r, _ := strconv.ParseUint(hex[0:2], 16, 8)
-		g, _ := strconv.ParseUint(hex[2:4], 16, 8)
-		b, _ := strconv.ParseUint(hex[4:6], 16, 8)
-		return colorVal{R: uint8(r), G: uint8(g), B: uint8(b)}
+		r1, ok1 := hexNibble(hex[0])
+		r2, ok2 := hexNibble(hex[1])
+		g1, ok3 := hexNibble(hex[2])
+		g2, ok4 := hexNibble(hex[3])
+		b1, ok5 := hexNibble(hex[4])
+		b2, ok6 := hexNibble(hex[5])
+		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 {
+			return colorVal{R: r1<<4 | r2, G: g1<<4 | g2, B: b1<<4 | b2}
+		}
+		var r, g, b uint8
+		if ok1 && ok2 {
+			r = r1<<4 | r2
+		}
+		if ok3 && ok4 {
+			g = g1<<4 | g2
+		}
+		if ok5 && ok6 {
+			b = b1<<4 | b2
+		}
+		return colorVal{R: r, G: g, B: b}
 	}
 	return colorVal{255, 255, 255}
 }

@@ -89,11 +89,24 @@ func (c *highlightCacheStore) put(key highlightCacheKey, value string) {
 }
 
 var (
-	lexerNameCache sync.Map // string -> string (resolved Chroma lexer name)
-	lexerObjCache  sync.Map // string -> chroma.Lexer (coalesced)
-	styleObjCache  sync.Map // string -> *chroma.Style
-	highlightCache highlightCacheStore
+	lexerNameCache    sync.Map // string -> string (resolved Chroma lexer name)
+	lexerObjCache     sync.Map // string -> chroma.Lexer (coalesced)
+	styleObjCache     sync.Map // string -> *chroma.Style
+	formatterObjCache sync.Map // string -> chroma.Formatter
+	highlightCache    highlightCacheStore
 )
+
+func cachedFormatterByName(name string) chroma.Formatter {
+	if v, ok := formatterObjCache.Load(name); ok {
+		if f, ok := v.(chroma.Formatter); ok {
+			return f
+		}
+		return nil
+	}
+	f := formatters.Get(name)
+	formatterObjCache.Store(name, f)
+	return f
+}
 
 func cachedLexerByName(lang string) chroma.Lexer {
 	key := strings.ToLower(strings.TrimSpace(lang))
@@ -201,13 +214,15 @@ func Highlight(w io.Writer, source, lang, chromaStyle string) error {
 	var cacheKey highlightCacheKey
 	useCache := len(source) >= 256
 	if useCache {
+		h := sha256.New()
+		_, _ = io.WriteString(h, source)
 		cacheKey = highlightCacheKey{
 			formatter:   formatterName,
 			chromaStyle: chromaStyle,
 			lang:        lang,
 			sourceLen:   len(source),
-			sourceHash:  sha256.Sum256([]byte(source)),
 		}
+		h.Sum(cacheKey.sourceHash[:0])
 		if cached, ok := highlightCache.get(cacheKey); ok {
 			_, err := io.WriteString(w, cached)
 			return err
@@ -215,16 +230,21 @@ func Highlight(w io.Writer, source, lang, chromaStyle string) error {
 	}
 	lexer := cachedLexerByName(lang)
 	st := cachedChromaStyle(chromaStyle)
-	candidates := []string{formatterName}
+	var candidateBuf [3]string
+	nCand := 0
+	candidateBuf[nCand] = formatterName
+	nCand++
 	if formatterName != "terminal256" {
-		candidates = append(candidates, "terminal256")
+		candidateBuf[nCand] = "terminal256"
+		nCand++
 	}
 	if formatterName != "terminal16" {
-		candidates = append(candidates, "terminal16")
+		candidateBuf[nCand] = "terminal16"
+		nCand++
 	}
 	var lastErr error
-	for _, name := range candidates {
-		formatter := formatters.Get(name)
+	for _, name := range candidateBuf[:nCand] {
+		formatter := cachedFormatterByName(name)
 		if formatter == nil {
 			continue
 		}

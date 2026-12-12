@@ -54,19 +54,35 @@ func CalcStreamTPS(tokens int, start, now time.Time) float64 {
 	return 0
 }
 
-func estimateDisplayToolSchemaTokens(tools []tool.Tool) int {
+type jsonByteCounter int
+
+func (c *jsonByteCounter) Write(p []byte) (int, error) {
+	*c += jsonByteCounter(len(p))
+	return len(p), nil
+}
+
+func toolSchemaJSONBytes(tools []tool.Tool) int {
 	if len(tools) == 0 {
 		return 0
 	}
-	data, err := json.Marshal(tools)
-	if err != nil {
+	var count jsonByteCounter
+	enc := json.NewEncoder(&count)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(tools); err != nil {
 		return 0
 	}
-	return displayTokensFromChars(len(data)) + 4*len(tools)
+	if count > 0 {
+		count-- // Encoder.Encode appends a single trailing newline.
+	}
+	return int(count)
 }
 
-func estimateDisplayMessageTokens(m db.Message) int {
-	return estimateDisplayMessageTokensFor(m, false)
+func estimateDisplayToolSchemaTokens(tools []tool.Tool) int {
+	n := toolSchemaJSONBytes(tools)
+	if n == 0 {
+		return 0
+	}
+	return displayTokensFromChars(n) + 4*len(tools)
 }
 
 func estimateDisplayMessageTokensFor(m db.Message, includeReasoning bool) int {
@@ -92,14 +108,11 @@ func estimateDisplayMessageTokensFor(m db.Message, includeReasoning bool) int {
 }
 
 func EstimateToolSchemaTokens(tools []tool.Tool) int {
-	if len(tools) == 0 {
+	n := toolSchemaJSONBytes(tools)
+	if n == 0 {
 		return 0
 	}
-	data, err := json.Marshal(tools)
-	if err != nil {
-		return 0
-	}
-	return TokensFromChars(len(data)) + 8*len(tools)
+	return TokensFromChars(n) + 8*len(tools)
 }
 
 func messageWireChars(m db.Message, includeReasoning bool) int {
@@ -224,7 +237,9 @@ func getAdaptiveContextLimit(currentTokens int, serverLimit int, configuredLimit
 	neededTokens := min(currentTokens, maxCeiling) + reserve
 	promoteRatio := adaptiveTierPromotionRatio(threshold)
 
-	tiers := []int{minWindow}
+	var tierBuf [12]int
+	tiers := tierBuf[:0]
+	tiers = append(tiers, minWindow)
 	for _, t := range DefaultContextTiers {
 		if t > minWindow && t <= maxCeiling {
 			tiers = append(tiers, t)

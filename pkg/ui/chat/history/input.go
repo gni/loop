@@ -152,13 +152,24 @@ func (h *ChatHistory) handlePromptClick(x, y int) (bool, []byte) {
 	if !ok || x < 1 || x > metrics.Width || y < metrics.TopRow || y > metrics.BottomRow {
 		return false, nil
 	}
-	if !h.reader.IsAtMainPrompt.Load() || h.reader.ActiveTurn.Load() {
-		return true, nil
-	}
 	ui.GetUI().StateMu.Lock()
 	activeOp := ui.GetUI().ActiveCancelFunc != nil
 	ui.GetUI().StateMu.Unlock()
-	if activeOp {
+	if h.reader.ActiveTurn.Load() || activeOp {
+		draft, curPos := h.reader.GetTypeAheadDraft()
+		if draft == "" {
+			return true, nil
+		}
+		targetPos, hit := render.PromptRuneIndexAt(draft, curPos, metrics, x, y)
+		if !hit {
+			return false, nil
+		}
+		if h.reader.SetTypeAheadCursorRune(targetPos) {
+			h.reader.RedrawTypeAhead()
+		}
+		return true, nil
+	}
+	if !h.reader.IsAtMainPrompt.Load() {
 		return true, nil
 	}
 	draft, curPos := h.reader.GetPromptDraft()

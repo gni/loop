@@ -402,16 +402,26 @@ func NormalizeSS3(seq []byte) ([]byte, bool) {
 		if idx := strings.LastIndexByte(param, ';'); idx >= 0 {
 			modStr = param[idx+1:]
 		}
-		m, err := strconv.Atoi(modStr)
-		if err != nil || m < 1 {
-			return nil, false
+		modParts := strings.Split(modStr, ":")
+		if len(modParts) > 1 && modParts[1] == "3" {
+			return []byte{}, true
 		}
-		modifier = m
+		if modParts[0] != "" {
+			m, err := strconv.Atoi(modParts[0])
+			if err != nil || m < 1 {
+				return nil, false
+			}
+			modifier = m
+		}
 	}
 	mask := modifier - 1
 	hasShift := mask&1 != 0
 	hasAlt := mask&2 != 0
 	hasCtrl := mask&4 != 0
+
+	if param != "" && strings.ContainsRune("ABCDHF", rune(final)) {
+		return encodeNavCSI(final, mask), true
+	}
 
 	if final == 'M' {
 		if hasShift || hasCtrl {
@@ -524,6 +534,15 @@ func NormalizeCSI(seq []byte) ([]byte, bool) {
 	case keyCode == 57347:
 		keyCode = 127
 	case keyCode == 57349 || keyCode == 57426: // Delete / KP_DELETE
+		if hasCtrl && !hasAlt {
+			return []byte("\x1b[3;5~"), true
+		}
+		if hasAlt && !hasCtrl {
+			return []byte("\x1b[3;3~"), true
+		}
+		if hasCtrl && hasAlt {
+			return []byte("\x1b[3;7~"), true
+		}
 		return []byte("\x1b[3~"), true
 	case keyCode == 57425: // KP_INSERT
 		return []byte("\x1b[2~"), true
@@ -599,7 +618,7 @@ func NormalizeCSI(seq []byte) ([]byte, bool) {
 		if hasAlt && !hasCtrl {
 			return []byte{'\x1b', 0x7f}, true
 		}
-		if !hasShift && !hasAlt && !hasCtrl {
+		if !hasAlt && !hasCtrl {
 			return []byte{0x7f}, true
 		}
 		return nil, false

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"loop/pkg/agent"
 	"loop/pkg/agent/swarm"
@@ -52,10 +53,12 @@ type KeyInterceptorReader struct {
 	approvalCancel           func()
 	InjectChan               chan byte
 	TypeAheadBuffer          []byte
+	TypeAheadPos             int
 	TypeAheadPastes          []string
 	TypeAheadCodeBlocks      map[string]string
 	HistoryIndex             int
 	SavedTypeAhead           []byte
+	SavedTypeAheadPos        int
 	SavedTypeAheadPastes     []string
 	SavedTypeAheadCodeBlocks map[string]string
 	Hist                     PromptHistory
@@ -261,6 +264,16 @@ func (ki *KeyInterceptorReader) ResetTypeAhead() {
 	ki.DraftMu.Unlock()
 }
 
+func (ki *KeyInterceptorReader) clampTypeAheadPosLocked() int {
+	if ki.TypeAheadPos < 0 {
+		ki.TypeAheadPos = 0
+	}
+	if ki.TypeAheadPos > len(ki.TypeAheadBuffer) {
+		ki.TypeAheadPos = len(ki.TypeAheadBuffer)
+	}
+	return ki.TypeAheadPos
+}
+
 func (ki *KeyInterceptorReader) SetTypeAhead(text string) {
 	if ki == nil {
 		return
@@ -269,16 +282,19 @@ func (ki *KeyInterceptorReader) SetTypeAhead(text string) {
 	ki.resetTypeAheadLocked()
 	if text != "" {
 		ki.TypeAheadBuffer = []byte(text)
+		ki.TypeAheadPos = len(ki.TypeAheadBuffer)
 	}
 	ki.DraftMu.Unlock()
 }
 
 func (ki *KeyInterceptorReader) resetTypeAheadLocked() {
 	ki.TypeAheadBuffer = nil
+	ki.TypeAheadPos = 0
 	ki.TypeAheadPastes = nil
 	ki.TypeAheadCodeBlocks = nil
 	ki.HistoryIndex = -1
 	ki.SavedTypeAhead = nil
+	ki.SavedTypeAheadPos = 0
 	ki.SavedTypeAheadPastes = nil
 	ki.SavedTypeAheadCodeBlocks = nil
 }
@@ -288,9 +304,27 @@ func (ki *KeyInterceptorReader) GetTypeAheadDraft() (string, int) {
 		return "", 0
 	}
 	ki.DraftMu.Lock()
+	pos := ki.clampTypeAheadPosLocked()
 	text := string(ki.TypeAheadBuffer)
+	runePos := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
 	ki.DraftMu.Unlock()
-	return text, len([]rune(text))
+	return text, runePos
+}
+
+func (ki *KeyInterceptorReader) SetTypeAheadCursorRune(runePos int) bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	runes := []rune(string(ki.TypeAheadBuffer))
+	runePos = min(max(0, runePos), len(runes))
+	nextPos := len(string(runes[:runePos]))
+	if nextPos == ki.clampTypeAheadPosLocked() {
+		return false
+	}
+	ki.TypeAheadPos = nextPos
+	return true
 }
 
 func (ki *KeyInterceptorReader) TakeTypeAhead() ([]byte, []string) {
@@ -299,10 +333,17 @@ func (ki *KeyInterceptorReader) TakeTypeAhead() ([]byte, []string) {
 }
 
 func (ki *KeyInterceptorReader) TakeTypeAheadWithBlocks() ([]byte, []string, map[string]string) {
+	buf, pastes, blocks, _ := ki.TakeTypeAheadWithBlocksAndPos()
+	return buf, pastes, blocks
+}
+
+func (ki *KeyInterceptorReader) TakeTypeAheadWithBlocksAndPos() ([]byte, []string, map[string]string, int) {
 	if ki == nil {
-		return nil, nil, nil
+		return nil, nil, nil, 0
 	}
 	ki.DraftMu.Lock()
+	pos := ki.clampTypeAheadPosLocked()
+	runePos := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
 	buf := append([]byte(nil), ki.TypeAheadBuffer...)
 	pastes := append([]string(nil), ki.TypeAheadPastes...)
 	var blocks map[string]string
@@ -312,7 +353,7 @@ func (ki *KeyInterceptorReader) TakeTypeAheadWithBlocks() ([]byte, []string, map
 	}
 	ki.resetTypeAheadLocked()
 	ki.DraftMu.Unlock()
-	return buf, pastes, blocks
+	return buf, pastes, blocks, runePos
 }
 
 func (ki *KeyInterceptorReader) MergePastedCodeBlocks(blocks map[string]string) {
@@ -343,7 +384,12 @@ func (ki *KeyInterceptorReader) AppendTypeAheadByte(b byte) {
 		return
 	}
 	ki.DraftMu.Lock()
-	ki.TypeAheadBuffer = append(ki.TypeAheadBuffer, b)
+	pos := ki.clampTypeAheadPosLocked()
+	ki.TypeAheadBuffer = append(ki.TypeAheadBuffer, 0)
+	copy(ki.TypeAheadBuffer[pos+1:], ki.TypeAheadBuffer[pos:])
+	ki.TypeAheadBuffer[pos] = b
+	ki.TypeAheadPos = pos + 1
+	ki.HistoryIndex = -1
 	ki.DraftMu.Unlock()
 }
 
@@ -353,8 +399,17 @@ func (ki *KeyInterceptorReader) AppendTypeAheadPaste(text string) {
 	}
 	ki.DraftMu.Lock()
 	display := ki.preparePastedTextLocked(text, &ki.TypeAheadCodeBlocks)
-	ki.TypeAheadBuffer = append(ki.TypeAheadBuffer, display...)
+	pos := ki.clampTypeAheadPosLocked()
+	if len(display) > 0 {
+		next := make([]byte, 0, len(ki.TypeAheadBuffer)+len(display))
+		next = append(next, ki.TypeAheadBuffer[:pos]...)
+		next = append(next, display...)
+		next = append(next, ki.TypeAheadBuffer[pos:]...)
+		ki.TypeAheadBuffer = next
+		ki.TypeAheadPos = pos + len(display)
+	}
 	ki.TypeAheadPastes = append(ki.TypeAheadPastes, display)
+	ki.HistoryIndex = -1
 	ki.DraftMu.Unlock()
 }
 
@@ -599,6 +654,9 @@ func hasIncompleteEscape(data []byte) bool {
 		}
 		if tail[2] == 'M' {
 			return len(tail) < 6
+		}
+		if tail[2] == '[' {
+			return len(tail) < 4
 		}
 		for i := 2; i < len(tail); i++ {
 			if tail[i] >= 0x40 && tail[i] <= 0x7e {

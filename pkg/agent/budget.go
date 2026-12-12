@@ -55,10 +55,6 @@ func (p *OpenAICompatibleProvider) calibratedHistoryPromptAnchor(messages []db.M
 	return measuredIndex, messages[measuredIndex].PromptTokens, requestTokensFor(messages[:measuredIndex], includeReasoning) + schemaTokens
 }
 
-func (p *OpenAICompatibleProvider) budgetRequestContext(ctx context.Context, messages []db.Message, tools []tool.Tool) ([]db.Message, int, error) {
-	return p.budgetRequestContextWithFallback(ctx, messages, tools, nil)
-}
-
 func (p *OpenAICompatibleProvider) budgetRequestContextWithFallback(ctx context.Context, messages []db.Message, tools []tool.Tool, compactFallback func() []db.Message) ([]db.Message, int, error) {
 	preserveReasoning := p.PreserveReasoningEnabled()
 	schemaTokens := EstimateToolSchemaTokens(tools)

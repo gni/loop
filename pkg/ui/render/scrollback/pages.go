@@ -567,13 +567,6 @@ func (b *Scrollback) Prefetch(top, direction int) {
 	}()
 }
 
-func (b *Scrollback) evictRow(i int) {
-	if b.archive == nil || i < 0 || i >= len(b.rows)-b.Height || (i >= b.pageStart && i < b.pageEnd) {
-		return
-	}
-	b.archive.evict(b.rows[i])
-}
-
 func (b *Scrollback) evictRange(start, end int) {
 	if b.archive == nil {
 		return

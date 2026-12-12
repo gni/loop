@@ -119,7 +119,7 @@ func (t *symbolTool) Execute(ctx domaintool.AgentContext, arguments string) (str
 	if t.root != root {
 		t.root, t.files = root, nil
 	}
-	patterns := LoadGitIgnore(root)
+	gitIgnore := compileGitIgnore(root, LoadGitIgnore(root))
 	next := make(map[string]indexedFile)
 	readBytes, symbolCount, callCount, visited := int64(0), 0, 0, 0
 	partial := false
@@ -136,7 +136,7 @@ func (t *symbolTool) Execute(ctx domaintool.AgentContext, arguments string) (str
 			partial = true
 			return nil
 		}
-		if skip, skipErr := ShouldSkipWalkEntry(path, d, root, patterns); skip {
+		if skip, skipErr := gitIgnore.shouldSkipWalkEntry(path, d); skip {
 			return skipErr
 		}
 		if !d.Type().IsRegular() {

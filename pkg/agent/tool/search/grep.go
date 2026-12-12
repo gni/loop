@@ -1,6 +1,7 @@
 package search
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -50,32 +51,110 @@ func (t *grepTool) Definition() domaintool.Tool {
 	)
 }
 
-func buildLineMatcher(pattern string, literal, ignoreCase bool) (func(string) bool, error) {
+var utf8BOMBytes = []byte{0xEF, 0xBB, 0xBF}
+
+func foldASCIIByte(b byte) byte {
+	if b >= 'A' && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
+}
+
+func containsASCIIFold(haystack, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return true
+	}
+	if n > len(haystack) {
+		return false
+	}
+	first := lowerNeedle[0]
+	limit := len(haystack) - n
+	for i := 0; i <= limit; i++ {
+		if foldASCIIByte(haystack[i]) != first {
+			continue
+		}
+		j := 1
+		for j < n && foldASCIIByte(haystack[i+j]) == lowerNeedle[j] {
+			j++
+		}
+		if j == n {
+			return true
+		}
+	}
+	return false
+}
+
+func containsASCIIFoldBytes(haystack []byte, lowerNeedle string) bool {
+	n := len(lowerNeedle)
+	if n == 0 {
+		return true
+	}
+	if n > len(haystack) {
+		return false
+	}
+	first := lowerNeedle[0]
+	limit := len(haystack) - n
+	for i := 0; i <= limit; i++ {
+		if foldASCIIByte(haystack[i]) != first {
+			continue
+		}
+		j := 1
+		for j < n && foldASCIIByte(haystack[i+j]) == lowerNeedle[j] {
+			j++
+		}
+		if j == n {
+			return true
+		}
+	}
+	return false
+}
+
+func isASCIIBytes(data []byte) bool {
+	for _, b := range data {
+		if b >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
+}
+
+func buildLineMatcher(pattern string, literal, ignoreCase bool) (func(string) bool, func([]byte) bool, error) {
 	if pattern == "" {
-		return nil, nil
+		return nil, nil, nil
 	}
 	if literal {
 		if !ignoreCase {
+			patBytes := []byte(pattern)
 			return func(line string) bool {
-				return strings.Contains(line, pattern)
-			}, nil
+					return strings.Contains(line, pattern)
+				}, func(data []byte) bool {
+					return !utf8.Valid(data) || bytes.Contains(data, patBytes)
+				}, nil
 		}
 		// Use the same Unicode case folding as regex searches. Keep the cheaper
-		// ASCII path for ordinary source lines.
+		// zero-alloc ASCII path for ordinary source lines.
 		re, err := regexp.Compile("(?i)" + regexp.QuoteMeta(pattern))
 		if err != nil {
-			return nil, fmt.Errorf("invalid literal search pattern: %w", err)
+			return nil, nil, fmt.Errorf("invalid literal search pattern: %w", err)
 		}
 		if !isASCII(pattern) {
-			return re.MatchString, nil
+			return re.MatchString, func(data []byte) bool {
+				return !utf8.Valid(data) || re.Match(data)
+			}, nil
 		}
 		lowerPattern := strings.ToLower(pattern)
 		return func(line string) bool {
-			if !isASCII(line) {
-				return re.MatchString(line)
-			}
-			return strings.Contains(strings.ToLower(line), lowerPattern)
-		}, nil
+				if !isASCII(line) {
+					return re.MatchString(line)
+				}
+				return containsASCIIFold(line, lowerPattern)
+			}, func(data []byte) bool {
+				if isASCIIBytes(data) {
+					return containsASCIIFoldBytes(data, lowerPattern)
+				}
+				return !utf8.Valid(data) || re.Match(data)
+			}, nil
 	}
 	regexPattern := pattern
 	if ignoreCase && !strings.HasPrefix(regexPattern, "(?i)") {
@@ -83,9 +162,15 @@ func buildLineMatcher(pattern string, literal, ignoreCase bool) (func(string) bo
 	}
 	re, err := regexp.Compile(regexPattern)
 	if err != nil {
-		return nil, fmt.Errorf("invalid regular expression; use literal=true to search exact text: %w", err)
+		return nil, nil, fmt.Errorf("invalid regular expression; use literal=true to search exact text: %w", err)
 	}
-	return re.MatchString, nil
+	var fileMayMatch func([]byte) bool
+	if !strings.ContainsAny(pattern, "^$") && !strings.Contains(pattern, `\A`) && !strings.Contains(pattern, `\z`) && !strings.Contains(pattern, `\Z`) {
+		fileMayMatch = func(data []byte) bool {
+			return !utf8.Valid(data) || re.Match(data)
+		}
+	}
+	return re.MatchString, fileMayMatch, nil
 }
 
 func isASCII(text string) bool {
@@ -175,7 +260,7 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 		ignoreCase = !*args.CaseSensitiveCamel
 	}
 
-	matchFunc, err := buildLineMatcher(pattern, args.Literal, ignoreCase)
+	matchFunc, fileMayMatch, err := buildLineMatcher(pattern, args.Literal, ignoreCase)
 	if err != nil {
 		return "", err
 	}
@@ -190,7 +275,11 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 	}
 
 	workspaceRoot := ctx.GetWorkspaceRoot()
-	gitIgnorePatterns := LoadGitIgnore(workspaceRoot)
+	gitIgnore := compileGitIgnore(workspaceRoot, LoadGitIgnore(workspaceRoot))
+	var globMatcher compiledGlob
+	if globPattern != "" {
+		globMatcher = compileGlob(globPattern)
+	}
 
 	var out strings.Builder
 	shownMatches := 0
@@ -254,13 +343,24 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 		if IsBinary(data) {
 			return nil
 		}
+		bodyBytes := bytes.TrimPrefix(data, utf8BOMBytes)
+		if fileMayMatch != nil && !fileMayMatch(bodyBytes) {
+			return nil
+		}
 
-		_, textWithoutBOM := file.SplitBOM(data)
-		normalized := strings.ReplaceAll(SanitizeUTF8([]byte(textWithoutBOM)), "\r\n", "\n")
+		var normalized string
+		if utf8.Valid(bodyBytes) {
+			normalized = string(bodyBytes)
+		} else {
+			normalized = SanitizeUTF8(bodyBytes)
+		}
+		if strings.Contains(normalized, "\r\n") {
+			normalized = strings.ReplaceAll(normalized, "\r\n", "\n")
+		}
 		fileLines := strings.Split(normalized, "\n")
 		numLines := len(fileLines)
 
-		matchedIndices := make(map[int]bool)
+		var matchedIndices []int
 		for idx, line := range fileLines {
 			if idx%256 == 0 {
 				if err := ctx.Context().Err(); err != nil {
@@ -270,7 +370,7 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 			if matchFunc(line) {
 				totalMatches++
 				if totalMatches >= offset && totalMatches-offset < limit {
-					matchedIndices[idx] = true
+					matchedIndices = append(matchedIndices, idx)
 				} else if totalMatches >= offset && totalMatches-offset >= limit {
 					limitReached = true
 				}
@@ -282,7 +382,7 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 		}
 
 		if contextLines == 0 {
-			for _, idx := range sortedIntKeys(matchedIndices) {
+			for _, idx := range matchedIndices {
 				lineContent := truncateGrepLine(fileLines[idx], maxLineLen)
 				if !appendOutputLine(fmt.Sprintf("%s:%d: %s\n", relPath, idx+1, lineContent)) {
 					return fs.SkipAll
@@ -290,41 +390,40 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 				shownMatches++
 			}
 		} else {
+			matchedSet := make(map[int]bool, len(matchedIndices))
 			linesToShow := make(map[int]bool, len(matchedIndices)*(2*contextLines+1))
-			for mIdx := range matchedIndices {
+			for _, mIdx := range matchedIndices {
+				matchedSet[mIdx] = true
 				start := max(mIdx-contextLines, 0)
-				end := mIdx + contextLines
-				if end >= numLines {
-					end = numLines - 1
-				}
+				end := min(mIdx+contextLines, numLines-1)
 				for c := start; c <= end; c++ {
 					linesToShow[c] = true
 				}
 			}
 
-			selectedLines := sortedIntKeys(matchedIndices)
 			nextMatch := 0
 			prevLine := -1
 			for _, idx := range sortedIntKeys(linesToShow) {
-				for nextMatch < len(selectedLines) && selectedLines[nextMatch] < idx {
+				for nextMatch < len(matchedIndices) && matchedIndices[nextMatch] < idx {
 					nextMatch++
 				}
 				lineContent := truncateGrepLine(fileLines[idx], maxLineLen)
+				isMatch := matchedSet[idx]
 				sep := "-"
-				if matchedIndices[idx] {
+				if isMatch {
 					sep = ":"
 				}
 				row := fmt.Sprintf("%s:%d%s %s\n", relPath, idx+1, sep, lineContent)
 				if prevLine != -1 && idx > prevLine+1 {
 					row = "--\n" + row
 				}
-				if !matchedIndices[idx] && out.Len()+len(row) > maxOutBytes {
+				if !isMatch && out.Len()+len(row) > maxOutBytes {
 					continue
 				}
-				if !matchedIndices[idx] && nextMatch < len(selectedLines) {
+				if !isMatch && nextMatch < len(matchedIndices) {
 					// Context must leave room for the next actual match. Otherwise
 					// a page could contain only context and never advance its offset.
-					match := selectedLines[nextMatch]
+					match := matchedIndices[nextMatch]
 					reserved := len(fmt.Sprintf("%s:%d: %s\n", relPath, match+1, truncateGrepLine(fileLines[match], maxLineLen))) + 3
 					if out.Len()+len(row)+reserved > maxOutBytes {
 						continue
@@ -333,7 +432,7 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 				if !appendOutputLine(row) {
 					return fs.SkipAll
 				}
-				if matchedIndices[idx] {
+				if isMatch {
 					shownMatches++
 				}
 				prevLine = idx
@@ -347,7 +446,7 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 	}
 
 	if !info.IsDir() {
-		if globPattern != "" && !MatchGlob(globPattern, RelSlashPath(workspaceRoot, safePath), filepath.Base(safePath)) {
+		if globPattern != "" && !globMatcher.Match(RelSlashPath(workspaceRoot, safePath), filepath.Base(safePath)) {
 			return fmt.Sprintf("File does not match glob: %s", globPattern), nil
 		}
 		if err := processFile(safePath); err != nil && err != fs.SkipAll {
@@ -370,13 +469,13 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 			if d.Type()&fs.ModeSymlink != 0 {
 				return nil
 			}
-			if skip, skipErr := ShouldSkipWalkEntry(path, d, workspaceRoot, gitIgnorePatterns); skip {
+			if skip, skipErr := gitIgnore.shouldSkipWalkEntry(path, d); skip {
 				return skipErr
 			}
 			if globPattern != "" {
 				rel := RelSlashPath(workspaceRoot, path)
 				relToSearch := RelSlashPath(safePath, path)
-				if !MatchGlob(globPattern, rel, d.Name()) && (relToSearch == rel || !MatchGlob(globPattern, relToSearch, d.Name())) {
+				if !globMatcher.Match(rel, d.Name()) && (relToSearch == rel || !globMatcher.Match(relToSearch, d.Name())) {
 					return nil
 				}
 			}

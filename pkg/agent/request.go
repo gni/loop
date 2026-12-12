@@ -124,13 +124,6 @@ func (p *OpenAICompatibleProvider) chatCapabilities() config.ChatCapabilities {
 	return caps
 }
 
-func (p *OpenAICompatibleProvider) prepareChatCompletionRequest(
-	messages []db.Message,
-	tools []tool.Tool,
-) (ChatCompletionRequest, []db.Message, []byte, error) {
-	return p.prepareChatCompletionRequestContext(nil, messages, tools)
-}
-
 func (p *OpenAICompatibleProvider) prepareChatCompletionRequestContext(ctx context.Context, messages []db.Message, tools []tool.Tool) (ChatCompletionRequest, []db.Message, []byte, error) {
 	preserveReasoning := p.PreserveReasoningEnabled()
 	validMessages, _ := sanitizeRequestMessagesWithOptions(messages, preserveReasoning)
@@ -283,10 +276,6 @@ func (p *OpenAICompatibleProvider) chatCompletionRequest(messages []db.Message, 
 	}
 
 	return reqBody, nil
-}
-
-func marshalChatCompletionRequest(reqBody ChatCompletionRequest) ([]byte, error) {
-	return marshalChatCompletionRequestWithOptions(reqBody, false)
 }
 
 func buildWireChatMessages(messages []db.Message, preserveReasoning bool) []wireChatMessage {

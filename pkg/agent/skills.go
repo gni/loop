@@ -53,10 +53,6 @@ func isSkillInstruction(msg db.Message) bool {
 	return skills.IsInstruction(msg)
 }
 
-func skillContextMessages(messages []db.Message) []db.Message {
-	return skills.ContextMessages(messages)
-}
-
 func pinnedSkillInstructions(source, kept []db.Message) []db.Message {
 	return skills.PinnedInstructions(source, kept)
 }

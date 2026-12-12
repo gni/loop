@@ -1,7 +1,6 @@
 package scrollback
 
 import (
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -131,7 +130,9 @@ func (r *scrollRow) String() string {
 		return r.text
 	}
 	var out strings.Builder
+	out.Grow(len(r.cells) + 32)
 	var active style.SGRState
+	var sgrBuf [64]byte
 	for _, c := range r.cells {
 		if c.span < 0 {
 			continue
@@ -141,7 +142,7 @@ func (r *scrollRow) String() string {
 				out.WriteString(terminal.ResetAttributes)
 			}
 			if !c.sgr.IsZero() {
-				out.WriteString(c.sgr.Sequence())
+				out.Write(c.sgr.AppendSequence(sgrBuf[:0]))
 			}
 			active = c.sgr
 		}
@@ -150,7 +151,9 @@ func (r *scrollRow) String() string {
 		} else {
 			out.WriteRune(c.r)
 		}
-		out.WriteString(c.extra)
+		if c.extra != "" {
+			out.WriteString(c.extra)
+		}
 	}
 	if !active.IsZero() {
 		out.WriteString(terminal.ResetAttributes)
@@ -306,8 +309,39 @@ func (b *Scrollback) row() *scrollRow {
 	return r
 }
 
-func (b *Scrollback) put(r rune) {
-	b.putCluster(string(r), style.RuneWidth(r))
+func (b *Scrollback) putASCII(ch byte) {
+	if b.y < 0 || b.y >= b.Height {
+		return
+	}
+	if b.wrap || b.x >= b.Width {
+		if cur := b.row(); cur != nil {
+			cur.soft = true
+		}
+		b.lf()
+	}
+	line := b.row()
+	if line == nil {
+		return
+	}
+	if line.cells == nil {
+		line.cells = make([]scrollCell, 0, min(b.Width, 128))
+	}
+	for len(line.cells) <= b.x {
+		line.cells = append(line.cells, scrollCell{})
+	}
+	if line.cells[b.x].span < 0 && b.x > 0 {
+		line.cells[b.x-1] = scrollCell{}
+	}
+	if line.cells[b.x].span == 2 && b.x+1 < len(line.cells) {
+		line.cells[b.x+1] = scrollCell{}
+	}
+	line.cells[b.x] = scrollCell{r: rune(ch), sgr: b.sgr, span: 1}
+	line.dirty = true
+	b.x++
+	if b.x >= b.Width {
+		b.x = b.Width - 1
+		b.wrap = true
+	}
 }
 
 func (b *Scrollback) putCluster(cluster string, w int) {
@@ -346,6 +380,9 @@ func (b *Scrollback) putCluster(cluster string, w int) {
 	line := b.row()
 	if line == nil {
 		return
+	}
+	if line.cells == nil {
+		line.cells = make([]scrollCell, 0, min(b.Width, 128))
 	}
 	cellSpan := min(w, b.Width)
 	for len(line.cells) < b.x+cellSpan {
@@ -408,13 +445,36 @@ func (b *Scrollback) csi(sequence string) {
 	if strings.HasPrefix(body, "?") || strings.HasPrefix(body, ">") || strings.HasPrefix(body, "<") {
 		return
 	}
-	var values []int
-	for s := range strings.SplitSeq(body, ";") {
-		n, _ := strconv.Atoi(s)
-		values = append(values, n)
+	var values [8]int
+	valCount := 0
+	curVal := 0
+	hasDigit := false
+	invalid := false
+	for i := 0; i <= len(body); i++ {
+		if i == len(body) || body[i] == ';' {
+			if valCount < len(values) {
+				if hasDigit && !invalid {
+					values[valCount] = curVal
+				}
+				valCount++
+			}
+			curVal = 0
+			hasDigit = false
+			invalid = false
+			continue
+		}
+		ch := body[i]
+		if ch >= '0' && ch <= '9' {
+			if !invalid && curVal < 1_000_000 {
+				curVal = curVal*10 + int(ch-'0')
+			}
+			hasDigit = true
+		} else {
+			invalid = true
+		}
 	}
 	first := 0
-	if len(values) > 0 {
+	if valCount > 0 {
 		first = values[0]
 	}
 	n := max(1, first)
@@ -422,7 +482,7 @@ func (b *Scrollback) csi(sequence string) {
 	case 'H', 'f':
 		row := max(0, first-1)
 		col := 0
-		if len(values) > 1 {
+		if valCount > 1 {
 			col = max(0, values[1]-1)
 		}
 		b.y = min(b.Height-1, row)
@@ -611,7 +671,7 @@ func (b *Scrollback) Write(data []byte) (int, error) {
 			case '\t':
 				end := min(b.Width, b.x+style.TabAdvance(b.x, style.DefaultTabWidth))
 				for b.x < end && !b.wrap {
-					b.putCluster(" ", 1)
+					b.putASCII(' ')
 				}
 			}
 			continue
@@ -636,11 +696,27 @@ func (b *Scrollback) Write(data []byte) (int, error) {
 			b.pending = append(b.pending, data[i:segEnd]...)
 			break
 		}
-		seg := string(data[i:validEnd])
-		for j := 0; j < len(seg); {
-			cluster, cw, sz := style.NextGrapheme(seg[j:])
-			b.putCluster(cluster, cw)
-			j += sz
+		j := i
+		for j < validEnd {
+			ch := data[j]
+			if ch < utf8.RuneSelf && (j+1 == validEnd || data[j+1] < utf8.RuneSelf) {
+				b.putASCII(ch)
+				j++
+				continue
+			}
+			// Convert remaining segment once and process non-ASCII / combining clusters.
+			seg := string(data[j:validEnd])
+			for k := 0; k < len(seg); {
+				if seg[k] < utf8.RuneSelf && (k+1 == len(seg) || seg[k+1] < utf8.RuneSelf) {
+					b.putASCII(seg[k])
+					k++
+					continue
+				}
+				cluster, cw, sz := style.NextGrapheme(seg[k:])
+				b.putCluster(cluster, cw)
+				k += sz
+			}
+			break
 		}
 		i = validEnd
 		if validEnd < segEnd {

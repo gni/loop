@@ -260,6 +260,16 @@ func handleActiveTurnEscape(rawChan <-chan byte, kiReader *interceptor.KeyInterc
 		return
 	}
 
+	syncAndRedraw := func(syncMenu bool) {
+		if syncMenu {
+			if history := ui.GetUI().GetChatHistory(); history != nil {
+				draft, _ := kiReader.GetTypeAheadDraft()
+				history.SyncSlashMenu(draft)
+			}
+		}
+		kiReader.RedrawTypeAhead()
+	}
+
 	seqStr := string(sequence)
 	switch seqStr {
 	case input.BracketedPasteStart:
@@ -273,11 +283,7 @@ func handleActiveTurnEscape(rawChan <-chan byte, kiReader *interceptor.KeyInterc
 		ui.GetUI().StateMu.Unlock()
 		if active {
 			kiReader.AppendTypeAheadPaste(text)
-			if history := ui.GetUI().GetChatHistory(); history != nil {
-				draft, _ := kiReader.GetTypeAheadDraft()
-				history.SyncSlashMenu(draft)
-			}
-			kiReader.RedrawTypeAhead()
+			syncAndRedraw(true)
 		} else {
 			// The model may finish before a slow paste completes.
 			if forwardToInputChan(kiReader, sequence...) {
@@ -287,18 +293,64 @@ func handleActiveTurnEscape(rawChan <-chan byte, kiReader *interceptor.KeyInterc
 			}
 		}
 	case "\x1b[A", "\x1bOA", "\x1b[[A":
-		kiReader.NavigateHistory(1)
+		if moved, stay := kiReader.MoveTypeAheadVertical(-1); moved {
+			syncAndRedraw(false)
+		} else if !stay {
+			if history := ui.GetUI().GetChatHistory(); history != nil {
+				history.CloseSlashMenu()
+			}
+			kiReader.NavigateHistory(1)
+		}
 	case "\x1b[B", "\x1bOB", "\x1b[[B":
-		kiReader.NavigateHistory(-1)
+		if moved, stay := kiReader.MoveTypeAheadVertical(1); moved {
+			syncAndRedraw(false)
+		} else if !stay {
+			if history := ui.GetUI().GetChatHistory(); history != nil {
+				history.CloseSlashMenu()
+			}
+			kiReader.NavigateHistory(-1)
+		}
+	case "\x1b[D", "\x1bOD", "\x1b[[D", "\x1b[1;2D":
+		if kiReader.MoveTypeAheadLeft() {
+			syncAndRedraw(false)
+		}
+	case "\x1b[C", "\x1bOC", "\x1b[[C", "\x1b[1;2C":
+		if kiReader.MoveTypeAheadRight() {
+			syncAndRedraw(false)
+		}
+	case "\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~", "\x1b[1;2H":
+		if kiReader.MoveTypeAheadHome() {
+			syncAndRedraw(false)
+		}
+	case "\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~", "\x1b[1;2F":
+		if kiReader.MoveTypeAheadEnd() {
+			syncAndRedraw(false)
+		}
+	case "\x1b[3~", "\x1b[P":
+		if kiReader.DeleteTypeAhead() {
+			syncAndRedraw(true)
+		}
+	case "\x1b[1;5D", "\x1b[1;3D", "\x1b[5D", "\x1b[3D", "\x1bO1;5D", "\x1bOd", "\x1bb", "\x1bB":
+		if kiReader.MoveTypeAheadWordLeft() {
+			syncAndRedraw(false)
+		}
+	case "\x1b[1;5C", "\x1b[1;3C", "\x1b[5C", "\x1b[3C", "\x1bO1;5C", "\x1bOc", "\x1bf", "\x1bF":
+		if kiReader.MoveTypeAheadWordRight() {
+			syncAndRedraw(false)
+		}
+	case "\x1b\x7f", "\x1b\x08":
+		if kiReader.DeleteTypeAheadWordBackward() {
+			syncAndRedraw(true)
+		}
+	case "\x1b[3;5~", "\x1b[3;3~", "\x1b[3;7~", "\x1bd", "\x1bD":
+		if kiReader.DeleteTypeAheadWordForward() {
+			syncAndRedraw(true)
+		}
 	case "\x1b\r", "\x1b\n":
 		kiReader.AppendTypeAheadByte('\n')
-		if history := ui.GetUI().GetChatHistory(); history != nil {
-			draft, _ := kiReader.GetTypeAheadDraft()
-			history.SyncSlashMenu(draft)
-		}
-		kiReader.RedrawTypeAhead()
+		syncAndRedraw(true)
 	default:
-		// Complete unhandled escape sequences (Delete, Ctrl+Left, F5, PgUp, mouse, etc.)
+		// Complete unhandled escape sequences (F5, PgUp, mouse, etc.)
 		// are intentionally consumed intact so trailing bytes never leak into TypeAheadBuffer.
 	}
 }
@@ -440,8 +492,51 @@ func startREPLRawInputDispatcher(rawChan <-chan byte, kiReader *interceptor.KeyI
 				handleActiveTurnEscape(rawChan, kiReader, b, func() {
 					abortOperation(cancelFunc, true)
 				})
+			case b == 1:
+				if kiReader.MoveTypeAheadHome() {
+					kiReader.RedrawTypeAhead()
+				}
+			case b == 2:
+				if kiReader.MoveTypeAheadLeft() {
+					kiReader.RedrawTypeAhead()
+				}
+			case b == 5:
+				if kiReader.MoveTypeAheadEnd() {
+					kiReader.RedrawTypeAhead()
+				}
+			case b == 6:
+				if kiReader.MoveTypeAheadRight() {
+					kiReader.RedrawTypeAhead()
+				}
+			case b == 11:
+				if kiReader.KillTypeAheadToEnd() {
+					if history := ui.GetUI().GetChatHistory(); history != nil {
+						draft, _ := kiReader.GetTypeAheadDraft()
+						history.SyncSlashMenu(draft)
+					}
+					kiReader.RedrawTypeAhead()
+				}
 			case b == 16:
+				if history := ui.GetUI().GetChatHistory(); history != nil {
+					history.CloseSlashMenu()
+				}
 				kiReader.NavigateHistory(1)
+			case b == 21:
+				if kiReader.KillTypeAheadToStart() {
+					if history := ui.GetUI().GetChatHistory(); history != nil {
+						draft, _ := kiReader.GetTypeAheadDraft()
+						history.SyncSlashMenu(draft)
+					}
+					kiReader.RedrawTypeAhead()
+				}
+			case b == 23:
+				if kiReader.DeleteTypeAheadWordBackward() {
+					if history := ui.GetUI().GetChatHistory(); history != nil {
+						draft, _ := kiReader.GetTypeAheadDraft()
+						history.SyncSlashMenu(draft)
+					}
+					kiReader.RedrawTypeAhead()
+				}
 			case b == 26:
 				if notice, handled := kiReader.ControlQueue("undo"); handled {
 					showQueueNotice(notice)

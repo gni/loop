@@ -169,11 +169,6 @@ func (p *OpenAICompatibleProvider) wireReasoningEffort(effort string) string {
 	return effort
 }
 
-func startStreamWatchdog(ctx context.Context, timeout time.Duration) (context.Context, func(), *atomic.Bool, func()) {
-	streamCtx, kick, _, timedOut, stop := startStreamWatchdogWithActiveIdle(ctx, timeout, timeout)
-	return streamCtx, kick, timedOut, stop
-}
-
 // startStreamWatchdogWithActiveIdle enforces initialTimeout until markActive is
 // called (after HTTP 200 stream headers arrive), then switches to
 // activeIdleTimeout on subsequent kicks so backends that buffer large native

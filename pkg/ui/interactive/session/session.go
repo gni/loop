@@ -111,10 +111,6 @@ func runSessionFallbackContext(ctx context.Context, sr *interactive.SessionReade
 	}
 }
 
-func runSessionPicker(sr *interactive.SessionReader, signals chan os.Signal, rlOutput io.Writer, theme style.UITheme) (string, bool, error) {
-	return runSessionPickerContext(context.Background(), sr, signals, rlOutput, theme)
-}
-
 func runSessionPickerContext(ctx context.Context, sr *interactive.SessionReader, signals chan os.Signal, rlOutput io.Writer, theme style.UITheme) (string, bool, error) {
 	for {
 		sessions, err := db.GetSessionsContext(ctx)

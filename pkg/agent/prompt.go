@@ -10,10 +10,6 @@ import (
 	"loop/pkg/resources"
 )
 
-func tpl() domaintool.PromptTemplates {
-	return domaintool.TemplatesSnapshot()
-}
-
 type SystemPromptConfig struct {
 	Catalog         *domaintool.PromptCatalog
 	BaseInstruction string

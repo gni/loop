@@ -149,7 +149,7 @@ func listDirectoryTreeWithLimits(ctx context.Context, dirPath, workspaceRoot str
 		offset = 1
 	}
 
-	gitIgnorePatterns := LoadGitIgnore(workspaceRoot)
+	gitIgnore := compileGitIgnore(workspaceRoot, LoadGitIgnore(workspaceRoot))
 
 	relBase, err := filepath.Rel(workspaceRoot, dirPath)
 	var header string
@@ -195,11 +195,11 @@ func listDirectoryTreeWithLimits(ctx context.Context, dirPath, workspaceRoot str
 			fullPath := filepath.Join(currentDir, name)
 
 			if entry.IsDir() {
-				if IsIgnoredDirName(name) || IsIgnoredByGitEntry(fullPath, workspaceRoot, gitIgnorePatterns, true) {
+				if IsIgnoredDirName(name) || gitIgnore.isIgnored(fullPath, true) {
 					continue
 				}
 			} else {
-				if IsIgnoredFileName(name) || IsIgnoredByGitEntry(fullPath, workspaceRoot, gitIgnorePatterns, false) {
+				if IsIgnoredFileName(name) || gitIgnore.isIgnored(fullPath, false) {
 					continue
 				}
 			}

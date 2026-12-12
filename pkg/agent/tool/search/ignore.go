@@ -163,78 +163,112 @@ func matchPathSegments(pattern, path []string) bool {
 	return current[len(path)]
 }
 
-// MatchGlob matches a case-insensitive glob pattern (supporting **, path segments, and {a,b} braces)
-// against a workspace-relative slash path and file base name.
-func MatchGlob(pattern, relPath, baseName string) bool {
+type compiledGlobCandidate struct {
+	simple        string
+	patSegs       []string
+	anyPrefixSegs []string
+}
+
+type compiledGlob struct {
+	candidates []compiledGlobCandidate
+}
+
+func compileGlob(pattern string) compiledGlob {
 	normPat := strings.ToLower(strings.TrimSpace(filepath.ToSlash(pattern)))
 	normPat = strings.TrimPrefix(normPat, "./")
 	if normPat == "" {
-		return false
+		return compiledGlob{}
 	}
-
-	lowerRel := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(relPath), "./"))
-	lowerBase := strings.ToLower(baseName)
-	if lowerBase == "" && lowerRel != "" {
-		lowerBase = filepath.Base(lowerRel)
-	}
-	relSegs := strings.Split(lowerRel, "/")
-
-	for _, candidate := range expandBracePatterns(normPat) {
+	expanded := expandBracePatterns(normPat)
+	out := compiledGlob{candidates: make([]compiledGlobCandidate, 0, len(expanded))}
+	for _, candidate := range expanded {
 		if candidate == "" {
 			continue
 		}
 		if !strings.Contains(candidate, "/") {
-			if matched, _ := filepath.Match(candidate, lowerBase); matched {
+			out.candidates = append(out.candidates, compiledGlobCandidate{simple: candidate})
+			continue
+		}
+		patSegs := strings.Split(strings.TrimPrefix(candidate, "/"), "/")
+		c := compiledGlobCandidate{patSegs: patSegs}
+		if !strings.HasPrefix(candidate, "**/") && !strings.HasPrefix(candidate, "/") {
+			c.anyPrefixSegs = append([]string{"**"}, patSegs...)
+		}
+		out.candidates = append(out.candidates, c)
+	}
+	return out
+}
+
+func (g compiledGlob) matchLower(lowerRel, lowerBase string, relSegs []string) bool {
+	if len(g.candidates) == 0 {
+		return false
+	}
+	for _, c := range g.candidates {
+		if c.simple != "" {
+			if matched, _ := filepath.Match(c.simple, lowerBase); matched {
 				return true
 			}
-			if matched, _ := filepath.Match(candidate, lowerRel); matched {
+			if matched, _ := filepath.Match(c.simple, lowerRel); matched {
 				return true
 			}
 			continue
 		}
-
-		patSegs := strings.Split(strings.TrimPrefix(candidate, "/"), "/")
-		if matchPathSegments(patSegs, relSegs) {
+		if relSegs == nil {
+			relSegs = strings.Split(lowerRel, "/")
+		}
+		if matchPathSegments(c.patSegs, relSegs) {
 			return true
 		}
-		if !strings.HasPrefix(candidate, "**/") && !strings.HasPrefix(candidate, "/") {
-			withAnyPrefix := append([]string{"**"}, patSegs...)
-			if matchPathSegments(withAnyPrefix, relSegs) {
-				return true
-			}
+		if len(c.anyPrefixSegs) > 0 && matchPathSegments(c.anyPrefixSegs, relSegs) {
+			return true
 		}
 	}
 	return false
 }
 
-// IsIgnoredByGit checks if path matches any gitignore patterns, respecting negation rules.
-func IsIgnoredByGit(path string, workspaceRoot string, patterns []string) bool {
-	return IsIgnoredByGitEntry(path, workspaceRoot, patterns, false)
+func (g compiledGlob) Match(relPath, baseName string) bool {
+	if len(g.candidates) == 0 {
+		return false
+	}
+	lowerRel := strings.ToLower(strings.TrimPrefix(filepath.ToSlash(relPath), "./"))
+	lowerBase := strings.ToLower(baseName)
+	if lowerBase == "" && lowerRel != "" {
+		lowerBase = filepath.Base(lowerRel)
+	}
+	return g.matchLower(lowerRel, lowerBase, nil)
 }
 
-// IsIgnoredByGitEntry checks gitignore rules with knowledge of whether path is a directory,
-// so trailing-slash directory-only rules match directories (and their descendants) without
-// falsely ignoring regular files of the same name.
-func IsIgnoredByGitEntry(path string, workspaceRoot string, patterns []string, isDir bool) bool {
-	if len(patterns) == 0 {
-		return false
-	}
-	rel, err := filepath.Rel(workspaceRoot, path)
-	if err != nil {
-		return false
-	}
-	rel = filepath.ToSlash(rel)
-	if rel == "." || rel == "" {
-		return false
-	}
-	base := filepath.Base(rel)
-	lowerRelSegs := strings.Split(strings.ToLower(rel), "/")
-	maxDirDepth := len(lowerRelSegs) - 1
-	if isDir {
-		maxDirDepth = len(lowerRelSegs)
-	}
+// MatchGlob matches a case-insensitive glob pattern (supporting **, path segments, and {a,b} braces)
+// against a workspace-relative slash path and file base name.
+func MatchGlob(pattern, relPath, baseName string) bool {
+	return compileGlob(pattern).Match(relPath, baseName)
+}
 
-	ignored := false
+type compiledGitIgnoreRule struct {
+	negated     bool
+	rooted      bool
+	isDirOnly   bool
+	simpleDir   string
+	patSegs     []string
+	anyPrefix   []string
+	globMatcher compiledGlob
+}
+
+type compiledGitIgnore struct {
+	workspaceRoot string
+	cleanRoot     string
+	rules         []compiledGitIgnoreRule
+}
+
+func compileGitIgnore(workspaceRoot string, patterns []string) *compiledGitIgnore {
+	g := &compiledGitIgnore{
+		workspaceRoot: workspaceRoot,
+		cleanRoot:     filepath.Clean(workspaceRoot),
+	}
+	if len(patterns) == 0 {
+		return g
+	}
+	rules := make([]compiledGitIgnoreRule, 0, len(patterns))
 	for _, rawPat := range patterns {
 		pat := strings.TrimSpace(rawPat)
 		if pat == "" || strings.HasPrefix(pat, "#") {
@@ -247,7 +281,6 @@ func IsIgnoredByGitEntry(path string, workspaceRoot string, patterns []string, i
 				continue
 			}
 		}
-
 		rooted := strings.HasPrefix(pat, "/")
 		pat = strings.TrimPrefix(pat, "/")
 		isDirOnly := strings.HasSuffix(pat, "/")
@@ -255,49 +288,121 @@ func IsIgnoredByGitEntry(path string, workspaceRoot string, patterns []string, i
 		if cleanPat == "" {
 			continue
 		}
-
-		matched := false
+		rule := compiledGitIgnoreRule{
+			negated:   negated,
+			rooted:    rooted,
+			isDirOnly: isDirOnly,
+		}
 		if isDirOnly {
+			lowerPat := strings.ToLower(cleanPat)
+			if rooted {
+				rule.patSegs = strings.Split(lowerPat, "/")
+			} else if !strings.Contains(lowerPat, "/") {
+				rule.simpleDir = lowerPat
+			} else {
+				rule.patSegs = strings.Split(lowerPat, "/")
+				rule.anyPrefix = append([]string{"**"}, rule.patSegs...)
+			}
+		} else if rooted {
+			rule.patSegs = strings.Split(strings.ToLower(cleanPat), "/")
+		} else {
+			rule.globMatcher = compileGlob(cleanPat)
+		}
+		rules = append(rules, rule)
+	}
+	g.rules = rules
+	return g
+}
+
+func (g *compiledGitIgnore) isIgnored(path string, isDir bool) bool {
+	if g == nil || len(g.rules) == 0 {
+		return false
+	}
+	rel, err := filepath.Rel(g.workspaceRoot, path)
+	if err != nil {
+		return false
+	}
+	rel = filepath.ToSlash(rel)
+	if rel == "." || rel == "" {
+		return false
+	}
+	lowerRel := strings.ToLower(strings.TrimPrefix(rel, "./"))
+	lowerBase := filepath.Base(lowerRel)
+	lowerRelSegs := strings.Split(lowerRel, "/")
+	maxDirDepth := len(lowerRelSegs) - 1
+	if isDir {
+		maxDirDepth = len(lowerRelSegs)
+	}
+
+	ignored := false
+	for _, rule := range g.rules {
+		matched := false
+		if rule.isDirOnly {
 			if maxDirDepth > 0 {
-				lowerPat := strings.ToLower(cleanPat)
-				if rooted {
-					patSegs := strings.Split(lowerPat, "/")
+				if rule.rooted {
 					for depth := 1; depth <= maxDirDepth; depth++ {
-						if matchPathSegments(patSegs, lowerRelSegs[:depth]) {
+						if matchPathSegments(rule.patSegs, lowerRelSegs[:depth]) {
 							matched = true
 							break
 						}
 					}
-				} else if !strings.Contains(lowerPat, "/") {
+				} else if rule.simpleDir != "" {
 					for depth := 0; depth < maxDirDepth; depth++ {
-						if ok, _ := filepath.Match(lowerPat, lowerRelSegs[depth]); ok {
+						if ok, _ := filepath.Match(rule.simpleDir, lowerRelSegs[depth]); ok {
 							matched = true
 							break
 						}
 					}
 				} else {
-					patSegs := strings.Split(lowerPat, "/")
-					anyPrefix := append([]string{"**"}, patSegs...)
 					for depth := 1; depth <= maxDirDepth; depth++ {
 						prefixSegs := lowerRelSegs[:depth]
-						if matchPathSegments(patSegs, prefixSegs) || matchPathSegments(anyPrefix, prefixSegs) {
+						if matchPathSegments(rule.patSegs, prefixSegs) || matchPathSegments(rule.anyPrefix, prefixSegs) {
 							matched = true
 							break
 						}
 					}
 				}
 			}
-		} else if rooted {
-			matched = matchPathSegments(strings.Split(strings.ToLower(cleanPat), "/"), lowerRelSegs)
+		} else if rule.rooted {
+			matched = matchPathSegments(rule.patSegs, lowerRelSegs)
 		} else {
-			matched = MatchGlob(cleanPat, rel, base)
+			matched = rule.globMatcher.matchLower(lowerRel, lowerBase, lowerRelSegs)
 		}
 
 		if matched {
-			ignored = !negated
+			ignored = !rule.negated
 		}
 	}
 	return ignored
+}
+
+func (g *compiledGitIgnore) shouldSkipWalkEntry(path string, d fs.DirEntry) (bool, error) {
+	name := d.Name()
+	if d.IsDir() {
+		if filepath.Clean(path) == g.cleanRoot {
+			return true, nil
+		}
+		if IsIgnoredDirName(name) || HasIgnoredComponentIn(path, g.workspaceRoot) || g.isIgnored(path, true) {
+			return true, filepath.SkipDir
+		}
+		return true, nil
+	}
+	if IsIgnoredFileName(name) || g.isIgnored(path, false) {
+		return true, nil
+	}
+	return false, nil
+}
+
+// IsIgnoredByGit checks if path matches any gitignore patterns, respecting negation rules.
+func IsIgnoredByGit(path string, workspaceRoot string, patterns []string) bool {
+	return IsIgnoredByGitEntry(path, workspaceRoot, patterns, false)
+}
+
+// IsIgnoredByGitEntry checks gitignore rules with knowledge of whether path is a directory,
+// so trailing-slash directory-only rules match directories (and their descendants) without
+// falsely ignoring regular files of the same name.
+func IsIgnoredByGitEntry(path string, workspaceRoot string, patterns []string, isDir bool) bool {
+	return compileGitIgnore(workspaceRoot, patterns).isIgnored(path, isDir)
 }
 
 // IsBinary returns true if data contains null bytes.

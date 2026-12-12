@@ -1,9 +1,6 @@
 package style
 
-import (
-	"strconv"
-	"strings"
-)
+import "strconv"
 
 type colorKind uint8
 
@@ -56,30 +53,40 @@ func (s *SGRState) Apply(seq string) {
 	if len(seq) < 3 || seq[0] != '\x1b' || seq[1] != '[' || seq[len(seq)-1] != 'm' {
 		return
 	}
-	body := seq[2 : len(seq)-1]
-	if body == "" {
+	if seq == "\x1b[0m" || seq == "\x1b[m" {
 		s.Reset()
 		return
 	}
+	body := seq[2 : len(seq)-1]
 
 	var params [16]int
 	count := 0
-	start := 0
+	val := 0
+	hasDigit := false
+	invalid := false
 	for i := 0; i <= len(body); i++ {
 		if i == len(body) || body[i] == ';' || body[i] == ':' {
 			if count < len(params) {
-				if i == start {
+				if invalid || !hasDigit {
 					params[count] = 0
 				} else {
-					val, err := strconv.Atoi(body[start:i])
-					if err != nil {
-						val = 0
-					}
 					params[count] = val
 				}
 				count++
 			}
-			start = i + 1
+			val = 0
+			hasDigit = false
+			invalid = false
+			continue
+		}
+		ch := body[i]
+		if ch >= '0' && ch <= '9' {
+			if !invalid && val < 1_000_000 {
+				val = val*10 + int(ch-'0')
+			}
+			hasDigit = true
+		} else {
+			invalid = true
 		}
 	}
 
@@ -163,21 +170,19 @@ func (s *SGRState) Apply(seq string) {
 	}
 }
 
-// Sequence renders a minimal canonical ANSI SGR sequence representing the current state.
-// Returns "" when all attributes are at defaults.
-func (s SGRState) Sequence() string {
+// AppendSequence appends a minimal canonical ANSI SGR sequence representing
+// the current state directly into dst with zero heap allocations.
+func (s SGRState) AppendSequence(dst []byte) []byte {
 	if s.IsZero() {
-		return ""
+		return dst
 	}
-	var b strings.Builder
-	b.Grow(32)
-	b.WriteString("\x1b[")
+	dst = append(dst, "\x1b["...)
 	needSep := false
 	writeCode := func(code int) {
 		if needSep {
-			b.WriteByte(';')
+			dst = append(dst, ';')
 		}
-		b.WriteString(strconv.Itoa(code))
+		dst = strconv.AppendInt(dst, int64(code), 10)
 		needSep = true
 	}
 	if s.Bold {
@@ -226,8 +231,17 @@ func (s SGRState) Sequence() string {
 	}
 	writeColor(s.FG, 30, 90, 38)
 	writeColor(s.BG, 40, 100, 48)
-	b.WriteByte('m')
-	return b.String()
+	return append(dst, 'm')
+}
+
+// Sequence renders a minimal canonical ANSI SGR sequence representing the current state.
+// Returns "" when all attributes are at defaults.
+func (s SGRState) Sequence() string {
+	if s.IsZero() {
+		return ""
+	}
+	var buf [64]byte
+	return string(s.AppendSequence(buf[:0]))
 }
 
 func clampByte(v int) int {

@@ -358,7 +358,7 @@ func readFreeTextAnswer(sr *SessionReader, output io.Writer, promptStyle, active
 	}
 	var answer strings.Builder
 	redraw := func() bool {
-		visible := strings.NewReplacer("\n", " ", "\t", " ").Replace(answer.String())
+		visible := inlineWhitespaceReplacer.Replace(answer.String())
 		_, err := fmt.Fprint(output, "\r\x1b[K", activeStyle.Render(prefix), visible)
 		return err == nil
 	}

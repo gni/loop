@@ -78,10 +78,6 @@ func NewDebugLoggerWithOptions(customPath string, includePayloads bool) *DebugLo
 	return logger
 }
 
-func openDebugLogger(customPath string) (*DebugLogger, error) {
-	return openDebugLoggerWithOptions(customPath, false)
-}
-
 func openDebugLoggerWithOptions(customPath string, includePayloads bool) (*DebugLogger, error) {
 	target := ResolveDebugTarget(customPath)
 	if target == "" {

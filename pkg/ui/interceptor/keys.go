@@ -6,6 +6,7 @@ import (
 	"maps"
 	"os"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"loop/pkg/agent"
@@ -35,19 +36,309 @@ func (ki *KeyInterceptorReader) BackspaceTypeAhead() {
 		return
 	}
 	ki.DraftMu.Lock()
-	if len(ki.TypeAheadBuffer) > 0 {
-		r, size := utf8.DecodeLastRune(ki.TypeAheadBuffer)
-		if r != utf8.RuneError || size > 0 {
-			ki.TypeAheadBuffer = ki.TypeAheadBuffer[:len(ki.TypeAheadBuffer)-size]
-		} else {
-			ki.TypeAheadBuffer = ki.TypeAheadBuffer[:len(ki.TypeAheadBuffer)-1]
+	pos := ki.clampTypeAheadPosLocked()
+	if pos > 0 {
+		r, size := utf8.DecodeLastRune(ki.TypeAheadBuffer[:pos])
+		if r == utf8.RuneError && size == 0 {
+			size = 1
 		}
+		ki.TypeAheadBuffer = append(ki.TypeAheadBuffer[:pos-size], ki.TypeAheadBuffer[pos:]...)
+		ki.TypeAheadPos = pos - size
+		ki.HistoryIndex = -1
 		if len(ki.TypeAheadBuffer) == 0 {
 			ki.TypeAheadPastes = nil
 			ki.TypeAheadCodeBlocks = nil
 		}
 	}
 	ki.DraftMu.Unlock()
+}
+
+func (ki *KeyInterceptorReader) DeleteTypeAhead() bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	pos := ki.clampTypeAheadPosLocked()
+	if pos >= len(ki.TypeAheadBuffer) {
+		return false
+	}
+	r, size := utf8.DecodeRune(ki.TypeAheadBuffer[pos:])
+	if r == utf8.RuneError && size == 0 {
+		size = 1
+	}
+	ki.TypeAheadBuffer = append(ki.TypeAheadBuffer[:pos], ki.TypeAheadBuffer[pos+size:]...)
+	ki.HistoryIndex = -1
+	if len(ki.TypeAheadBuffer) == 0 {
+		ki.TypeAheadPastes = nil
+		ki.TypeAheadCodeBlocks = nil
+	}
+	return true
+}
+
+func (ki *KeyInterceptorReader) MoveTypeAheadLeft() bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	pos := ki.clampTypeAheadPosLocked()
+	if pos == 0 {
+		return false
+	}
+	r, size := utf8.DecodeLastRune(ki.TypeAheadBuffer[:pos])
+	if r == utf8.RuneError && size == 0 {
+		size = 1
+	}
+	ki.TypeAheadPos = pos - size
+	return true
+}
+
+func (ki *KeyInterceptorReader) MoveTypeAheadRight() bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	pos := ki.clampTypeAheadPosLocked()
+	if pos >= len(ki.TypeAheadBuffer) {
+		return false
+	}
+	r, size := utf8.DecodeRune(ki.TypeAheadBuffer[pos:])
+	if r == utf8.RuneError && size == 0 {
+		size = 1
+	}
+	ki.TypeAheadPos = pos + size
+	return true
+}
+
+func (ki *KeyInterceptorReader) MoveTypeAheadHome() bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	pos := ki.clampTypeAheadPosLocked()
+	target := bytes.LastIndexByte(ki.TypeAheadBuffer[:pos], '\n') + 1
+	if target == pos {
+		return false
+	}
+	ki.TypeAheadPos = target
+	return true
+}
+
+func (ki *KeyInterceptorReader) MoveTypeAheadEnd() bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	pos := ki.clampTypeAheadPosLocked()
+	target := len(ki.TypeAheadBuffer)
+	if rel := bytes.IndexByte(ki.TypeAheadBuffer[pos:], '\n'); rel >= 0 {
+		target = pos + rel
+	}
+	if target == pos {
+		return false
+	}
+	ki.TypeAheadPos = target
+	return true
+}
+
+func (ki *KeyInterceptorReader) MoveTypeAheadWordLeft() bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	pos := ki.clampTypeAheadPosLocked()
+	if pos == 0 {
+		return false
+	}
+	runes := []rune(string(ki.TypeAheadBuffer))
+	index := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
+	for index > 0 && unicode.IsSpace(runes[index-1]) {
+		index--
+	}
+	for index > 0 && !unicode.IsSpace(runes[index-1]) {
+		index--
+	}
+	ki.TypeAheadPos = len(string(runes[:index]))
+	return ki.TypeAheadPos != pos
+}
+
+func (ki *KeyInterceptorReader) MoveTypeAheadWordRight() bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	pos := ki.clampTypeAheadPosLocked()
+	if pos >= len(ki.TypeAheadBuffer) {
+		return false
+	}
+	runes := []rune(string(ki.TypeAheadBuffer))
+	index := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
+	for index < len(runes) && !unicode.IsSpace(runes[index]) {
+		index++
+	}
+	for index < len(runes) && unicode.IsSpace(runes[index]) {
+		index++
+	}
+	ki.TypeAheadPos = len(string(runes[:index]))
+	return ki.TypeAheadPos != pos
+}
+
+// MoveTypeAheadVertical navigates up (direction < 0) or down (direction > 0)
+// within wrapped rows of a multiline type-ahead draft. stayInDraft is true when
+// Up/Down should stay in the multiline draft rather than recalling history.
+func (ki *KeyInterceptorReader) MoveTypeAheadVertical(direction int) (moved bool, stayInDraft bool) {
+	if ki == nil || direction == 0 {
+		return false, false
+	}
+	width, _ := terminal.GetDimensions()
+	if width <= 0 {
+		width = 80
+	}
+	prefix := "▹ "
+	if ki.MAM != nil {
+		if name := ki.MAM.ActiveAgentName(); name != "" {
+			prefix = "[" + name + "]" + prefix
+		}
+	}
+	_, fullPrefix := style.FormatPromptWithQueue(style.UITheme{}, prefix, ki.QueueLen())
+	columns := max(1, width-style.CellWidth(fullPrefix)-1)
+
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	pos := ki.clampTypeAheadPosLocked()
+	text := string(ki.TypeAheadBuffer)
+	runePos := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
+	if next, ok := render.MovePromptVertical(text, runePos, columns, direction); ok {
+		ki.TypeAheadPos = len(string([]rune(text)[:next]))
+		return true, true
+	}
+	if len(render.LayoutPrompt(text, runePos, columns).Rows) > 1 && !(direction > 0 && ki.HistoryIndex >= 0) {
+		return false, true
+	}
+	return false, false
+}
+
+func (ki *KeyInterceptorReader) DeleteTypeAheadWordBackward() bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	pos := ki.clampTypeAheadPosLocked()
+	if pos == 0 {
+		return false
+	}
+	runes := []rune(string(ki.TypeAheadBuffer))
+	index := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
+	start := index
+	for start > 0 && unicode.IsSpace(runes[start-1]) && runes[start-1] != '\n' {
+		start--
+	}
+	for start > 0 && !unicode.IsSpace(runes[start-1]) {
+		start--
+	}
+	if start == index && start > 0 {
+		start--
+	}
+	newPrefix := string(runes[:start])
+	ki.TypeAheadBuffer = []byte(newPrefix + string(runes[index:]))
+	ki.TypeAheadPos = len(newPrefix)
+	ki.HistoryIndex = -1
+	if len(ki.TypeAheadBuffer) == 0 {
+		ki.TypeAheadPastes = nil
+		ki.TypeAheadCodeBlocks = nil
+	}
+	return true
+}
+
+func (ki *KeyInterceptorReader) DeleteTypeAheadWordForward() bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	pos := ki.clampTypeAheadPosLocked()
+	if pos >= len(ki.TypeAheadBuffer) {
+		return false
+	}
+	runes := []rune(string(ki.TypeAheadBuffer))
+	index := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
+	end := index
+	for end < len(runes) && unicode.IsSpace(runes[end]) && runes[end] != '\n' {
+		end++
+	}
+	for end < len(runes) && !unicode.IsSpace(runes[end]) {
+		end++
+	}
+	if end == index && end < len(runes) {
+		end++
+	}
+	newPrefix := string(runes[:index])
+	ki.TypeAheadBuffer = []byte(newPrefix + string(runes[end:]))
+	ki.TypeAheadPos = len(newPrefix)
+	ki.HistoryIndex = -1
+	if len(ki.TypeAheadBuffer) == 0 {
+		ki.TypeAheadPastes = nil
+		ki.TypeAheadCodeBlocks = nil
+	}
+	return true
+}
+
+func (ki *KeyInterceptorReader) KillTypeAheadToEnd() bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	pos := ki.clampTypeAheadPosLocked()
+	if pos >= len(ki.TypeAheadBuffer) {
+		return false
+	}
+	if rel := bytes.IndexByte(ki.TypeAheadBuffer[pos:], '\n'); rel > 0 {
+		ki.TypeAheadBuffer = append(ki.TypeAheadBuffer[:pos], ki.TypeAheadBuffer[pos+rel:]...)
+	} else if rel == 0 {
+		ki.TypeAheadBuffer = append(ki.TypeAheadBuffer[:pos], ki.TypeAheadBuffer[pos+1:]...)
+	} else {
+		ki.TypeAheadBuffer = ki.TypeAheadBuffer[:pos]
+	}
+	ki.HistoryIndex = -1
+	if len(ki.TypeAheadBuffer) == 0 {
+		ki.TypeAheadPastes = nil
+		ki.TypeAheadCodeBlocks = nil
+	}
+	return true
+}
+
+func (ki *KeyInterceptorReader) KillTypeAheadToStart() bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	defer ki.DraftMu.Unlock()
+	pos := ki.clampTypeAheadPosLocked()
+	if pos == 0 {
+		return false
+	}
+	start := bytes.LastIndexByte(ki.TypeAheadBuffer[:pos], '\n') + 1
+	if start < pos {
+		ki.TypeAheadBuffer = append(ki.TypeAheadBuffer[:start], ki.TypeAheadBuffer[pos:]...)
+		ki.TypeAheadPos = start
+	} else {
+		ki.TypeAheadBuffer = append(ki.TypeAheadBuffer[:pos-1], ki.TypeAheadBuffer[pos:]...)
+		ki.TypeAheadPos = pos - 1
+	}
+	ki.HistoryIndex = -1
+	if len(ki.TypeAheadBuffer) == 0 {
+		ki.TypeAheadPastes = nil
+		ki.TypeAheadCodeBlocks = nil
+	}
+	return true
 }
 
 func (ki *KeyInterceptorReader) NavigateHistory(direction int) {
@@ -59,9 +350,11 @@ func (ki *KeyInterceptorReader) NavigateHistory(direction int) {
 	}
 
 	changed := false
+	restoredSaved := false
 	if direction > 0 {
 		if ki.HistoryIndex == -1 {
 			ki.SavedTypeAhead = append([]byte(nil), ki.TypeAheadBuffer...)
+			ki.SavedTypeAheadPos = ki.clampTypeAheadPosLocked()
 			ki.SavedTypeAheadPastes = append([]string(nil), ki.TypeAheadPastes...)
 			if len(ki.TypeAheadCodeBlocks) > 0 {
 				ki.SavedTypeAheadCodeBlocks = make(map[string]string, len(ki.TypeAheadCodeBlocks))
@@ -91,6 +384,7 @@ func (ki *KeyInterceptorReader) NavigateHistory(direction int) {
 		} else if ki.HistoryIndex == 0 {
 			ki.HistoryIndex = -1
 			ki.TypeAheadBuffer = append([]byte(nil), ki.SavedTypeAhead...)
+			ki.TypeAheadPos = ki.SavedTypeAheadPos
 			ki.TypeAheadPastes = append([]string(nil), ki.SavedTypeAheadPastes...)
 			if len(ki.SavedTypeAheadCodeBlocks) > 0 {
 				ki.TypeAheadCodeBlocks = make(map[string]string, len(ki.SavedTypeAheadCodeBlocks))
@@ -99,15 +393,22 @@ func (ki *KeyInterceptorReader) NavigateHistory(direction int) {
 				ki.TypeAheadCodeBlocks = nil
 			}
 			ki.SavedTypeAhead = nil
+			ki.SavedTypeAheadPos = 0
 			ki.SavedTypeAheadPastes = nil
 			ki.SavedTypeAheadCodeBlocks = nil
 			changed = true
+			restoredSaved = true
 		}
 	}
 
 	if changed {
-		if history, ok := hist.(interface{ GetFull(string) string }); ok {
-			ki.TypeAheadBuffer = []byte(history.GetFull(string(ki.TypeAheadBuffer)))
+		if !restoredSaved {
+			if history, ok := hist.(interface{ GetFull(string) string }); ok {
+				ki.TypeAheadBuffer = []byte(history.GetFull(string(ki.TypeAheadBuffer)))
+			}
+			ki.TypeAheadPos = len(ki.TypeAheadBuffer)
+		} else {
+			ki.clampTypeAheadPosLocked()
 		}
 	}
 	ki.DraftMu.Unlock()

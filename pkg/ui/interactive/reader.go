@@ -565,6 +565,8 @@ func pastedKeyText(key []byte) (string, bool) {
 	return input.NormalizePastedText(payload), true
 }
 
+var inlineWhitespaceReplacer = strings.NewReplacer("\n", " ", "\t", " ")
+
 func appendPastedInput(key []byte, line *strings.Builder, output io.Writer) (bool, error) {
 	text, pasted := pastedKeyText(key)
 	if !pasted {
@@ -574,7 +576,7 @@ func appendPastedInput(key []byte, line *strings.Builder, output io.Writer) (boo
 		return true, fmt.Errorf("input exceeds 1 MiB")
 	}
 	line.WriteString(text)
-	_, err := fmt.Fprint(output, strings.NewReplacer("\n", " ", "\t", " ").Replace(text))
+	_, err := fmt.Fprint(output, inlineWhitespaceReplacer.Replace(text))
 	return true, err
 }
 

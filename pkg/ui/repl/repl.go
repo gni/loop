@@ -206,16 +206,23 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 		} else {
 			kiReader.ResetEditorState()
 
-			uncommitted, pastes, blocks := kiReader.TakeTypeAheadWithBlocks()
+			uncommitted, pastes, blocks, cursorRune := kiReader.TakeTypeAheadWithBlocksAndPos()
 			// A draft already belongs to the editor, not to paste detection.
 			// Feed it before live keys without blocking on the injection channel
 			// or turning a following Enter into part of a multiline paste.
 			if len(uncommitted) > 0 {
 				draftText := string(uncommitted)
-				kiReader.SetPromptDraft(draftText, utf8.RuneCountInString(draftText))
+				totalRunes := utf8.RuneCountInString(draftText)
+				cursorRune = min(max(0, cursorRune), totalRunes)
+				kiReader.SetPromptDraft(draftText, cursorRune)
 				kiReader.PastedLiterals = pastes
 				kiReader.MergePastedCodeBlocks(blocks)
-				kiReader.PasteRemaining = append(kiReader.QueuePromptPaste(draftText), kiReader.PasteRemaining...)
+				queued := kiReader.QueuePromptPaste(draftText)
+				if cursorRune < totalRunes {
+					kiReader.SetPendingCursorPos(cursorRune)
+					queued = append(queued, []byte(string(interceptor.PromptSetCursorKey))...)
+				}
+				kiReader.PasteRemaining = append(queued, kiReader.PasteRemaining...)
 			} else {
 				kiReader.SetPromptDraft("", 0)
 			}

@@ -46,10 +46,6 @@ func isInterruptedToolMessage(msg db.Message) bool {
 		strings.HasPrefix(lower, "[tool result unavailable after interruption")
 }
 
-func contextUnits(messages []db.Message) []contextUnit {
-	return contextUnitsFor(messages, false)
-}
-
 func contextUnitsFor(messages []db.Message, includeReasoning bool) []contextUnit {
 	latestInput, latestAssistant, latestStep := -1, -1, -1
 	matches := message.MatchToolResults(messages)
@@ -179,10 +175,6 @@ func allocateContextFor(messages []db.Message, limit int, includeReasoning bool)
 		break
 	}
 	return output
-}
-
-func contextBreakdown(messages []db.Message, schemaTokens int) ContextBudget {
-	return contextBreakdownFor(messages, schemaTokens, false)
 }
 
 func contextBreakdownFor(messages []db.Message, schemaTokens int, includeReasoning bool) ContextBudget {

@@ -97,8 +97,9 @@ func decodeKeyboardSequence(seq []byte) []byte {
 	final := text[len(text)-1]
 	body := text[2 : len(text)-1]
 
-	// Navigation keys may carry modifiers and event types even without CSI-u.
-	// Normalize those reports before history filtering; releases (:3) are not edits.
+	// Navigation and editing keys may carry modifiers, lock bits (NumLock/CapsLock),
+	// and Kitty event types even without CSI-u. Normalize them before history filtering;
+	// key release reports (:3) are ignored.
 	if strings.ContainsRune("ABCDHF~", rune(final)) && !strings.HasPrefix(text, "\x1b[27;") {
 		fields := strings.Split(body, ";")
 		modifier := 1
@@ -108,16 +109,37 @@ func decodeKeyboardSequence(seq []byte) []byte {
 			if len(event) > 1 && event[1] == "3" {
 				return nil
 			}
-			var err error
-			modifier, err = strconv.Atoi(event[0])
-			valid = err == nil && modifier > 0
+			if event[0] != "" {
+				var err error
+				modifier, err = strconv.Atoi(event[0])
+				valid = err == nil && modifier > 0
+			}
 		}
 		if valid {
-			if final == '~' && (fields[0] == "5" || fields[0] == "6") {
-				return []byte("\x1b[" + fields[0] + "~")
+			keyNum := strings.Split(fields[0], ":")[0]
+			modifier = 1 + (modifier-1)&7
+			if final == '~' {
+				switch keyNum {
+				case "5", "6":
+					return []byte("\x1b[" + keyNum + "~")
+				case "3":
+					if modifier == 1 || modifier == 2 {
+						return []byte("\x1b[3~")
+					}
+					return []byte("\x1b[3;" + strconv.Itoa(modifier) + "~")
+				case "1", "7":
+					if modifier == 1 {
+						return []byte("\x1b[H")
+					}
+					return []byte("\x1b[1;" + strconv.Itoa(modifier) + "H")
+				case "4", "8":
+					if modifier == 1 {
+						return []byte("\x1b[F")
+					}
+					return []byte("\x1b[1;" + strconv.Itoa(modifier) + "F")
+				}
 			}
-			if final != '~' && (fields[0] == "" || fields[0] == "1") {
-				modifier = 1 + (modifier-1)&7
+			if final != '~' && (keyNum == "" || keyNum == "1") {
 				if modifier == 1 {
 					return []byte{27, '[', final}
 				}
