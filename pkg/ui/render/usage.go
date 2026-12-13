@@ -136,7 +136,7 @@ func printUsageHeader(w io.Writer, theme style.UITheme) {
 	headerStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
 	inner := usageBoxInnerWidth(w)
 	hline := strings.Repeat("─", inner)
-	title := style.TruncateCells("SWARM TOKEN UTILIZATION & COST STATS", max(1, inner-4))
+	title := style.TruncateCells("TOKEN UTILIZATION & COST STATS", max(1, inner-4))
 	vbar := borderStyle.Render("│")
 	titleLine := vbar + "  " + headerStyle.Render(title) + strings.Repeat(" ", max(0, inner-2-style.CellWidth(title))) + vbar
 	fmt.Fprintln(w, borderStyle.Render("╭"+hline+"╮"))

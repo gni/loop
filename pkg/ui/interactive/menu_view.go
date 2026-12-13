@@ -22,7 +22,7 @@ type settingsLayout struct {
 	hits       []settingRowHit
 }
 
-func compactSettingCell(item *SettingItem, selected bool, width int, theme style.UITheme) string {
+func compactSettingCell(item *SettingItem, selected bool, width, labelCol, leaderGap int, theme style.UITheme) (string, int) {
 	marker := "  "
 	tint := theme.Text
 	if selected {
@@ -30,16 +30,28 @@ func compactSettingCell(item *SettingItem, selected bool, width int, theme style
 		tint = theme.Primary
 	}
 	name := MenuDisplayText(item.Name)
-	available := max(1, width-2)
-	valMax := max(8, available/3)
-	valFormatted := FormatSettingValueControl(item, selected, valMax, theme)
-	if valFormatted == "" {
-		return style.NewStyle().Foreground(tint).Bold(selected).Render(marker + style.TruncateCells(name, available))
+	if labelCol > 0 && style.CellWidth(name) > labelCol {
+		name = style.TruncateCells(name, labelCol)
 	}
-	valWidth := style.CellWidth(valFormatted)
-	nameWidth := max(1, available-valWidth-2)
-	label := style.TruncateCells(name, nameWidth)
-	return style.NewStyle().Foreground(tint).Bold(selected).Render(marker+label) + "  " + valFormatted
+	nameW := style.CellWidth(name)
+	sepCells := max(1, labelCol-nameW+1)
+	leaderLen := 0
+	if leaderGap > 0 {
+		leaderLen = max(1, (labelCol-nameW)+leaderGap)
+		sepCells = 1 + leaderLen + 1
+	}
+	valOffset := 2 + nameW + sepCells
+	valMax := min(max(4, width-valOffset), 60)
+	valFormatted := FormatSettingValueControl(item, selected, valMax, theme)
+	prefix := style.NewStyle().Foreground(tint).Bold(selected).Render(marker + name)
+	if valFormatted == "" {
+		return prefix, valOffset + 1
+	}
+	if leaderLen > 0 {
+		leader := style.NewStyle().Foreground(theme.Border).Render(strings.Repeat("·", leaderLen))
+		return prefix + " " + leader + " " + valFormatted, valOffset + 1
+	}
+	return prefix + strings.Repeat(" ", sepCells) + valFormatted, valOffset + 1
 }
 
 // Reserve header, details and controls before assigning rows to settings.
@@ -116,10 +128,11 @@ func renderSettingsMenuRows(title, query string, items []*SettingItem, selected,
 			rows = append(rows, PadAnsiCell(style.TruncateCells(left, colWidth), colWidth)+muted.Render(" │ ")+right)
 		}
 	} else {
+		labelCol, leaderGap := settingLabelColumn(items, false, max(1, width-2))
 		start := min(max(0, selected-visible+1), max(0, len(items)-visible))
 		for i := start; i < len(items) && i < start+visible; i++ {
 			termRow := len(rows) + 1 // 1-based
-			valStart := max(1, width-max(12, width/3))
+			line, valStart := compactSettingCell(items[i], i == selected, width, labelCol, leaderGap, theme)
 			layout.hits = append(layout.hits, settingRowHit{
 				termRow:     termRow,
 				startCol:    1,
@@ -127,7 +140,7 @@ func renderSettingsMenuRows(title, query string, items []*SettingItem, selected,
 				valStartCol: valStart,
 				index:       i,
 			})
-			rows = append(rows, compactSettingCell(items[i], i == selected, width, theme))
+			rows = append(rows, line)
 		}
 	}
 	// Keep the footer in a stable position while filtering or changing settings.

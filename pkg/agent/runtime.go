@@ -144,9 +144,6 @@ func (a *Agent) Dispose(ctx context.Context) error {
 	}
 	a.KillAllTasks()
 	a.StopMCPServers()
-	if a.DisposeAgents != nil {
-		a.DisposeAgents()
-	}
 	if a.DebugLogger != nil {
 		a.DebugLogger.Close()
 	}

@@ -5,7 +5,6 @@ import (
 	"io"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/swarm"
 	"loop/pkg/db"
 	"loop/pkg/domain/output"
 )
@@ -50,21 +49,9 @@ func CalculateActiveTokenUsage(
 	a *agent.Agent,
 	messages []db.Message,
 	allowedTools []string,
-	mam *swarm.MultiAgentManager,
 ) (int, int, bool) {
-	activeMessages := messages
-	activeSubagent := false
-	if mam != nil {
-		if history, active := mam.ActiveHistorySnapshot(); active {
-			activeMessages = history
-			activeSubagent = true
-		}
-	}
-	pTok, _, est := a.GetGlobalTokenUsage(activeMessages, allowedTools)
-	globalOut := a.GetSessionTotalCompletionTokens(activeMessages)
-	if mam != nil && !activeSubagent {
-		globalOut += mam.GetSubagentsCompletionTokens()
-	}
+	pTok, _, est := a.GetGlobalTokenUsage(messages, allowedTools)
+	globalOut := a.GetSessionTotalCompletionTokens(messages)
 	return pTok, globalOut, est
 }
 

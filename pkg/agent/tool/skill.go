@@ -6,42 +6,37 @@ import (
 	"strings"
 
 	"loop/pkg/agent/tool/file"
+	domaintool "loop/pkg/domain/tool"
 )
 
-type loadSkillTool struct{}
+type loadSkillArgs struct {
+	Name      string `json:"name"`
+	Skill     string `json:"skill"`
+	SkillName string `json:"skill_name"`
+	Query     string `json:"query"`
+}
 
 func NewLoadSkillTool() ToolExecutor {
-	return &loadSkillTool{}
-}
-
-func (t *loadSkillTool) Name() string { return "load_skill" }
-
-func (t *loadSkillTool) PromptSnippet() string {
-	return FormatToolSnippet(t.Name(), "Load detailed reference skill instructions")
-}
-
-func (t *loadSkillTool) Definition() Tool {
-	return NewFunctionTool(
-		"load_skill",
-		FormatToolDescription("load_skill", "Load exact skill instructions by name. Or query available skill names/descriptions without loading bodies. Supporting files are relative to the returned skill directory."),
-		map[string]SchemaProp{
-			"name":  StringProp(FormatParamDescription("load_skill", "name", "The name of the skill to load (e.g. 'agent-isolation').")),
-			"query": StringProp("Search available skill names/descriptions instead of loading; use name to load a match."),
-		},
-	)
+	return domaintool.FuncTool[loadSkillArgs]{
+		Def: NewFunctionTool(
+			"load_skill",
+			"Load skill instructions by name, or search available skill metadata by query.",
+			map[string]SchemaProp{
+				"name":  StringProp("Skill name to load."),
+				"query": StringProp("Search available skill names/descriptions instead of loading."),
+			},
+		),
+		Fallback: func(a *loadSkillArgs, s string) { a.Name = s },
+		Run:      runLoadSkill,
+	}
 }
 
 func ParseSkillName(arguments string) (string, error) {
-	var raw string
-	var args struct {
-		Name      string `json:"name"`
-		Skill     string `json:"skill"`
-		SkillName string `json:"skill_name"`
-	}
-	if err := ParseToolArguments(arguments, &args, func(s string) { raw = s }); err != nil {
+	var args loadSkillArgs
+	if err := ParseToolArguments(arguments, &args, func(s string) { args.Name = s }); err != nil {
 		return "", fmt.Errorf("parse load_skill arguments: %w", err)
 	}
-	name := strings.TrimSpace(FirstNonEmpty(raw, args.Name, args.Skill, args.SkillName))
+	name := strings.TrimSpace(FirstNonEmpty(args.Name, args.Skill, args.SkillName))
 	if name == "" {
 		return "", fmt.Errorf("missing required argument: skill name")
 	}
@@ -66,18 +61,13 @@ func ReloadSkillsChecked(ctx AgentContext) ([]Skill, error) {
 	return ctx.ReloadSkills(), nil
 }
 
-func (t *loadSkillTool) Execute(ctx AgentContext, arguments string) (string, error) {
-	var search struct {
-		Query string `json:"query"`
-		Name  string `json:"name"`
+func runLoadSkill(ctx AgentContext, args loadSkillArgs) (string, error) {
+	name := strings.TrimSpace(FirstNonEmpty(args.Name, args.Skill, args.SkillName))
+	if strings.TrimSpace(args.Query) != "" && name == "" {
+		return searchSkills(ctx, args.Query)
 	}
-	_ = ParseToolArguments(arguments, &search, nil)
-	if strings.TrimSpace(search.Query) != "" && strings.TrimSpace(search.Name) == "" {
-		return searchSkills(ctx, search.Query)
-	}
-	name, err := ParseSkillName(arguments)
-	if err != nil {
-		return "", err
+	if name == "" {
+		return "", fmt.Errorf("missing required argument: skill name")
 	}
 	load := func(s Skill) (string, error) {
 		if s.DisableModelInvocation {

@@ -142,14 +142,10 @@ func (g *TurnExecutionGuard) recordOutcome(name, key, arguments, output string, 
 }
 
 func isStatusPollingTool(name string) bool {
-	name = tool.NormalizeName(name)
-	return name == "get_task_status" || name == "inspect_subagent" || name == "list_subagents"
+	return tool.NormalizeName(name) == "get_task_status"
 }
 
 func (g *TurnExecutionGuard) outcomeRejection(name, key string) error {
-	if isStatusPollingTool(name) {
-		return nil
-	}
 	outcome := g.outcomes[key]
 	if !outcome.failed && !outcome.inspection && !outcome.noProgress {
 		return nil

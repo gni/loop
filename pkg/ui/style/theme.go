@@ -62,15 +62,6 @@ func makeTheme(
 }
 
 func GetTheme(themeName string) UITheme {
-	norm := NormalizeCustomThemeName(themeName)
-	if norm != "" {
-		customThemesMu.RLock()
-		if item, ok := customThemes[norm]; ok {
-			customThemesMu.RUnlock()
-			return item.theme
-		}
-		customThemesMu.RUnlock()
-	}
 	return builtinTheme(themeName)
 }
 
@@ -85,7 +76,6 @@ var defaultStudioTheme = makeTheme(
 // Precomputed built-in themes avoid repeated hex parsing and interface boxing
 // on every UI frame and hover repaint.
 var builtinThemeMap = map[string]UITheme{
-	// --- New Generation: refined modern, editorial, low-fatigue palettes ---
 	"ashen": makeTheme(
 		"#C4846C", "#A89C94", "#D4B483",
 		"#D5D2CE", "#847F7B", "#121212",
@@ -170,7 +160,6 @@ var builtinThemeMap = map[string]UITheme{
 		"#2E8A57", "#B87A28", "#C7445C",
 		"catppuccin-latte",
 	),
-	// --- Old School: heritage Unix, CRT phosphor, classic Vim/Emacs & paper ---
 	"zenburn": makeTheme(
 		"#88C2C5", "#8FAFD6", "#DFCFA4",
 		"#D4D4C6", "#96968A", "#2B2B2B",
@@ -306,45 +295,14 @@ func BuiltinThemeNames() []string {
 	}
 }
 
-// GetThemeNames returns all supported UI theme identifiers ordered cleanly
-// into custom user themes, new-generation, and old-school classics.
+// GetThemeNames returns all supported built-in UI theme identifiers.
 func GetThemeNames() []string {
-	builtins := BuiltinThemeNames()
-	customThemesMu.RLock()
-	customOrder := append([]string(nil), customThemeOrder...)
-	customThemesMu.RUnlock()
-	if len(customOrder) == 0 {
-		return builtins
-	}
-	seen := make(map[string]bool, len(customOrder)+len(builtins))
-	out := make([]string, 0, len(customOrder)+len(builtins))
-	for _, c := range customOrder {
-		if !seen[c] {
-			seen[c] = true
-			out = append(out, c)
-		}
-	}
-	for _, b := range builtins {
-		if !seen[b] {
-			seen[b] = true
-			out = append(out, b)
-		}
-	}
-	return out
+	return BuiltinThemeNames()
 }
 
-// CanonicalThemeName maps any recognized custom or built-in theme name/alias
-// to its canonical identifier. Returns "" for unknown names.
+// CanonicalThemeName maps any recognized built-in theme name/alias to its
+// canonical identifier. Returns "" for unknown names.
 func CanonicalThemeName(name string) string {
-	norm := NormalizeCustomThemeName(name)
-	if norm != "" {
-		customThemesMu.RLock()
-		if _, ok := customThemes[norm]; ok {
-			customThemesMu.RUnlock()
-			return norm
-		}
-		customThemesMu.RUnlock()
-	}
 	return builtinCanonicalName(name)
 }
 
@@ -399,15 +357,8 @@ func builtinCanonicalName(name string) string {
 	}
 }
 
-// ThemeEra classifies a theme as "custom", "new-gen", or "old-school".
+// ThemeEra classifies a theme as "new-gen" or "old-school".
 func ThemeEra(name string) string {
-	norm := NormalizeCustomThemeName(name)
-	customThemesMu.RLock()
-	if _, ok := customThemes[norm]; ok {
-		customThemesMu.RUnlock()
-		return "custom"
-	}
-	customThemesMu.RUnlock()
 	switch builtinCanonicalName(name) {
 	case "zenburn", "gruvbox", "solarized-dark", "amber-crt", "green-crt", "darcula", "modus", "paper", "solarized-light":
 		return "old-school"
@@ -418,13 +369,6 @@ func ThemeEra(name string) string {
 
 // IsLightTheme reports whether a theme targets a light terminal background.
 func IsLightTheme(name string) bool {
-	norm := NormalizeCustomThemeName(name)
-	customThemesMu.RLock()
-	if item, ok := customThemes[norm]; ok {
-		customThemesMu.RUnlock()
-		return item.light
-	}
-	customThemesMu.RUnlock()
 	return builtinIsLight(name)
 }
 
@@ -461,15 +405,8 @@ func NextThemeName(current string, step int) string {
 	return names[next]
 }
 
-// ThemeDescription returns a brief visual description for a custom or built-in theme.
+// ThemeDescription returns a brief visual description for a built-in theme.
 func ThemeDescription(name string) string {
-	norm := NormalizeCustomThemeName(name)
-	customThemesMu.RLock()
-	if item, ok := customThemes[norm]; ok {
-		customThemesMu.RUnlock()
-		return item.description
-	}
-	customThemesMu.RUnlock()
 	switch builtinCanonicalName(name) {
 	case "studio":
 		return "crisp architectural slate"

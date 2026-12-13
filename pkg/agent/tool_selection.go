@@ -2,62 +2,158 @@ package agent
 
 import (
 	"context"
+	"slices"
 	"strings"
 
+	"loop/pkg/agent/run"
 	"loop/pkg/agent/tool"
+	"loop/pkg/config"
 )
 
-func (a *Agent) selectInferenceTools(ctx context.Context, tools []tool.Tool, allowlist []string) []tool.Tool {
+func (a *Agent) exposeDiscoveredTools(ctx context.Context, names ...string) {
+	if a == nil || a.Registry == nil {
+		return
+	}
+	changed := false
+	for _, name := range names {
+		if _, ok := a.Registry.Lookup(name); !ok || a.Registry.IsDisabled(name) || a.Registry.IsHidden(name) {
+			continue
+		}
+		if a.Registry.Expose(name) {
+			changed = true
+		}
+		run.NoteDiscoveredTool(ctx, name)
+	}
+	if changed {
+		a.markSystemPromptDirty()
+	}
+}
+
+func (a *Agent) hasModelSkills() bool {
+	a.stateMu.Lock()
+	defer a.stateMu.Unlock()
+	return slices.ContainsFunc(a.ActiveSkills, func(s Skill) bool { return !s.DisableModelInvocation })
+}
+
+func (a *Agent) hasEnabledMCPServers(cfg *config.Config) bool {
+	if cfg == nil || !cfg.MCP {
+		return false
+	}
+	for _, srv := range cfg.MCPServers {
+		if srv.Enabled {
+			return true
+		}
+	}
+	return false
+}
+
+// toolUnavailableInContext reports tools that cannot perform useful work in the
+// current configuration/session state and should never consume schema tokens.
+func (a *Agent) toolUnavailableInContext(cfg *config.Config, name string) bool {
+	switch name {
+	case "load_mcp":
+		return len(a.DeferredMCPServers()) == 0
+	case "load_skill":
+		return !a.hasModelSkills()
+	case "ask_user":
+		if cfg == nil {
+			return a.Inquirer == nil && a.UI == nil
+		}
+		mode := strings.ToLower(strings.TrimSpace(cfg.AskUserMode))
+		return mode == "disabled" || (a.Inquirer == nil && a.UI == nil && mode != "auto_recommended")
+	case "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource":
+		return !a.hasEnabledMCPServers(cfg)
+	}
+	return false
+}
+
+// Select executors before building schemas. The prompt, token estimates and
+// model requests must agree on which tools are in the current catalog.
+func (a *Agent) inferenceExecutors(ctx context.Context, allowlist []string) []tool.ToolExecutor {
+	if a == nil || a.Registry == nil || (allowlist != nil && len(allowlist) == 0) {
+		return nil
+	}
+	tools := a.Registry.GetAvailableExecutors(allowlist)
 	cfg := a.configForRun(ctx)
 	if cfg == nil || allowlist != nil {
 		return tools
 	}
-	mode := strings.ToLower(strings.TrimSpace(cfg.ToolExposure))
-	if mode == "full" {
-		return tools
-	}
-	discovery := false
-	for _, definition := range tools {
-		if definition.Function.Name == "search_tools" {
-			discovery = true
+
+	full := strings.EqualFold(strings.TrimSpace(cfg.ToolExposure), "full")
+	hasSearch := slices.ContainsFunc(tools, func(t tool.ToolExecutor) bool { return t.Name() == "search_tools" })
+	hasHiddenSearchable := false
+	for _, ex := range a.Registry.GetSearchableExecutors(allowlist) {
+		n := ex.Name()
+		if n == "search_tools" || a.toolUnavailableInContext(cfg, n) {
+			continue
+		}
+		if a.Registry.IsHidden(n) {
+			hasHiddenSearchable = true
 			break
 		}
 	}
-	if !discovery {
-		return tools
-	} // Never hide capabilities without a discovery route.
 
-	// Keep the selected tool catalog strictly deterministic across turns and
-	// steps so the serialized tool prefix stays KV-cache-aligned. Volatile
-	// per-turn state (prompt keywords, active background tasks, task progress)
-	// must never add or remove schemas mid-session.
-	askUserEnabled := !strings.EqualFold(strings.TrimSpace(cfg.AskUserMode), "disabled")
-	subagentsEnabled := cfg.MaxSubagentDepth > 0
-
-	selected := make([]tool.Tool, 0, len(tools))
-	for _, definition := range tools {
-		name := definition.Function.Name
-		needed := a.Registry.IsExposed(name)
-		if strings.HasPrefix(name, "mcp__") {
-			if owner, ok := a.MCPToolServer(name); ok && cfg.MCPServers[owner].Exposure != "search" {
-				needed = true
+	if full || !hasSearch {
+		return slices.DeleteFunc(tools, func(t tool.ToolExecutor) bool {
+			name := t.Name()
+			if name == "search_tools" {
+				return !hasHiddenSearchable
 			}
+			return a.toolUnavailableInContext(cfg, name)
+		})
+	}
+
+	discoverable := hasHiddenSearchable
+
+	// Keep the initial set minimal and cache-stable: 7 core file/shell tools
+	// (+ ask_user when interactive). Specialized tools appear only when needed
+	// or when explicitly discovered via search_tools.
+	filtered := slices.DeleteFunc(tools, func(t tool.ToolExecutor) bool {
+		name := t.Name()
+		if name == "search_tools" {
+			return false // Decided after knowing if any discoverable tool remains hidden.
 		}
-		if strings.HasPrefix(name, "subagent__") {
-			needed = true
+		if a.toolUnavailableInContext(cfg, name) {
+			return true
 		}
 		switch name {
-		case "read", "edit", "write", "bash", "grep", "find_files", "list_directory", "todo", "search_tools",
-			"task_state", "get_task_status", "stop_task", "search_symbols", "web_fetch", "load_skill":
-			needed = true
-		case "ask_user":
-			needed = needed || askUserEnabled
-		case "create_subagent", "remove_subagent", "list_subagents", "inspect_subagent":
-			needed = needed || subagentsEnabled
+		case "read", "edit", "write", "bash", "grep", "find_files", "list_directory":
+			return false
 		}
-		if needed {
-			selected = append(selected, definition)
+		if a.Registry.IsExposed(name) || run.ToolDiscovered(ctx, name) {
+			return false
 		}
+		if strings.HasPrefix(name, "mcp__") {
+			owner, ok := a.MCPToolServer(name)
+			if !ok {
+				return true
+			}
+			if cfg.MCPServers[owner].Exposure == "search" {
+				discoverable = true
+				return true
+			}
+			return false
+		}
+		switch name {
+		case "ask_user", "load_skill", "load_mcp":
+			return false
+		case "todo":
+			return !a.IsGuidedMode()
+		case "get_task_status", "stop_task":
+			return true // Auto-exposed when a background task spawns.
+		case "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource":
+			discoverable = true
+			return true
+		}
+		// Plugins and any other optional tools stay discoverable via search_tools.
+		discoverable = true
+		return true
+	})
+
+	if !discoverable {
+		filtered = slices.DeleteFunc(filtered, func(t tool.ToolExecutor) bool {
+			return t.Name() == "search_tools"
+		})
 	}
-	return selected
+	return filtered
 }

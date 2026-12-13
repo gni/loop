@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"slices"
 	"strings"
@@ -66,7 +67,7 @@ func (c *shellStateCapture) ReadEnv(ctx context.Context) (map[string]string, boo
 		return nil, false
 	}
 	parsed := make(map[string]string)
-	for _, entry := range bytes.Split(data, []byte{0}) {
+	for entry := range bytes.SplitSeq(data, []byte{0}) {
 		if len(entry) == 0 {
 			continue
 		}
@@ -134,9 +135,7 @@ func applyPersistentEnv(baseEnv []string, persisted map[string]string, unset map
 	for k := range unset {
 		delete(merged, k)
 	}
-	for k, v := range persisted {
-		merged[k] = v
-	}
+	maps.Copy(merged, persisted)
 	keys := make([]string, 0, len(merged))
 	for k := range merged {
 		keys = append(keys, k)

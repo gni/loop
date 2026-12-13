@@ -14,15 +14,13 @@ func isPinnedInstruction(msg db.Message) bool {
 	return msg.Role == "user" && (msg.ContextKind == "objective" || msg.ContextKind == "instruction")
 }
 
-// taskInstructionMessages protects the current task and explicit user updates
-// before request budgeting. It adds no inference and never extracts constraints
-// by guessing which words in a user message are important.
-func taskInstructionMessages(ctx context.Context, messages []db.Message) []db.Message {
+// taskInstructionMessages pins the current task and explicit updates in the
+// private message slice created by compactRuntimeMessages.
+func taskInstructionMessages(ctx context.Context, output []db.Message) []db.Message {
 	instructions := run.Instructions(ctx)
 	if len(instructions) == 0 {
-		return messages
+		return output
 	}
-	output := append([]db.Message(nil), messages...)
 	needed := make(map[string]bool, len(instructions))
 	for _, instruction := range instructions {
 		needed[instruction] = true
@@ -100,8 +98,16 @@ func taskInstructionMessages(ctx context.Context, messages []db.Message) []db.Me
 // Adjacent user messages are coalesced only after budgeting. Doing it earlier
 // would merge pinned instructions with unrelated history and prevent eviction.
 func mergeAdjacentUserMessages(messages []db.Message) []db.Message {
+	first := 1
+	for first < len(messages) && (messages[first].Role != "user" || messages[first-1].Role != "user") {
+		first++
+	}
+	if first >= len(messages) {
+		return messages
+	}
 	output := make([]db.Message, 0, len(messages))
-	for _, msg := range messages {
+	output = append(output, messages[:first]...)
+	for _, msg := range messages[first:] {
 		if msg.Role == "user" && len(output) > 0 && output[len(output)-1].Role == "user" {
 			previous := &output[len(output)-1]
 			if previous.Content == msg.Content && len(previous.ContentBlocks) == 0 && len(msg.ContentBlocks) == 0 {

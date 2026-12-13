@@ -43,9 +43,6 @@ func MaskAPIKey(key string) string {
 	return string(runes[:maskedSecretPrefixRunes]) + strings.Repeat("•", maskedSecretMaxDots)
 }
 
-// MaskAPIKeyInput masks an API key while editing: env references stay editable
-// verbatim, short keys stay hidden, and longer keys show only the first four
-// characters plus at most eight bullets so long tokens never stretch across the screen.
 func MaskAPIKeyInput(raw string) string {
 	if raw == "" {
 		return ""

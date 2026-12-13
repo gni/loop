@@ -3,13 +3,11 @@ package agent
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"io"
 	"maps"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
@@ -126,245 +124,15 @@ func appendTaskOutput(buffer *bytes.Buffer, data []byte) {
 	buffer.Next(start)
 }
 
-const maxTaskSlugLen = 32
-
-func isEnvAssignmentToken(tok string) bool {
-	eq := strings.IndexByte(tok, '=')
-	if eq <= 0 {
-		return false
-	}
-	for i := 0; i < eq; i++ {
-		c := tok[i]
-		isLetter := (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_'
-		isDigit := c >= '0' && c <= '9'
-		if i == 0 && !isLetter {
-			return false
-		}
-		if i > 0 && !isLetter && !isDigit {
-			return false
-		}
-	}
-	return true
-}
-
-func isRedirectToken(tok string) bool {
-	if tok == "" {
-		return false
-	}
-	if strings.HasPrefix(tok, ">") || strings.HasPrefix(tok, "<") || strings.HasPrefix(tok, "&>") {
-		return true
-	}
-	if len(tok) >= 2 && tok[0] >= '0' && tok[0] <= '9' && (tok[1] == '>' || tok[1] == '<') {
-		return true
-	}
-	return false
-}
-
-func isStandaloneRedirectOperator(tok string) bool {
-	switch tok {
-	case ">", ">>", "<", "1>", "1>>", "2>", "2>>", "&>", "&>>":
-		return true
-	default:
-		return false
-	}
-}
-
-func sanitizeSlugSegment(raw string) string {
-	var b strings.Builder
-	lastDash := true
-	for _, r := range strings.ToLower(raw) {
-		switch {
-		case (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9'):
-			b.WriteRune(r)
-			lastDash = false
-		default:
-			if !lastDash {
-				b.WriteByte('-')
-				lastDash = true
-			}
-		}
-	}
-	return strings.Trim(b.String(), "-")
-}
-
-func shrinkSlug(seg string, limit int) string {
-	if len(seg) <= limit {
-		return seg
-	}
-	if limit <= 0 {
-		return ""
-	}
-	cut := seg[:limit]
-	if idx := strings.LastIndexByte(cut, '-'); idx >= limit/2 {
-		cut = cut[:idx]
-	}
-	return strings.TrimRight(cut, "-")
-}
-
-func unwrapLeadingCd(cmd string) (string, bool) {
-	lower := strings.ToLower(cmd)
-	if !strings.HasPrefix(lower, "cd ") && !strings.HasPrefix(lower, "cd\t") {
-		return cmd, false
-	}
-	idxAnd := strings.Index(cmd, "&&")
-	idxSemi := strings.IndexByte(cmd, ';')
-	sepIdx, sepLen := -1, 0
-	if idxAnd >= 0 && (idxSemi < 0 || idxAnd < idxSemi) {
-		sepIdx, sepLen = idxAnd, 2
-	} else if idxSemi >= 0 {
-		sepIdx, sepLen = idxSemi, 1
-	}
-	if sepIdx < 0 {
-		return cmd, false
-	}
-	rest := strings.TrimSpace(cmd[sepIdx+sepLen:])
-	if rest == "" {
-		return cmd, false
-	}
-	return rest, true
-}
-
-// taskSlugFromCommand derives a concise, human-readable, whitespace-free task
-// name from a shell command, shrinking long commands and paths cleanly.
-func taskSlugFromCommand(command string, seq int) string {
-	cmd := ""
-	for line := range strings.SplitSeq(command, "\n") {
-		trimmed := strings.TrimSpace(line)
-		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
-			continue
-		}
-		cmd = trimmed
-		break
-	}
-
-	for range 4 {
-		changed := false
-		for {
-			next, ok := unwrapLeadingCd(cmd)
-			if !ok {
-				break
-			}
-			cmd = next
-			changed = true
-		}
-		tokens := strings.Fields(cmd)
-		stripped := 0
-		for stripped < len(tokens)-1 {
-			tok := tokens[stripped]
-			if tok == "nohup" || tok == "env" || isEnvAssignmentToken(tok) {
-				stripped++
-				continue
-			}
-			break
-		}
-		if stripped > 0 {
-			cmd = strings.Join(tokens[stripped:], " ")
-			tokens = tokens[stripped:]
-			changed = true
-		}
-		if len(tokens) >= 3 && (tokens[0] == "sh" || tokens[0] == "bash") && (tokens[1] == "-c" || tokens[1] == "-lc") {
-			inner := strings.TrimSpace(strings.Trim(strings.Join(tokens[2:], " "), "'\""))
-			if inner != "" {
-				cmd = inner
-				changed = true
-			}
-		}
-		if !changed {
-			break
-		}
-	}
-
-	tokens := strings.Fields(cmd)
-	var parts []string
-	totalLen := 0
-	skipNext := false
-	for i, tok := range tokens {
-		if skipNext {
-			skipNext = false
-			continue
-		}
-		if tok == "&&" || tok == "||" || tok == "|" || tok == ";" || tok == "&" {
-			if len(parts) > 0 {
-				break
-			}
-			continue
-		}
-		if isRedirectToken(tok) {
-			if isStandaloneRedirectOperator(tok) {
-				skipNext = true
-			}
-			continue
-		}
-		cleanedTok := strings.Trim(tok, "'\"")
-		if i == 0 && strings.Contains(cleanedTok, "/") {
-			if base := filepath.Base(cleanedTok); base != "" && base != "." && base != "/" {
-				cleanedTok = base
-			}
-		}
-		seg := sanitizeSlugSegment(cleanedTok)
-		if seg == "" {
-			continue
-		}
-		sep := 0
-		if len(parts) > 0 {
-			sep = 1
-		}
-		rem := maxTaskSlugLen - totalLen - sep
-		if rem <= 0 {
-			break
-		}
-		if len(seg) > rem {
-			if strings.Contains(cleanedTok, "/") {
-				if baseSeg := sanitizeSlugSegment(filepath.Base(cleanedTok)); baseSeg != "" && len(baseSeg) <= rem {
-					seg = baseSeg
-				}
-			}
-		}
-		if len(seg) > rem {
-			if len(parts) == 0 {
-				seg = shrinkSlug(seg, rem)
-				if seg != "" {
-					parts = append(parts, seg)
-				}
-			} else if rem >= 6 {
-				seg = shrinkSlug(seg, rem)
-				if seg != "" {
-					parts = append(parts, seg)
-				}
-			}
-			break
-		}
-		parts = append(parts, seg)
-		totalLen += sep + len(seg)
-	}
-	slug := strings.Join(parts, "-")
-	if slug == "" {
-		if seq > 0 {
-			return fmt.Sprintf("task_%d", seq)
-		}
-		return "task"
-	}
-	return slug
-}
-
-func (a *Agent) uniqueTaskIDLocked(base string) string {
-	if _, exists := a.Tasks[base]; !exists {
-		return base
-	}
-	for suffix := 2; ; suffix++ {
-		candidate := fmt.Sprintf("%s-%d", base, suffix)
-		if _, exists := a.Tasks[candidate]; !exists {
-			return candidate
-		}
-	}
-}
-
 func parseTaskSeqAlias(id string) (int, bool) {
 	trimmed := strings.TrimSpace(id)
 	if trimmed == "" {
 		return 0, false
 	}
-	if rest, ok := strings.CutPrefix(strings.ToLower(trimmed), "task_"); ok {
+	lower := strings.ToLower(trimmed)
+	if rest, ok := strings.CutPrefix(lower, "task-"); ok {
+		trimmed = rest
+	} else if rest, ok := strings.CutPrefix(lower, "task_"); ok {
 		trimmed = rest
 	}
 	n, err := strconv.Atoi(trimmed)
@@ -404,7 +172,7 @@ func (a *Agent) lookupTask(id string) (string, *Task, error) {
 	resolvedID, task := a.findTaskLocked(id)
 	a.TasksMu.Unlock()
 	if task == nil {
-		return resolvedID, nil, errors.New(RuntimeMessagef("task_not_found", "task %s not found", resolvedID))
+		return resolvedID, nil, fmt.Errorf("task %s not found", resolvedID)
 	}
 	return resolvedID, task, nil
 }
@@ -474,9 +242,6 @@ func (a *Agent) SpawnTaskWithOptions(ctx context.Context, command string, w io.W
 		}
 	}
 	maps.Copy(environment, options.Environment)
-	if a.IsShellScanDefaultsEnabled() {
-		shellCommand = bashtool.WithScanDefaults(command, workspace)
-	}
 	cmd := bashtool.NewCommand(shellCommand)
 	cmd.Dir = directory
 	cmd.WaitDelay = 2 * time.Second
@@ -510,7 +275,7 @@ func (a *Agent) SpawnTaskWithOptions(ctx context.Context, command string, w io.W
 	}
 	seq := a.NextTaskID
 	a.NextTaskID++
-	id := a.uniqueTaskIDLocked(taskSlugFromCommand(command, seq))
+	id := fmt.Sprintf("task-%d", seq)
 
 	task := &Task{
 		ID:             id,
@@ -559,6 +324,7 @@ func (a *Agent) SpawnTaskWithOptions(ctx context.Context, command string, w io.W
 		task.Pgid = cmd.Process.Pid
 	}
 	task.mu.Unlock()
+	a.exposeDiscoveredTools(ctx, "get_task_status", "stop_task")
 	a.syncTasksUI()
 
 	// Background subprocesses must not survive agent lifetime cancellation.
@@ -683,7 +449,7 @@ func (a *Agent) RemoveTask(id string) error {
 	resolvedID, task := a.findTaskLocked(id)
 	if task == nil {
 		a.TasksMu.Unlock()
-		return errors.New(RuntimeMessagef("task_not_found", "task %s not found", resolvedID))
+		return fmt.Errorf("task %s not found", resolvedID)
 	}
 
 	task.mu.Lock()
@@ -953,7 +719,7 @@ func (a *Agent) ToggleStreaming(id string, w io.Writer) {
 		a.StreamingTask = ""
 		notice = fmt.Sprintf("\n[stopped streaming output of %s]\n", resolvedID)
 	case task == nil:
-		notice = fmt.Sprintf("\nError: %s\n", RuntimeMessagef("task_not_found", "task %s not found", resolvedID))
+		notice = fmt.Sprintf("\nError: task %s not found\n", resolvedID)
 	default:
 		task.mu.Lock()
 		if task.Status == "running" {

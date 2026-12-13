@@ -45,8 +45,6 @@ var limitSpecEntries = []limitSpecEntry{
 		func(l *limits.Limits) int { return l.MaxSupervisedTasks }, func(l *limits.Limits, v int) { l.MaxSupervisedTasks = v }),
 	durLimitEntry("task_retention_grace", "task retention grace", "Retention grace period for finished tasks", limits.DefaultTaskRetentionGrace, limits.DefaultTaskRetentionGrace, limits.AbsoluteMaxTaskRetention,
 		func(l *limits.Limits) time.Duration { return l.TaskRetentionGrace }, func(l *limits.Limits, v time.Duration) { l.TaskRetentionGrace = v }),
-	intLimitEntry("max_subagent_depth", "max subagent depth (limit)", "Upper bound on nested subagent delegation depth", limits.DefaultMaxSubagentDepth, 1, limits.AbsoluteMaxSubagentDepth,
-		func(l *limits.Limits) int { return l.MaxSubagentDepth }, func(l *limits.Limits, v int) { l.MaxSubagentDepth = v }),
 	intLimitEntry("repeat_guard_limit", "repeat guard limit (limit)", "Repetition guard consecutive streak ceiling", limits.DefaultConsecutiveLimit, limits.AbsoluteMinConsecutiveLimit, limits.AbsoluteMaxConsecutiveLimit,
 		func(l *limits.Limits) int { return l.ConsecutiveLimit }, func(l *limits.Limits, v int) { l.ConsecutiveLimit = v }),
 
@@ -93,7 +91,7 @@ var limitSpecEntries = []limitSpecEntry{
 		func(l *limits.Limits) int { return l.SkillDescMaxBytes }, func(l *limits.Limits, v int) { l.SkillDescMaxBytes = v }),
 	intLimitEntry("skill_content_max_bytes", "skill content max bytes", "Max skill instruction body size in bytes", limits.DefaultSkillContentBytes, 1, limits.AbsoluteMaxSkillContentBytes,
 		func(l *limits.Limits) int { return l.SkillContentMaxBytes }, func(l *limits.Limits, v int) { l.SkillContentMaxBytes = v }),
-	intLimitEntry("agent_name_max_chars", "agent name max chars", "Max length of a subagent name", limits.DefaultNameMaxLength, 1, limits.AbsoluteMaxNameLength,
+	intLimitEntry("agent_name_max_chars", "identifier max chars", "Max length of a normalized skill/identifier name", limits.DefaultNameMaxLength, 1, limits.AbsoluteMaxNameLength,
 		func(l *limits.Limits) int { return l.NameMaxLength }, func(l *limits.Limits, v int) { l.NameMaxLength = v }),
 	intLimitEntry("audit_truncation_chars", "audit truncation chars", "Max characters kept per audit log entry", limits.DefaultAuditTruncationChars, 1, 0,
 		func(l *limits.Limits) int { return l.AuditTruncationChars }, func(l *limits.Limits, v int) { l.AuditTruncationChars = v }),

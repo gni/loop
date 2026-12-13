@@ -152,7 +152,7 @@ func extractHTMLErrorSummary(code int, statusText, raw string) string {
 
 	var extras []string
 	seen := make(map[string]struct{})
-	for _, line := range strings.Split(bodyText, "\n") {
+	for line := range strings.SplitSeq(bodyText, "\n") {
 		seg := collapseWhitespace(line)
 		if seg == "" {
 			continue

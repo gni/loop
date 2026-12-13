@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"strings"
@@ -32,28 +33,15 @@ func NewBashTool() domaintool.ToolExecutor {
 
 func (t *bashTool) Name() string { return "bash" }
 
-func (t *bashTool) PromptSnippet() string {
-	return domaintool.FormatToolSnippet(t.Name(), "Execute shell commands (builds, tests, git, background processes)")
-}
-
-func (t *bashTool) PromptGuidelines() []string {
-	return domaintool.FormatToolGuidelines(t.Name(), []string{
-		"Working directory persists across commands in this session.",
-		"Use 'bash' for build, test, git, and process management. Prefer native file tools ('read', 'edit', 'write') for file operations.",
-		"For background processes and long-running services, set 'background': true.",
-		"You can inspect LOOP_* environment variables for current model, provider, and workspace details.",
-	})
-}
-
 func (t *bashTool) Definition() domaintool.Tool {
 	return domaintool.NewFunctionTool(
 		"bash",
-		domaintool.FormatToolDescription("bash", "Execute shell commands inside the workspace (builds, tests, package installation, git commands, and process management). Working directory persists across commands. Captured stdout and stderr are bounded to 8 MiB each. Long output is shortened to fit the configured budget. Use read on the saved output path when shown."),
+		"Execute shell commands inside the workspace. Working directory persists via 'cd'; 'dir' scopes one command.",
 		map[string]domaintool.SchemaProp{
-			"command":    domaintool.StringProp(domaintool.FormatParamDescription("bash", "command", "The command to run in the terminal")),
-			"dir":        domaintool.StringProp(domaintool.FormatParamDescription("bash", "dir", "Optional working directory in which to execute the command. Persists across commands for this session.")),
-			"background": domaintool.BoolProp(domaintool.FormatParamDescription("bash", "background", "Set to true to run the command in the background as a tracked background task (for servers, daemons, or long-running tasks).")),
-			"timeout":    domaintool.NumberProp(domaintool.FormatParamDescription("bash", "timeout", "Optional execution timeout in seconds for this command.")),
+			"command":    domaintool.StringProp("The command to run in the terminal"),
+			"dir":        domaintool.StringProp("Optional working directory for this command only (does not change session cwd)."),
+			"background": domaintool.BoolProp("Set to true to run the command in the background as a tracked task."),
+			"timeout":    domaintool.NumberProp("Optional execution timeout in seconds for this command."),
 		},
 		"command",
 	)
@@ -157,15 +145,11 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 		if persistentBash {
 			if len(t.envVars) > 0 {
 				snapshotEnvVars = make(map[string]string, len(t.envVars))
-				for k, v := range t.envVars {
-					snapshotEnvVars[k] = v
-				}
+				maps.Copy(snapshotEnvVars, t.envVars)
 			}
 			if len(t.unsetVars) > 0 {
 				snapshotUnsetVars = make(map[string]bool, len(t.unsetVars))
-				for k, v := range t.unsetVars {
-					snapshotUnsetVars[k] = v
-				}
+				maps.Copy(snapshotUnsetVars, t.unsetVars)
 			}
 		} else {
 			previousDir = ""
@@ -181,15 +165,11 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 		}
 		if len(t.envVars) > 0 {
 			snapshotEnvVars = make(map[string]string, len(t.envVars))
-			for k, v := range t.envVars {
-				snapshotEnvVars[k] = v
-			}
+			maps.Copy(snapshotEnvVars, t.envVars)
 		}
 		if len(t.unsetVars) > 0 {
 			snapshotUnsetVars = make(map[string]bool, len(t.unsetVars))
-			for k, v := range t.unsetVars {
-				snapshotUnsetVars[k] = v
-			}
+			maps.Copy(snapshotUnsetVars, t.unsetVars)
 		}
 		t.stateMu.Unlock()
 	}
@@ -258,15 +238,10 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 			id, err = ctx.SpawnTask(bgCmd, os.Stderr)
 		}
 		if err != nil {
-			return "", fmt.Errorf(domaintool.RuntimeMessage("task_spawn_failed", "failed to spawn background task: %w"), err)
-		}
-		if persistentBash {
-			t.stateMu.Lock()
-			t.currentDir = workDir
-			t.stateMu.Unlock()
+			return "", fmt.Errorf("failed to spawn background task: %w", err)
 		}
 		observed.Outcome, observed.TaskID = evidence.Started, id
-		return domaintool.RuntimeMessagef("task_spawned", "Task spawned in background with ID: %s (command: %s). Monitor output with /status (or 'get_task_status'), stream live output with /task stream %s, or stop with /stop (or 'stop_task').", id, bgCmd, id), nil
+		return fmt.Sprintf("Task spawned in background with ID: %s (command: %s). Monitor with get_task_status or stop with stop_task.", id, bgCmd), nil
 	}
 
 	maxTimeout := shellTimeout(ctx)
@@ -293,9 +268,6 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 			return "", err
 		}
 		defer shellCapture.Close()
-	}
-	if settings, ok := ctx.(domaintool.ShellScanSettings); ok && settings.IsShellScanDefaultsEnabled() {
-		wrappedCmd = WithScanDefaults(wrappedCmd, workspaceRoot)
 	}
 	cmd := NewCommand(wrappedCmd)
 	cmd.Dir = workDir
@@ -328,11 +300,6 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 	wait, err := process.StartCapture(cmd, outWriter, errWriter)
 	if err != nil {
 		return "", fmt.Errorf("failed to start command: %w", err)
-	}
-	if persistentBash && (!readOnlyConcurrent || args.Dir != "") {
-		t.stateMu.Lock()
-		t.currentDir = workDir
-		t.stateMu.Unlock()
 	}
 	observed.Outcome = evidence.Unknown
 	done := make(chan error, 1)
@@ -377,7 +344,7 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 		extractedDir := shellCapture.ReadDir(ctx.Context())
 		capturedEnv, hasEnv := shellCapture.ReadEnv(ctx.Context())
 		t.stateMu.Lock()
-		if extractedDir != "" {
+		if args.Dir == "" && extractedDir != "" {
 			if safe, err := ctx.SafePath(extractedDir); err == nil {
 				if info, err := os.Stat(safe); err == nil && info.IsDir() {
 					t.currentDir = safe

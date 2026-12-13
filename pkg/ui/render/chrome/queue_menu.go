@@ -116,10 +116,7 @@ func RenderInlinePanelRows(
 	visibleCount := min(len(items), maxVisible)
 	selected = min(max(0, selected), len(items)-1)
 
-	visibleStart := scrollOffset
-	if visibleStart > selected {
-		visibleStart = selected
-	}
+	visibleStart := min(scrollOffset, selected)
 	if selected >= visibleStart+visibleCount {
 		visibleStart = selected - visibleCount + 1
 	}
@@ -270,7 +267,7 @@ func RenderInlinePanelRows(
 	delW := style.CellWidth(delPlain)
 	rightEdge := available
 
-	for i := 0; i < visibleCount; i++ {
+	for i := range visibleCount {
 		idx := visibleStart + i
 		it := items[idx]
 		isSelected := idx == selected

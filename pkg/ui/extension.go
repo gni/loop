@@ -1,19 +1,16 @@
 package ui
 
 import (
-	"context"
-	"fmt"
 	"io"
 	"path/filepath"
 	"strings"
-	"sync"
-	"time"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/tool"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
+	"loop/pkg/domain/tool"
 	"loop/pkg/resources"
+	"loop/pkg/ui/slash"
 )
 
 type ExtensionInfo struct {
@@ -22,71 +19,24 @@ type ExtensionInfo struct {
 	Location string
 }
 
-const extensionListCacheTTL = time.Second
-
-type cachedExtensionList struct {
-	items   []ExtensionInfo
-	fetched time.Time
+func ListAgentExtensions(a *agent.Agent) []ExtensionInfo {
+	return listAgentExtensions(a, resources.PromptTemplates(a.PromptDirectories()))
 }
 
-var (
-	extensionCacheMu sync.Mutex
-	extensionCache   = make(map[string]cachedExtensionList)
-)
-
-func ListExtensions(workspaceRoot string, additional ...string) []ExtensionInfo {
-	cacheKey := workspaceRoot + "\x00" + strings.Join(additional, "\x00")
-	now := time.Now()
-
-	extensionCacheMu.Lock()
-	if cached, ok := extensionCache[cacheKey]; ok && now.Sub(cached.fetched) < extensionListCacheTTL {
-		copied := make([]ExtensionInfo, len(cached.items))
-		copy(copied, cached.items)
-		extensionCacheMu.Unlock()
-		return copied
-	}
-	extensionCacheMu.Unlock()
-
-	directories := append(tool.ExtensionSearchDirs(workspaceRoot), additional...)
+func listAgentExtensions(a *agent.Agent, templates map[string]tool.PromptTemplate) []ExtensionInfo {
 	var extensions []ExtensionInfo
-	for _, command := range resources.Commands(directories) {
+	for _, command := range a.ExtensionCommands() {
+		name := strings.TrimPrefix(command.Name, "/")
+		if _, shadowed := templates[name]; shadowed || slash.Builtin(command.Name) != "" || !tool.IsSafeIdentifier(name) {
+			continue
+		}
 		location := "global"
-		if workspaceRoot != "" {
-			if relative, err := filepath.Rel(workspaceRoot, command.Path); err == nil && relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)) {
-				location = "project"
-			}
+		if relative, err := filepath.Rel(a.GetWorkspaceRoot(), command.Path); err == nil && filepath.IsLocal(relative) {
+			location = "project"
 		}
 		extensions = append(extensions, ExtensionInfo{Name: command.Name, Path: command.Path, Location: location})
 	}
-
-	extensionCacheMu.Lock()
-	if len(extensionCache) > 32 {
-		clear(extensionCache)
-	}
-	copied := make([]ExtensionInfo, len(extensions))
-	copy(copied, extensions)
-	extensionCache[cacheKey] = cachedExtensionList{items: copied, fetched: now}
-	extensionCacheMu.Unlock()
-
 	return extensions
-}
-
-func ListAgentExtensions(a *agent.Agent) []ExtensionInfo {
-	if a == nil {
-		return ListExtensions("")
-	}
-	var additional []string
-	if a.Config != nil {
-		additional = a.Config.ExtensionDirectories
-	}
-	all := ListExtensions(a.GetWorkspaceRoot(), additional...)
-	filtered := make([]ExtensionInfo, 0, len(all))
-	for _, ext := range all {
-		if a.ProjectResourceAllowed(ext.Path) {
-			filtered = append(filtered, ext)
-		}
-	}
-	return filtered
 }
 
 func RunExtension(
@@ -102,61 +52,23 @@ func RunExtension(
 	}
 
 	targetCmd := "/" + strings.ToLower(name)
-	var additional []string
-	workspace := ""
-	if a != nil && a.Config != nil {
-		additional = a.Config.ExtensionDirectories
-	}
-	if a != nil {
-		workspace = a.GetWorkspaceRoot()
-	}
-	var extPath string
-	blockedProjectExt := false
-	for _, ext := range ListExtensions(workspace, additional...) {
-		if ext.Name != targetCmd {
+	for _, command := range a.ExtensionCommands() {
+		if command.Name != targetCmd {
 			continue
 		}
-		if a == nil || a.ProjectResourceAllowed(ext.Path) {
-			extPath = ext.Path
-			break
-		}
-		blockedProjectExt = true
-	}
-
-	if extPath == "" {
-		if blockedProjectExt {
-			return true, fmt.Errorf("project extensions are disabled for this untrusted workspace (run with trust to enable)")
-		}
-		return false, nil
-	}
-
-	parentCtx := context.Background()
-	if a != nil {
-		parentCtx = a.Context()
-	}
-	var history []db.Message
-	if messages != nil {
-		if a != nil {
+		var history []db.Message
+		if messages != nil {
 			a.MessagesMu.RLock()
 			history = message.CloneAll(*messages)
 			a.MessagesMu.RUnlock()
-		} else {
-			history = message.CloneAll(*messages)
 		}
-	}
-	timeout := 15 * time.Second
-	if a != nil && a.Config != nil && a.Config.ExtensionTimeout > 0 {
-		timeout = time.Duration(a.Config.ExtensionTimeout) * time.Second
-	}
-	output, err := resources.RunCommand(parentCtx, resources.Command{Name: targetCmd, Path: extPath}, args, workspace, history, timeout)
-	if output != "" {
-		if _, writeErr := io.WriteString(w, output); writeErr != nil {
-			return true, writeErr
+		output, err := resources.RunCommand(a.Context(), command, args, a.GetWorkspaceRoot(), history, a.ExtensionTimeout())
+		if output != "" {
+			if _, writeErr := io.WriteString(w, output); writeErr != nil {
+				return true, writeErr
+			}
 		}
-	}
-	if err != nil {
 		return true, err
 	}
-
-	return true, nil
+	return false, nil
 }

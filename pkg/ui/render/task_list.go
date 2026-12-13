@@ -2,11 +2,13 @@ package render
 
 import (
 	"fmt"
+	"image/color"
 	"io"
 	"strings"
 	"time"
 
 	"loop/pkg/agent"
+	"loop/pkg/domain/task"
 	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/render/scrollback"
 	"loop/pkg/ui/style"
@@ -72,4 +74,27 @@ func humanBytes(size int) string {
 		return fmt.Sprintf("%.1f KiB", float64(size)/(1<<10))
 	}
 	return fmt.Sprintf("%d B", size)
+}
+
+func taskStateAppearance(status string, theme style.UITheme) (string, string, color.Color) {
+	switch status {
+	case task.Completed:
+		return "Completed", "✓", theme.Success
+	case task.Running, "in_progress":
+		return "In progress", "◌", theme.Secondary
+	case task.Blocked:
+		return "Blocked", "!", theme.Warning
+	case task.Unverified:
+		return "Needs verification", "?", theme.Warning
+	case task.Failed:
+		return "Failed", "✗", theme.Error
+	case task.Cancelled:
+		return "Cancelled", "-", theme.TextMuted
+	case task.LimitReached:
+		return "Limit reached", "!", theme.Warning
+	case task.Unfinished:
+		return "Unfinished", "○", theme.Warning
+	default:
+		return "Pending", "○", theme.TextMuted
+	}
 }

@@ -12,7 +12,6 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/message"
-	"loop/pkg/domain/task"
 )
 
 var (
@@ -87,15 +86,19 @@ func inferenceMessages(ctx context.Context, messages []db.Message) []db.Message 
 // retroactively mutating earlier turns, preserving prompt KV-cache prefixes.
 // Saved messages, execution evidence, errors and the terminal transcript remain intact.
 func compactRuntimeMessages(messages []db.Message) []db.Message {
-	matches := message.MatchToolResults(messages)
+	var matcher message.ToolResultMatcher
 	out := make([]db.Message, 0, len(messages))
-	for i, msg := range messages {
+	for _, msg := range messages {
+		match, matched := matcher.Next(msg)
 		if msg.Role != "tool" {
 			out = append(out, msg)
 			continue
 		}
 		originalContent := msg.Content
-		call := matches[i].Call
+		var call db.ToolCall
+		if matched {
+			call = match.Call
+		}
 		name := tool.NormalizeName(msg.Name)
 		if name == "" {
 			name = tool.NormalizeName(call.Function.Name)
@@ -125,52 +128,6 @@ func compactRuntimeMessages(messages []db.Message) []db.Message {
 					msg.Content = formatEditSuccessMessage(path, stats)
 					if hasNotice {
 						msg.Content += "\n\n[" + notice
-					}
-				}
-			case "task_state":
-				var args struct {
-					Action string `json:"action"`
-				}
-				_ = json.Unmarshal([]byte(call.Function.Arguments), &args)
-				var raw struct {
-					task.State
-					Verification   json.RawMessage `json:"verification"`
-					Advisory       string          `json:"advisory"`
-					StepsCompleted int             `json:"steps_completed"`
-					StepsTotal     int             `json:"steps_total"`
-					Pending        int             `json:"pending"`
-				}
-				if task.DecodeProgressReport(msg.Content, &raw) == nil && raw.Status != "" {
-					var report task.Report
-					if raw.Objective != "" || len(raw.Observations) > 0 || raw.ID != "" {
-						_ = json.Unmarshal(raw.Verification, &raw.State.Verification)
-						report = task.ProgressReport(&raw.State, args.Action != "update")
-						report.Advisory = raw.Advisory
-					} else {
-						var verStr string
-						if json.Unmarshal(raw.Verification, &verStr) != nil {
-							var verObj task.Verification
-							if json.Unmarshal(raw.Verification, &verObj) == nil {
-								verStr = verObj.Stage
-							}
-						}
-						report = task.Report{
-							Advisory:       raw.Advisory,
-							Status:         raw.Status,
-							Summary:        raw.Summary,
-							Remaining:      raw.Remaining,
-							Plan:           raw.Plan,
-							StepsCompleted: raw.StepsCompleted,
-							StepsTotal:     raw.StepsTotal,
-							Pending:        raw.Pending,
-							Verification:   verStr,
-						}
-						if args.Action == "update" {
-							report.Summary, report.Plan, report.Remaining = "", nil, nil
-						}
-					}
-					if encoded, err := json.Marshal(report); err == nil {
-						msg.Content = string(encoded)
 					}
 				}
 			case "todo":

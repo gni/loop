@@ -201,11 +201,6 @@ func (ki *KeyInterceptorReader) MoveTypeAheadVertical(direction int) (moved bool
 		width = 80
 	}
 	prefix := "▹ "
-	if ki.MAM != nil {
-		if name := ki.MAM.ActiveAgentName(); name != "" {
-			prefix = "[" + name + "]" + prefix
-		}
-	}
 	_, fullPrefix := style.FormatPromptWithQueue(style.UITheme{}, prefix, ki.QueueLen())
 	columns := max(1, width-style.CellWidth(fullPrefix)-1)
 

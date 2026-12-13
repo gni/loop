@@ -203,7 +203,7 @@ func (h *ChatHistory) isHoverOverCollapsible(x, y int) bool {
 	}
 	ui.TerminalMu.Lock()
 	defer ui.TerminalMu.Unlock()
-	if h.buffer == nil || h.logoVisible || y > h.buffer.Height {
+	if h.buffer == nil || y > h.buffer.Height {
 		return false
 	}
 	if y == 1 && h.stickyQuestionVisibleLocked() {
@@ -303,7 +303,7 @@ func findSpanInTurn(
 // handleCollapsibleClickLocked expands or collapses only the specific element
 // clicked at 1-based viewport coordinates (x, y). Caller holds ui.TerminalMu.
 func (h *ChatHistory) handleCollapsibleClickLocked(x, y int) bool {
-	if h == nil || h.closed.Load() || h.isNativeScroll() || h.buffer == nil || h.a == nil || h.logoVisible {
+	if h == nil || h.closed.Load() || h.isNativeScroll() || h.buffer == nil || h.a == nil {
 		return false
 	}
 	if y < 1 || y > h.buffer.Height {

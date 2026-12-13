@@ -23,11 +23,11 @@ func historyCompressionEnabled(cfg *config.Config) bool {
 // read; edits and writes do not contain the unchanged portions of a file.
 func CompactHistoricalToolOutputs(messages []db.Message) []db.Message {
 	lastAssistantIndex := -1
-	for index, msg := range messages {
-		if msg.Role != "assistant" {
-			continue
+	for index := len(messages) - 1; index >= 0; index-- {
+		if messages[index].Role == "assistant" {
+			lastAssistantIndex = index
+			break
 		}
-		lastAssistantIndex = index
 	}
 	if lastAssistantIndex <= 0 {
 		return messages
@@ -51,14 +51,14 @@ func CompactHistoricalToolOutputs(messages []db.Message) []db.Message {
 		}
 		toolName = tool.NormalizeName(toolName)
 		path := ""
-		if hasCall {
+		if hasCall && (toolName == "read" || toolName == "edit" || toolName == "write") {
 			if rawPath := filetool.ExtractFilePath(call.Function.Arguments); rawPath != "" {
 				path = filepath.Clean(rawPath)
 			}
 		}
 		failed := historicalToolFailed(msg)
 		commandKey := ""
-		if msg.Evidence != nil && msg.Evidence.Directory != "" {
+		if toolName == "bash" && hasCall && msg.Evidence != nil && msg.Evidence.Directory != "" {
 			commandKey = msg.Evidence.Directory + "\x00" + call.Function.Arguments
 		}
 		alreadyCompacted := strings.HasPrefix(msg.Content, "[Historical ") ||
@@ -125,7 +125,7 @@ func CompactHistoricalToolOutputs(messages []db.Message) []db.Message {
 func historicalToolFailed(msg db.Message) bool {
 	// Legacy records may predate IsError. Match only an error prefix, since
 	// successful source output and diffs commonly contain the word "error".
-	return msg.IsError || msg.Evidence.HasErrors() || strings.HasPrefix(strings.ToLower(strings.TrimSpace(msg.Content)), "error:")
+	return msg.IsError || msg.Evidence.HasErrors() || hasPrefixFold(strings.TrimSpace(msg.Content), "error:")
 }
 
 func isCompleteHistoricalRead(call db.ToolCall, msg db.Message) bool {

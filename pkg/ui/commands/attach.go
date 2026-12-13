@@ -33,12 +33,11 @@ func displayAttachmentPath(workspace, resolved string) string {
 	return resolved
 }
 
-func handleAttachCommand(a *agent.Agent, line string, theme style.UITheme, w io.Writer, kiReader *interceptor.KeyInterceptorReader) {
+func handleAttachCommand(a *agent.Agent, rawArgs string, theme style.UITheme, w io.Writer, kiReader *interceptor.KeyInterceptorReader) {
 	if a == nil {
 		fmt.Fprintln(w, "agent is unavailable.")
 		return
 	}
-	rawArgs := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(line), "/attach"))
 	args, err := domaintool.SplitCommandArgs(rawArgs)
 	if err != nil {
 		fmt.Fprintf(w, "error: %v\n", err)

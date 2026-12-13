@@ -5,10 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -18,37 +19,43 @@ import (
 	"loop/pkg/storage"
 )
 
-type grepTool struct{}
+type grepArgs struct {
+	Pattern            string  `json:"pattern"`
+	Query              string  `json:"query"`
+	Q                  string  `json:"q"`
+	Path               string  `json:"path"`
+	SearchPath         string  `json:"search_path"`
+	Glob               string  `json:"glob"`
+	IgnoreCase         bool    `json:"ignore_case"`
+	IgnoreCaseCamel    bool    `json:"ignoreCase"`
+	CaseInsensitive    bool    `json:"case_insensitive"`
+	CaseSensitive      *bool   `json:"case_sensitive"`
+	CaseSensitiveCamel *bool   `json:"caseSensitive"`
+	Literal            bool    `json:"literal"`
+	Context            float64 `json:"context"`
+	Limit              float64 `json:"limit"`
+	Offset             float64 `json:"offset"`
+}
 
 func NewGrepTool() domaintool.ToolExecutor {
-	return &grepTool{}
-}
-
-func (t *grepTool) Name() string { return "grep" }
-
-func (t *grepTool) PromptSnippet() string {
-	return domaintool.FormatToolSnippet(t.Name(), "Search file contents for patterns or regular expressions")
-}
-
-func (t *grepTool) PromptGuidelines() []string {
-	return domaintool.FormatToolGuidelines(t.Name(), nil)
-}
-
-func (t *grepTool) Definition() domaintool.Tool {
-	return domaintool.NewFunctionTool(
-		"grep",
-		domaintool.FormatToolDescription("grep", "Search file contents for regular expressions or literal strings across the workspace (like grep -rn). Returns matching file paths, line numbers, and lines. If pattern is empty and glob is provided, lists matching file paths. Automatically respects .gitignore and ignores dependency/build directories. Returns up to 100 matches (max 500), caps each matched line at 500 characters and the total output at 64KB. Notices report the next unread offset and a lower bound on matching lines. Use offset to continue."),
-		map[string]domaintool.SchemaProp{
-			"pattern":     domaintool.StringProp(domaintool.FormatParamDescription("grep", "pattern", "Regular expression pattern to search for (or literal string). If empty and glob is provided, matches file names.")),
-			"path":        domaintool.StringProp(domaintool.FormatParamDescription("grep", "path", "Directory or file to search in (default: current directory).")),
-			"glob":        domaintool.StringProp(domaintool.FormatParamDescription("grep", "glob", "Optional file glob pattern to filter files by name (e.g. '*.go', '*.py').")),
-			"ignore_case": domaintool.BoolProp(domaintool.FormatParamDescription("grep", "ignore_case", "Case-insensitive search (default: false).")),
-			"literal":     domaintool.BoolProp(domaintool.FormatParamDescription("grep", "literal", "Treat pattern as a literal string instead of a regular expression (default: false).")),
-			"context":     domaintool.NumberProp(domaintool.FormatParamDescription("grep", "context", "Number of lines of leading and trailing context to show around each match (default: 0).")),
-			"limit":       domaintool.NumberProp(domaintool.FormatParamDescription("grep", "limit", "Maximum number of matching lines to return (default: 100, max: 500).")),
-			"offset":      domaintool.NumberProp(domaintool.FormatParamDescription("grep", "offset", file.DefaultLimitTexts["grep_param_offset"])),
-		},
-	)
+	return domaintool.FuncTool[grepArgs]{
+		Def: domaintool.NewFunctionTool(
+			"grep",
+			"Search file contents for regex or literal strings across the workspace.",
+			map[string]domaintool.SchemaProp{
+				"pattern":     domaintool.StringProp("Regular expression pattern to search for (or literal string)."),
+				"path":        domaintool.StringProp("Directory or file to search in (default: current directory)."),
+				"glob":        domaintool.StringProp("Optional file glob pattern to filter files by name (e.g. '*.go')."),
+				"ignore_case": domaintool.BoolProp("Case-insensitive search (default: false)."),
+				"literal":     domaintool.BoolProp("Treat pattern as a literal string instead of regex (default: false)."),
+				"context":     domaintool.NumberProp("Lines of context around each match (default: 0)."),
+				"limit":       domaintool.NumberProp("Maximum matching lines to return (default: 100, max: 500)."),
+				"offset":      domaintool.NumberProp("Match offset (1-indexed)."),
+			},
+		),
+		Fallback: func(a *grepArgs, p string) { a.Pattern = p },
+		Run:      runGrep,
+	}
 }
 
 var utf8BOMBytes = []byte{0xEF, 0xBB, 0xBF}
@@ -60,7 +67,7 @@ func foldASCIIByte(b byte) byte {
 	return b
 }
 
-func containsASCIIFold(haystack, lowerNeedle string) bool {
+func containsASCIIFold[S ~string | ~[]byte](haystack S, lowerNeedle string) bool {
 	n := len(lowerNeedle)
 	if n == 0 {
 		return true
@@ -85,34 +92,9 @@ func containsASCIIFold(haystack, lowerNeedle string) bool {
 	return false
 }
 
-func containsASCIIFoldBytes(haystack []byte, lowerNeedle string) bool {
-	n := len(lowerNeedle)
-	if n == 0 {
-		return true
-	}
-	if n > len(haystack) {
-		return false
-	}
-	first := lowerNeedle[0]
-	limit := len(haystack) - n
-	for i := 0; i <= limit; i++ {
-		if foldASCIIByte(haystack[i]) != first {
-			continue
-		}
-		j := 1
-		for j < n && foldASCIIByte(haystack[i+j]) == lowerNeedle[j] {
-			j++
-		}
-		if j == n {
-			return true
-		}
-	}
-	return false
-}
-
-func isASCIIBytes(data []byte) bool {
-	for _, b := range data {
-		if b >= utf8.RuneSelf {
+func isASCII[S ~string | ~[]byte](data S) bool {
+	for i := range len(data) {
+		if data[i] >= utf8.RuneSelf {
 			return false
 		}
 	}
@@ -150,8 +132,8 @@ func buildLineMatcher(pattern string, literal, ignoreCase bool) (func(string) bo
 				}
 				return containsASCIIFold(line, lowerPattern)
 			}, func(data []byte) bool {
-				if isASCIIBytes(data) {
-					return containsASCIIFoldBytes(data, lowerPattern)
+				if isASCII(data) {
+					return containsASCIIFold(data, lowerPattern)
 				}
 				return !utf8.Valid(data) || re.Match(data)
 			}, nil
@@ -173,50 +155,7 @@ func buildLineMatcher(pattern string, literal, ignoreCase bool) (func(string) bo
 	return re.MatchString, fileMayMatch, nil
 }
 
-func isASCII(text string) bool {
-	for i := 0; i < len(text); i++ {
-		if text[i] >= utf8.RuneSelf {
-			return false
-		}
-	}
-	return true
-}
-
-func sortedIntKeys(m map[int]bool) []int {
-	keys := make([]int, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Ints(keys)
-	return keys
-}
-
-func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (string, error) {
-	if err := ctx.Context().Err(); err != nil {
-		return "", err
-	}
-	var args struct {
-		Pattern            string  `json:"pattern"`
-		Query              string  `json:"query"`
-		Q                  string  `json:"q"`
-		Path               string  `json:"path"`
-		SearchPath         string  `json:"search_path"`
-		Glob               string  `json:"glob"`
-		IgnoreCase         bool    `json:"ignore_case"`
-		IgnoreCaseCamel    bool    `json:"ignoreCase"`
-		CaseInsensitive    bool    `json:"case_insensitive"`
-		CaseSensitive      *bool   `json:"case_sensitive"`
-		CaseSensitiveCamel *bool   `json:"caseSensitive"`
-		Literal            bool    `json:"literal"`
-		Context            float64 `json:"context"`
-		Limit              float64 `json:"limit"`
-		Offset             float64 `json:"offset"`
-	}
-
-	if err := domaintool.ParseToolArguments(arguments, &args, func(p string) { args.Pattern = p }); err != nil {
-		return "", err
-	}
-
+func runGrep(ctx domaintool.AgentContext, args grepArgs) (string, error) {
 	pattern := domaintool.FirstNonEmpty(args.Pattern, args.Query, args.Q)
 	globPattern := strings.TrimSpace(args.Glob)
 	if pattern == "" && globPattern == "" {
@@ -383,7 +322,7 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 
 		if contextLines == 0 {
 			for _, idx := range matchedIndices {
-				lineContent := truncateGrepLine(fileLines[idx], maxLineLen)
+				lineContent := file.TruncateLine(fileLines[idx], maxLineLen)
 				if !appendOutputLine(fmt.Sprintf("%s:%d: %s\n", relPath, idx+1, lineContent)) {
 					return fs.SkipAll
 				}
@@ -403,11 +342,11 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 
 			nextMatch := 0
 			prevLine := -1
-			for _, idx := range sortedIntKeys(linesToShow) {
+			for _, idx := range slices.Sorted(maps.Keys(linesToShow)) {
 				for nextMatch < len(matchedIndices) && matchedIndices[nextMatch] < idx {
 					nextMatch++
 				}
-				lineContent := truncateGrepLine(fileLines[idx], maxLineLen)
+				lineContent := file.TruncateLine(fileLines[idx], maxLineLen)
 				isMatch := matchedSet[idx]
 				sep := "-"
 				if isMatch {
@@ -424,7 +363,7 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 					// Context must leave room for the next actual match. Otherwise
 					// a page could contain only context and never advance its offset.
 					match := matchedIndices[nextMatch]
-					reserved := len(fmt.Sprintf("%s:%d: %s\n", relPath, match+1, truncateGrepLine(fileLines[match], maxLineLen))) + 3
+					reserved := len(fmt.Sprintf("%s:%d: %s\n", relPath, match+1, file.TruncateLine(fileLines[match], maxLineLen))) + 3
 					if out.Len()+len(row)+reserved > maxOutBytes {
 						continue
 					}
@@ -501,9 +440,9 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 			return fmt.Sprintf("No more matches at offset %d (%d matches found).", offset, totalMatches), nil
 		}
 		if pattern == "" && globPattern != "" {
-			return fmt.Sprintf("No files found matching glob: %s\nCheck the search path and broaden the glob before changing the content pattern.", globPattern), nil
+			return fmt.Sprintf("No files found matching glob: %s", globPattern), nil
 		}
-		return fmt.Sprintf("No matches found for pattern: %s\nCheck the path/glob first. For exact code text use literal=true; otherwise try a shorter distinctive identifier or adjust the regex. Change one filter at a time.", pattern), nil
+		return fmt.Sprintf("No matches found for pattern: %s", pattern), nil
 	}
 
 	if limitReached || outputSizeReached {
@@ -516,8 +455,4 @@ func (t *grepTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 	}
 
 	return result, nil
-}
-
-func truncateGrepLine(s string, maxRunes int) string {
-	return file.TruncateLine(s, maxRunes)
 }

@@ -24,31 +24,11 @@ var ParseToolArguments = domaintool.ParseToolArguments
 var FirstNonEmpty = domaintool.FirstNonEmpty
 var NewFunctionTool = domaintool.NewFunctionTool
 var IsSafeIdentifier = domaintool.IsSafeIdentifier
-var FormatToolSnippet = domaintool.FormatToolSnippet
-var FormatToolGuidelines = domaintool.FormatToolGuidelines
-var FormatToolDescription = domaintool.FormatToolDescription
-var FormatParamDescription = domaintool.FormatParamDescription
-
-var MasterAgentTemplates = domaintool.MasterAgentTemplates
-var AgentTemplatesSnapshot = domaintool.AgentTemplatesSnapshot
 var StringProp = domaintool.StringProp
 var NumberProp = domaintool.NumberProp
 
-var RuntimeMessage = domaintool.RuntimeMessage
-var RuntimeMessagef = domaintool.RuntimeMessagef
-var DefaultAskUserSelection = domaintool.DefaultAskUserSelection
 var StripRecommendedTag = domaintool.StripRecommendedTag
 var ResolveAskUserRecommendation = domaintool.ResolveAskUserRecommendation
-
-// GetPromptSnippet retrieves the prompt snippet for a tool executor.
-func GetPromptSnippet(t ToolExecutor) string {
-	return domaintool.GetPromptSnippet(t)
-}
-
-// GetPromptGuidelines retrieves the prompt guidelines for a tool executor.
-func GetPromptGuidelines(t ToolExecutor) []string {
-	return domaintool.GetPromptGuidelines(t)
-}
 
 // ToolRegistry is safe for concurrent use: parallel tool workers execute from
 // several goroutines, and MCP servers register and unregister their tools while a
@@ -207,13 +187,6 @@ func (r *ToolRegistry) Lookup(name string) (ToolExecutor, bool) {
 	if executor, exists := r.tools[norm]; exists {
 		return executor, true
 	}
-	if strings.HasPrefix(norm, "subagent__") {
-		for registeredName, executor := range r.tools {
-			if strings.HasPrefix(strings.ToLower(registeredName), "subagent__") && NormalizeName(registeredName) == norm {
-				return executor, true
-			}
-		}
-	}
 	return nil, false
 }
 
@@ -255,7 +228,10 @@ func (r *ToolRegistry) filteredExecutors(allowlist []string, includeHidden bool)
 }
 
 func (r *ToolRegistry) GetAvailableTools(allowlist []string) []Tool {
-	executors := r.GetAvailableExecutors(allowlist)
+	return Definitions(r.GetAvailableExecutors(allowlist))
+}
+
+func Definitions(executors []ToolExecutor) []Tool {
 	definitions := make([]Tool, 0, len(executors))
 	for _, executor := range executors {
 		definitions = append(definitions, executor.Definition())
@@ -281,14 +257,21 @@ func (r *ToolRegistry) Hide(name string) {
 	r.hidden[NormalizeName(name)] = true
 	delete(r.exposed, NormalizeName(name))
 }
-func (r *ToolRegistry) Expose(name string) {
+
+// Expose reports whether discovery added a tool to the exposed set.
+func (r *ToolRegistry) Expose(name string) bool {
+	name = NormalizeName(name)
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	delete(r.hidden, NormalizeName(name))
+	if r.exposed[name] {
+		return false
+	}
+	delete(r.hidden, name)
 	if r.exposed == nil {
 		r.exposed = make(map[string]bool)
 	}
-	r.exposed[NormalizeName(name)] = true
+	r.exposed[name] = true
+	return true
 }
 
 // IsExposed identifies capabilities explicitly selected through discovery.

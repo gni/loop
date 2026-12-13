@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
-	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -157,70 +156,11 @@ func SuggestVerification(ctx context.Context, checks []evidence.Check) {
 	}
 }
 
-// UpdateTaskSnapshot commits an assessment and detects repeats under one lock.
-func UpdateTaskSnapshot(ctx context.Context, update task.Update) (*task.State, bool, error) {
-	syncTaskPlan(ctx)
-	status, summary, remaining := update.Status, update.Summary, update.Remaining
-	state, _ := ctx.Value(taskKey{}).(*taskState)
-	if state == nil {
-		return nil, false, fmt.Errorf("no active task")
-	}
-	if len(update.ExpectedOutcome) > 2048 {
-		return nil, false, fmt.Errorf("expected outcome exceeds 2048 bytes")
-	}
-	if len(summary) > 2048 {
-		return nil, false, fmt.Errorf("task summary exceeds 2048 bytes")
-	}
-	if len(update.VerificationNote) > 512 {
-		return nil, false, fmt.Errorf("verification note exceeds 512 bytes")
-	}
-	if remaining != nil {
-		if len(*remaining) > 32 {
-			return nil, false, fmt.Errorf("remaining work accepts up to 32 items")
-		}
-		for _, item := range *remaining {
-			if strings.TrimSpace(item) == "" || len(item) > 512 {
-				return nil, false, fmt.Errorf("remaining work items must contain 1-512 bytes")
-			}
-		}
-	}
-	switch status {
-	case task.Running, task.Completed, task.Blocked, task.Unfinished, task.Unverified:
-	default:
-		return nil, false, fmt.Errorf("unsupported task status %q", status)
-	}
-	state.mu.Lock()
-	defer state.mu.Unlock()
-	if err := ctx.Err(); err != nil {
-		return nil, false, err
-	}
-	updated := task.Clone(&state.state)
-	updated.Status, updated.Source, updated.Summary = status, "model", strings.TrimSpace(summary)
-	if update.VerificationNote != "" {
-		updated.Verification.Note = strings.TrimSpace(update.VerificationNote)
-	}
-	if update.ExpectedOutcome != "" {
-		updated.ExpectedOutcome = strings.TrimSpace(update.ExpectedOutcome)
-	}
-	if remaining != nil {
-		updated.Remaining = append([]string(nil), (*remaining)...)
-	}
-	if status == task.Completed && len(updated.Pending()) > 0 {
-		return nil, false, fmt.Errorf("task still has pending work; resolve the plan or report blocked, unfinished, or unverified")
-	}
-	if status != task.Running && updated.Summary == "" {
-		return nil, false, fmt.Errorf("a terminal task assessment requires a summary of results or blockers")
-	}
-	changed := !reflect.DeepEqual(&state.state, updated)
-	state.state = *updated
-	return task.Clone(updated), changed, nil
-}
-
 // ObserveTool records bounded executor facts. It never infers build/test success
 // from command names, or promotes a successful write to task verification.
 func ObserveTool(ctx context.Context, call message.ToolCall, observed *evidence.Record, failed, readOnly bool, plan []tool.TodoItem) {
 	state, _ := ctx.Value(taskKey{}).(*taskState)
-	if state == nil || call.Function.Name == "task_state" {
+	if state == nil {
 		return
 	}
 	state.mu.Lock()
@@ -241,6 +181,13 @@ func ObserveTool(ctx context.Context, call message.ToolCall, observed *evidence.
 			state.state.Verification.Invalidate(observed.Target)
 			state.state.Revisions[observed.Target] = observed.Revision
 		}
+	}
+	// An unclassified shell command can change files without reporting
+	// individual revisions. Discard previous verification without claiming
+	// that a mutation was observed.
+	if observed != nil && observed.Kind == "command" && observed.Outcome != evidence.NotExecuted &&
+		!readOnly && observed.Changed == nil && len(observed.Checks) == 0 {
+		state.state.Verification.Invalidate("")
 	}
 	state.state.Verification.Observe(observed)
 	if entry.Evidence != nil {
@@ -264,20 +211,39 @@ func assessCompletion(ctx context.Context, msg *message.Message, allowReminder b
 		return ""
 	}
 	pending := state.state.Pending()
-	if state.state.Status == task.Running || (state.state.Status == task.Completed && len(pending) > 0) {
-		if allowReminder && len(pending) > 0 && !state.reminded {
+	failedCheck := state.state.Verification.FailedAfterChange()
+	unresolved := len(pending) > 0 || failedCheck
+	if state.state.Status == task.Running || (state.state.Status == task.Completed && unresolved) {
+		if allowReminder && unresolved && !state.reminded {
 			state.reminded = true
-			reminder = "Known task work remains.\n" + boundedTaskText(TaskBrief(&state.state), 3072) + "\nFinish the requested work or explain what remains and why. Follow the user's validation restrictions."
+			reminder = completionReminder(&state.state, pending, failedCheck)
 		} else {
-			state.state.Status, state.state.Source = task.Unverified, "runtime"
-			state.state.Summary = "The model returned a final reply without an explicit task assessment."
-			if len(pending) > 0 {
-				state.state.Status, state.state.Summary = task.Unfinished, "Known requested work remains in the plan."
+			if failedCheck {
+				state.state.Status, state.state.Source = task.Unverified, "runtime"
+				state.state.Summary = "A check failed after changes."
+			} else if len(pending) > 0 {
+				state.state.Status, state.state.Source = task.Unfinished, "runtime"
+				state.state.Summary = "Pending plan items remain."
+			} else {
+				state.state.Status, state.state.Source = task.Completed, "runtime"
+				state.state.Summary = ""
 			}
 		}
 	}
 	msg.TaskState = task.Clone(&state.state)
 	return reminder
+}
+
+func completionReminder(state *task.State, pending []string, failedCheck bool) string {
+	var parts []string
+	if failedCheck {
+		parts = append(parts, "A check failed after recent edits; fix and re-run it or explain why it remains failing.")
+	}
+	if len(pending) > 0 {
+		shown := pending[:min(4, len(pending))]
+		parts = append(parts, fmt.Sprintf("Pending plan items (%d): %s.", len(pending), strings.Join(shown, "; ")))
+	}
+	return strings.Join(parts, " ")
 }
 
 func EndTask(ctx context.Context, status Status) *task.State {
@@ -304,46 +270,20 @@ func TaskBrief(state *task.State) string {
 	if state == nil {
 		return ""
 	}
-	var b strings.Builder
-	fmt.Fprintf(&b, "Request status: %s (%s assessment).\n", state.Status, state.Source)
+	var parts []string
+	if state.Status != "" {
+		parts = append(parts, "Status: "+state.Status)
+	}
 	if state.Verification.Stage != "" {
-		fmt.Fprintf(&b, "Execution evidence: %s. Build/lint/test success requires an observed command exit; completion is a separate assessment.\n", state.Verification.Stage)
-		shown := 0
-		for _, check := range state.Verification.Checks {
-			if check.Status == evidence.Passed || check.Status == "" {
-				continue
-			}
-			if shown == 4 {
-				b.WriteString("Additional check results retained in task metadata.\n")
-				break
-			}
-			shown++
-			fmt.Fprintf(&b, "Check %s (%s): %s\n", check.Kind, check.Status, boundedTaskText(check.Command, 192))
-			if check.Detail != "" {
-				fmt.Fprintf(&b, "Check detail: %s\n", boundedTaskText(check.Detail, 192))
-			}
-		}
-		b.WriteString("Use only relevant checks permitted by the user; report skipped checks and reasons.\n")
-		if state.Verification.Note != "" {
-			fmt.Fprintf(&b, "Verification limitation: %s\n", state.Verification.Note)
-		}
+		parts = append(parts, "Verification: "+state.Verification.Stage)
 	}
-	if state.ExpectedOutcome != "" {
-		fmt.Fprintf(&b, "Expected outcome (model interpretation): %s\n", boundedTaskText(state.ExpectedOutcome, 512))
+	if pending := state.Pending(); len(pending) > 0 {
+		parts = append(parts, "Pending: "+strings.Join(pending[:min(4, len(pending))], "; "))
 	}
-	if state.Summary != "" {
-		fmt.Fprintf(&b, "Assessment: %s\n", boundedTaskText(state.Summary, 512))
+	if brief := strings.TrimSpace(ledgerBrief(state)); brief != "" {
+		parts = append(parts, boundedTaskText(brief, 512))
 	}
-	for i, item := range state.Pending() {
-		if i == 8 {
-			b.WriteString("More work remains; inspect task_state for the full list.\n")
-			break
-		}
-		fmt.Fprintf(&b, "Remaining: %s\n", boundedTaskText(item, 256))
-	}
-
-	b.WriteString(boundedTaskText(ledgerBrief(state), 768))
-	return boundedTaskText(b.String(), 3072)
+	return boundedTaskText(strings.Join(parts, "\n"), 1024)
 }
 
 func boundedTaskText(s string, n int) string {

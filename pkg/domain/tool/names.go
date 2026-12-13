@@ -10,10 +10,9 @@ import (
 
 var builtinNames = map[string]bool{
 	"bash": true, "read": true, "write": true, "edit": true, "grep": true,
-	"find_files": true, "list_directory": true, "search_symbols": true, "web_fetch": true,
-	"get_task_status": true, "stop_task": true, "todo": true, "task_state": true,
+	"find_files": true, "list_directory": true,
+	"get_task_status": true, "stop_task": true, "todo": true,
 	"ask_user": true, "load_skill": true, "load_mcp": true, "search_tools": true,
-	"create_subagent": true, "remove_subagent": true, "list_subagents": true, "inspect_subagent": true,
 	"list_mcp_resources": true, "list_mcp_resource_templates": true, "read_mcp_resource": true,
 }
 
@@ -31,23 +30,16 @@ func IsBuiltinName(name string) bool { return builtinNames[NormalizeName(name)] 
 // LegacyToolNames remain valid in old sessions, settings, and model output.
 func LegacyToolNames() map[string]string {
 	return map[string]string{
-		"list": "list_directory", "find": "find_files", "task_status": "get_task_status", "task_kill": "stop_task", "audit_subagent": "inspect_subagent",
+		"list": "list_directory", "find": "find_files", "task_status": "get_task_status", "task_kill": "stop_task",
 	}
 }
 
-// NormalizeName preserves integration names and normalizes builtin names/aliases
-// as well as subagent delegation tool names.
+// NormalizeName preserves integration names and normalizes builtin names/aliases.
 func NormalizeName(name string) string {
 	trimmed := strings.TrimSpace(name)
 	lower := strings.ToLower(trimmed)
 	if builtinNames[lower] {
 		return lower
-	}
-	if strings.HasPrefix(lower, "subagent__") {
-		if normalized := NormalizeAgentName(trimmed); normalized != "" {
-			return "subagent__" + normalized
-		}
-		return trimmed
 	}
 	switch lower {
 	case "write_path", "write_file", "writefile", "create_file", "createfile", "write_to_file", "writetofile", "save_file", "savefile", "new_file":
@@ -62,14 +54,6 @@ func NormalizeName(name string) string {
 		return "find_files"
 	case "grep_search", "search_code", "search", "grep_files", "search_files", "ripgrep", "rg":
 		return "grep"
-	case "list_subagents", "subagents_list", "subagent_list", "list_agents", "swarm_topology":
-		return "list_subagents"
-	case "inspect_subagent", "audit_subagent", "subagent_audit", "subagent_history", "audit_subagents", "swarm_audit":
-		return "inspect_subagent"
-	case "kill_subagent", "terminate_subagent", "delete_subagent":
-		return "remove_subagent"
-	case "create_subagent", "new_subagent", "spawn_subagent", "spawn", "add_subagent":
-		return "create_subagent"
 	case "task_kill", "kill_task", "stop_task", "task_stop", "taskstop", "taskkill", "terminate_task", "killtask", "stoptask", "task_terminate":
 		return "stop_task"
 	case "task_status", "status_task", "get_task_status", "tasks", "task_list", "list_tasks", "taskstatus", "task_info", "taskinfo", "task_view", "taskview", "task_output", "taskoutput", "check_task", "get_task":
@@ -84,8 +68,6 @@ func NormalizeName(name string) string {
 		return "load_skill"
 	case "loadmcp", "use_mcp", "mcp_load", "connect_mcp":
 		return "load_mcp"
-	case "webfetch", "fetch_url", "fetch_web", "read_url", "http_get":
-		return "web_fetch"
 	default:
 		return trimmed
 	}
@@ -193,44 +175,4 @@ func NormalizeSkillName(raw string) string {
 		maxLen = limits.DefaultNameMaxLength
 	}
 	return NormalizeSlug(raw, maxLen)
-}
-
-// NormalizeAgentName converts free-form agent names (such as "James Bond") into
-// safe lowercase snake_case identifiers accepted by storage, tools, and XML tags.
-func NormalizeAgentName(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	for strings.HasPrefix(strings.ToLower(trimmed), "subagent__") {
-		trimmed = strings.TrimSpace(trimmed[len("subagent__"):])
-	}
-	maxLen := limits.NameMaxLength()
-	if maxLen <= 0 {
-		maxLen = limits.DefaultNameMaxLength
-	}
-	slug := NormalizeSlug(trimmed, maxLen)
-	if slug == "" {
-		return ""
-	}
-	if strings.HasSuffix(slug, "_state") {
-		const suffix = "_agent"
-		if len(slug)+len(suffix) > maxLen {
-			cut := maxLen - len(suffix)
-			if cut > 0 {
-				slug = strings.TrimRight(slug[:cut], "_")
-				for strings.HasSuffix(slug, "_state") {
-					slug = strings.TrimRight(strings.TrimSuffix(slug, "_state"), "_")
-				}
-			}
-		}
-		if slug == "" {
-			slug = "agent"
-		} else if len(slug)+len(suffix) <= maxLen {
-			slug += suffix
-		} else {
-			slug = strings.TrimRight(strings.TrimSuffix(slug, "_state"), "_")
-			if slug == "" {
-				slug = "agent"
-			}
-		}
-	}
-	return slug
 }

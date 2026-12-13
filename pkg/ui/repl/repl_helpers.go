@@ -1,6 +1,7 @@
 package repl
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,12 +11,12 @@ import (
 	"time"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/swarm"
 	"loop/pkg/db"
 	"loop/pkg/terminal"
 	"loop/pkg/ui"
 	"loop/pkg/ui/commands"
 	"loop/pkg/ui/interceptor"
+	"loop/pkg/ui/slash"
 	"loop/pkg/ui/style"
 )
 
@@ -100,11 +101,6 @@ func configureREPLCallbacks(kiReader *interceptor.KeyInterceptorReader, _ *style
 	}
 	kiReader.OnThemeChanged = func(name string, newTheme style.UITheme) {
 		ui.GetUI().SetActiveThemeName(name)
-		if kiReader.MAM != nil {
-			if uiImpl, ok := kiReader.Agent.UI.(*ui.AgentUIImpl); ok && uiImpl.PPWriter != nil {
-				kiReader.MAM.SetOutput(uiImpl.PPWriter, newTheme)
-			}
-		}
 		ui.GetUI().StateMu.Lock()
 		ui.GetUI().LastStatusBarText = ""
 		ui.GetUI().StateMu.Unlock()
@@ -149,7 +145,7 @@ func startREPLInputReader(kiReader *interceptor.KeyInterceptorReader) <-chan byt
 			}
 			n, err := kiReader.R.Read(buf)
 			if err != nil {
-				if err == io.EOF || strings.Contains(err.Error(), "EOF") || strings.Contains(err.Error(), "closed") {
+				if errors.Is(err, io.EOF) || errors.Is(err, io.ErrClosedPipe) || errors.Is(err, os.ErrClosed) {
 					return
 				}
 				timer := time.NewTimer(50 * time.Millisecond)
@@ -268,7 +264,7 @@ func watchREPLResizes(a *agent.Agent, kiReader *interceptor.KeyInterceptorReader
 	}
 }
 
-func dispatchREPLSlashCommand(a *agent.Agent, line string, messages *[]db.Message, allowedTools []string, theme *style.UITheme, ppWriter *ui.PromptPreservingWriter, currentSessionID *string, hist interceptor.PromptHistory, mam *swarm.MultiAgentManager, kiReader *interceptor.KeyInterceptorReader) (string, bool, bool, bool) {
+func dispatchREPLSlashCommand(a *agent.Agent, line string, messages *[]db.Message, allowedTools []string, theme *style.UITheme, ppWriter *ui.PromptPreservingWriter, currentSessionID *string, hist interceptor.PromptHistory, kiReader *interceptor.KeyInterceptorReader) (string, bool, bool, bool) {
 	trimmedLine := strings.TrimSpace(line)
 	if strings.HasPrefix(trimmedLine, "/") || commands.IsHelpCommand(trimmedLine) {
 		parts := strings.Fields(trimmedLine)
@@ -278,7 +274,7 @@ func dispatchREPLSlashCommand(a *agent.Agent, line string, messages *[]db.Messag
 				return line, true, false, false
 			}
 		}
-		isAsyncSlash := len(parts) > 0 && (strings.EqualFold(parts[0], "/compress") || strings.EqualFold(parts[0], "/compact"))
+		isAsyncSlash := len(parts) > 0 && slash.Builtin(strings.ToLower(parts[0])) == "/compact"
 		if !isAsyncSlash {
 			// Suspend mouse tracking while canonical slash commands run so wheel
 			// scrolling never echoes raw SGR mouse sequences into canonical stdin.
@@ -293,7 +289,7 @@ func dispatchREPLSlashCommand(a *agent.Agent, line string, messages *[]db.Messag
 		}
 
 		ppWriter.BeginScrollEntry()
-		handled, quit := commands.HandleSlashCommand(a, line, messages, allowedTools, theme, ppWriter, currentSessionID, hist, mam, kiReader)
+		handled, quit := commands.HandleSlashCommand(a, line, messages, allowedTools, theme, ppWriter, currentSessionID, hist, kiReader)
 		if !isAsyncSlash {
 			kiReader.Drain()
 		}

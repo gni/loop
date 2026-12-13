@@ -95,7 +95,7 @@ var configDisplaySections = []configDisplaySection{
 		title: "Appearance",
 		keys: []string{
 			"theme", "syntax_theme", "bash_syntax_color", "markdown_render",
-			"collapse_results", "logo", "reduced_motion", "logo_brightness",
+			"collapse_results",
 			"prompt_max_lines", "native_scroll", "show_tokens", "show_workspace",
 			"show_session", "show_reasoning_badge", "show_collapse_badge",
 			"show_git_branch", "show_sticky_question", "show_auto_badge",
@@ -109,18 +109,17 @@ var configDisplaySections = []configDisplaySection{
 			"auto_approve", "guided_mode", "ask_user_mode", "parallel_tool_calls",
 			"batch_fail_fast", "stream_writes", "direct_commands", "persistent_bash",
 			"file_observation_guard", "strict_syntax", "atomic_writes", "adaptive_steps",
-			"shell_scan_defaults", "tool_exposure", "recap", "recap_interval",
+			"tool_exposure",
 			"repeat_guard_limit", "repeat_reminder_thresholds",
 		},
 	},
 	{
 		id:    "context",
-		title: "Context & Subagents",
+		title: "Context",
 		keys: []string{
 			"auto_adapt_context", "min_context_window", "history_compression",
-			"compression_threshold", "compact_prompt", "context_files", "memory_policy",
+			"compression_threshold", "context_files", "memory_policy",
 			"prompt_cache_breakpoints", "history_page_size", "max_tool_output_bytes",
-			"max_subagent_depth", "subagent_timeout", "subagent_token_budget",
 		},
 	},
 	{
@@ -128,7 +127,7 @@ var configDisplaySections = []configDisplaySection{
 		title: "Tools & MCP",
 		keys: []string{
 			"mcp", "mcp_servers", "local_plugins", "disabled_tools",
-			"prompts_file", "before_tool_hook", "after_tool_hook",
+			"before_tool_hook", "after_tool_hook",
 			"debug_log_file", "debug_log_payloads",
 		},
 	},

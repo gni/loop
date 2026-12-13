@@ -39,7 +39,7 @@ func firstSubpathSegment(root, target string) string {
 
 func resolveExistingAncestorSymlinks(cleanTarget, inputPath string) (string, error) {
 	current := cleanTarget
-	for hops := 0; hops < 40; hops++ {
+	for range 40 {
 		ancestor := current
 		followedLink := false
 		for {

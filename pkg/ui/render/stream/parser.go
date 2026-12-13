@@ -125,12 +125,6 @@ func IsToolContentKey(key string, toolName string) bool {
 	if normTool == "todo" {
 		return lower == "markdown" || lower == "task" || lower == "title" || lower == "description" || lower == "content"
 	}
-	if normTool == "create_subagent" {
-		return lower == "system_prompt" || lower == "instructions" || lower == "instruction" || lower == "prompt" || lower == "role" || lower == "description"
-	}
-	if strings.HasPrefix(normTool, "subagent__") {
-		return lower == "prompt" || lower == "output_contract" || lower == "constraints"
-	}
 	switch lower {
 	case "overwrite", "encoding", "background":
 		return false
@@ -147,13 +141,12 @@ func IsToolContentKey(key string, toolName string) bool {
 
 var pathRequiredTools = map[string]bool{
 	"read": true, "write": true, "edit": true, "grep": true, "find_files": true,
-	"bash": true, "ls": true, "list_directory": true, "create_subagent": true, "spawn_subagent": true,
+	"bash": true, "ls": true, "list_directory": true,
 	"load_skill": true, "get_task_status": true, "stop_task": true,
-	"list_subagents": true, "inspect_subagent": true, "web_fetch": true,
 }
 
 func (p *JSONStreamParser) NeedsPath() bool {
-	return pathRequiredTools[domaintool.NormalizeName(p.ActiveToolName)] || strings.HasPrefix(p.ActiveToolName, "subagent__")
+	return pathRequiredTools[domaintool.NormalizeName(p.ActiveToolName)]
 }
 
 // A write preview can begin before its destination is known.

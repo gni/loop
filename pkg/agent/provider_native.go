@@ -1,24 +1,18 @@
 package agent
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
 
-	"loop/pkg/agent/run"
 	"loop/pkg/agent/tool"
-	"loop/pkg/buildinfo"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
-	transport "loop/pkg/transport/http"
 	"loop/pkg/transport/sse"
 )
 
@@ -89,40 +83,17 @@ func (p *OpenAICompatibleProvider) nativeRequestContext(ctx context.Context, mes
 		return "", nil, err
 	}
 	base := strings.TrimRight(p.Config.Endpoint, "/")
-	rawMessages := messages
-	messages, _ = sanitizeRequestMessages(rawMessages)
-	tools = prepareToolDefinitions(tools, p.Config.CompactPrompt)
-	var compactFallback func() []db.Message
-	if historyCompressionEnabled(p.Config) {
-		compactFallback = func() []db.Message {
-			compacted := CompactHistoricalToolOutputs(rawMessages)
-			valid, _ := sanitizeRequestMessages(compacted)
-			return valid
-		}
-	}
-	clean, maxTokens, err := p.budgetRequestContextWithFallback(ctx, messages, tools, compactFallback)
+	tools = prepareToolDefinitions(tools)
+	clean, budget, err := p.prepareRequestMessages(ctx, messages, tools, false)
 	if err != nil {
 		return "", nil, err
 	}
-	clean = mergeAdjacentUserMessages(clean)
-
+	// Sanitization already moved non-leading system messages into user turns.
+	history := nativeHistory(mergeAdjacentUserMessages(clean))
 	var system []string
-	var history []db.Message
-	for i, msg := range nativeHistory(EnforceToolPairingInvariance(clean)) {
-		if msg.Role == "system" {
-			if i == 0 {
-				system = append(system, msg.Content)
-				continue
-			}
-			// Retain non-leading system messages (e.g. compaction continuity summaries)
-			// in chronological sequence as conversation context turns, rather than hoisting
-			// into the root system prompt (which corrupts prompt prefix caching).
-			msg = db.Message{Role: "user", Content: msg.Content}
-		}
-		if msg.Role != "user" && msg.Role != "assistant" && msg.Role != "tool" {
-			continue
-		}
-		history = append(history, msg)
+	if len(history) > 0 && history[0].Role == "system" {
+		system = []string{history[0].Content}
+		history = history[1:]
 	}
 
 	caps := p.chatCapabilities()
@@ -133,7 +104,7 @@ func (p *OpenAICompatibleProvider) nativeRequestContext(ctx context.Context, mes
 		system:          system,
 		history:         history,
 		tools:           tools,
-		maxTokens:       maxTokens,
+		maxTokens:       budget.Output,
 		hasReasoningCap: hasReasoningCap,
 	})
 }
@@ -247,22 +218,9 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 		return nil, fmt.Errorf("provider config is nil")
 	}
 	requestStarted := time.Now()
-	var wireID int
-	var wireStatus int
-	var wireErrBody string
-	defer func() {
-		if wireID > 0 && p.OnWireResponse != nil {
-			status, errBody := wireStatus, wireErrBody
-			if status == 0 && retErr != nil {
-				var statusErr *transport.StatusError
-				if errors.As(retErr, &statusErr) {
-					status = statusErr.Code
-					errBody = statusErr.Body
-				}
-			}
-			p.OnWireResponse(wireID, status, time.Since(requestStarted), retErr, errBody, retMsg)
-		}
-	}()
+	wireID, wireStatus := 0, 0
+	defer func() { p.finishWireResponse(wireID, wireStatus, requestStarted, retErr, retMsg) }()
+
 	api := p.api()
 	proto, err := nativeProtocolFor(api)
 	if err != nil {
@@ -287,55 +245,8 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 	if err != nil {
 		return nil, err
 	}
-	client := transport.NewResilientClient(transport.RetryConfig{
-		MaxRetries: 3,
-		BaseDelay:  time.Second,
-		Client:     p.HTTPClient,
-		BeforeAttempt: func(int) error {
-			if err := p.checkContextOrTimeout(ctx, streamCtx, timedOut, "LLM request timed out after "); err != nil {
-				return err
-			}
-			if err := run.RecordRequestAttempt(ctx); err != nil {
-				return err
-			}
-			if counter, _ := ctx.Value(contextKeyHTTPAttempts).(*atomic.Int64); counter != nil {
-				counter.Add(1)
-			}
-			return nil
-		},
-		DescribeError: func(err error) error {
-			return fmt.Errorf("HTTP request failed: %w. Check your endpoint (%s)", err, transport.RedactURL(p.Config.Endpoint))
-		},
-	})
-	response, err := client.DoWithRetry(streamCtx, func() (*http.Request, error) {
-		request, err := http.NewRequestWithContext(streamCtx, "POST", endpoint, bytes.NewReader(body))
-		if err != nil {
-			return nil, fmt.Errorf("failed to create HTTP request: %w", err)
-		}
-		request.Header.Set("Content-Type", "application/json")
-		request.Header.Set("Accept", "text/event-stream")
-		request.Header.Set("loop", buildinfo.Version)
-		if profile, ok := p.Config.Providers[p.Config.ActiveProvider]; ok {
-			transport.ApplyProviderHeaders(request.Header, profile.Headers)
-		}
-		transport.ApplyProviderAuthHeaders(request.Header, api, p.requestKey(streamCtx))
-		if wireID == 0 && p.OnWireRequest != nil {
-			wireID = p.OnWireRequest(WireExchange{
-				Timestamp: time.Now(),
-				API:       api,
-				Model:     p.Config.Model,
-				Method:    "POST",
-				URL:       transport.RedactURL(endpoint),
-				Headers:   redactWireHeaders(request.Header),
-				Body:      body,
-			})
-		}
-		return request, nil
-	})
+	response, wireID, err := p.doStreamPost(ctx, streamCtx, timedOut, api, endpoint, body)
 	if err != nil {
-		if timeout := p.checkContextOrTimeout(ctx, streamCtx, timedOut, "LLM request timed out after "); timeout != nil {
-			return nil, timeout
-		}
 		return nil, err
 	}
 	wireStatus = response.StatusCode
@@ -438,9 +349,6 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 	}
 
 	state.argumentBuffers.flush(state.calls)
-	if wireID > 0 && len(state.calls) > 0 && p.OnWireRawToolCalls != nil {
-		p.OnWireRawToolCalls(wireID, orderedToolCalls(state.calls))
-	}
 	if err := validateProviderCalls(state.calls); err != nil {
 		return result, err
 	}

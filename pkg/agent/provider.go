@@ -38,16 +38,15 @@ type OpenAICompatibleProvider struct {
 	ContextLimitChecked        bool
 	ContextLimitMu             sync.RWMutex
 
-	thinkingMu         sync.Mutex
-	probeMu            sync.Mutex
-	tokenCounterMu     sync.Mutex
-	tokenCounter       *requestTokenCounter
-	contextBudgetMu    sync.RWMutex
-	contextBudget      *ContextBudget
-	ChunkDropObserver  ChunkDropObserver
-	OnWireRequest      func(WireExchange) int
-	OnWireRawToolCalls func(id int, calls []db.ToolCall)
-	OnWireResponse     func(id int, statusCode int, duration time.Duration, err error, errorBody string, msg *db.Message)
+	thinkingMu        sync.Mutex
+	probeMu           sync.Mutex
+	tokenCounterMu    sync.Mutex
+	tokenCounter      *requestTokenCounter
+	contextBudgetMu   sync.RWMutex
+	contextBudget     *ContextBudget
+	ChunkDropObserver ChunkDropObserver
+	OnWireRequest     func(WireExchange) int
+	OnWireResponse    func(id int, statusCode int, duration time.Duration, err error, errorBody string, msg *db.Message)
 	// PostFinishGrace bounds how long a stream waits for trailing usage chunks
 	// or [DONE] after finish_reason has already arrived. Defaults to 5s.
 	PostFinishGrace time.Duration
@@ -250,6 +249,83 @@ func (p *OpenAICompatibleProvider) streamTimeouts(hasTools bool) (time.Duration,
 	return timeoutDuration, activeIdleTimeout
 }
 
+func (p *OpenAICompatibleProvider) finishWireResponse(wireID, wireStatus int, started time.Time, err error, msg *db.Message) {
+	if wireID <= 0 || p.OnWireResponse == nil {
+		return
+	}
+	status, errBody := wireStatus, ""
+	if status == 0 && err != nil {
+		var statusErr *transporthttp.StatusError
+		if errors.As(err, &statusErr) {
+			status = statusErr.Code
+			errBody = statusErr.Body
+		}
+	}
+	p.OnWireResponse(wireID, status, time.Since(started), err, errBody, msg)
+}
+
+func (p *OpenAICompatibleProvider) doStreamPost(
+	ctx, streamCtx context.Context,
+	timedOut *atomic.Bool,
+	api, endpoint string,
+	body []byte,
+) (*http.Response, int, error) {
+	resilient := transporthttp.NewResilientClient(transporthttp.RetryConfig{
+		MaxRetries: 3,
+		BaseDelay:  time.Second,
+		Client:     p.HTTPClient,
+		BeforeAttempt: func(int) error {
+			if err := p.checkContextOrTimeout(ctx, streamCtx, timedOut, "LLM request timed out after "); err != nil {
+				return err
+			}
+			if err := run.RecordRequestAttempt(ctx); err != nil {
+				return err
+			}
+			if counter, _ := ctx.Value(contextKeyHTTPAttempts).(*atomic.Int64); counter != nil {
+				counter.Add(1)
+			}
+			return nil
+		},
+		DescribeError: func(err error) error {
+			return fmt.Errorf("HTTP request failed: %w. Check your endpoint (%s)", err, transporthttp.RedactURL(p.Config.Endpoint))
+		},
+	})
+
+	wireID := 0
+	resp, err := resilient.DoWithRetry(streamCtx, func() (*http.Request, error) {
+		req, err := http.NewRequestWithContext(streamCtx, "POST", endpoint, bytes.NewReader(body))
+		if err != nil {
+			return nil, fmt.Errorf("failed to create HTTP request: %w", err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Accept", "text/event-stream")
+		req.Header.Set("loop", buildinfo.Version)
+		if profile, ok := p.Config.Providers[p.Config.ActiveProvider]; ok {
+			transporthttp.ApplyProviderHeaders(req.Header, profile.Headers)
+		}
+		transporthttp.ApplyProviderAuthHeaders(req.Header, api, p.requestKey(streamCtx))
+		if wireID == 0 && p.OnWireRequest != nil {
+			wireID = p.OnWireRequest(WireExchange{
+				Timestamp: time.Now(),
+				API:       api,
+				Model:     p.Config.Model,
+				Method:    "POST",
+				URL:       transporthttp.RedactURL(endpoint),
+				Headers:   redactWireHeaders(req.Header),
+				Body:      body,
+			})
+		}
+		return req, nil
+	})
+	if err != nil {
+		if ctxErr := p.checkContextOrTimeout(ctx, streamCtx, timedOut, "LLM request timed out after "); ctxErr != nil {
+			return nil, wireID, ctxErr
+		}
+		return nil, wireID, err
+	}
+	return resp, wireID, nil
+}
+
 func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	ctx context.Context,
 	messages []db.Message,
@@ -313,90 +389,28 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	}
 
 	requestStarted := time.Now()
-	var wireID int
-	var wireStatus int
-	var wireErrBody string
-	defer func() {
-		if wireID > 0 && p.OnWireResponse != nil {
-			status, errBody := wireStatus, wireErrBody
-			if status == 0 && runErr != nil {
-				var statusErr *transporthttp.StatusError
-				if errors.As(runErr, &statusErr) {
-					status = statusErr.Code
-					errBody = statusErr.Body
-				}
-			}
-			p.OnWireResponse(wireID, status, time.Since(requestStarted), runErr, errBody, result)
-		}
-	}()
-	timeoutDuration, activeIdleTimeout := p.streamTimeouts(len(tools) > 0)
+	wireID, wireStatus := 0, 0
+	defer func() { p.finishWireResponse(wireID, wireStatus, requestStarted, runErr, result) }()
 
+	timeoutDuration, activeIdleTimeout := p.streamTimeouts(len(tools) > 0)
 	streamCtx, kickTimer, markStreamActive, timedOut, stopWatchdog := startStreamWatchdogWithActiveIdle(ctx, timeoutDuration, activeIdleTimeout)
 	defer stopWatchdog()
 
 	url := completionURL(p.Config.Endpoint)
-
 	if !p.ThinkingProbeChecked() {
 		p.ProbeServerCapabilities(streamCtx)
 		kickTimer()
 	}
 
-	request, _, jsonData, err := p.prepareChatCompletionRequestContext(streamCtx, messages, tools)
+	var jsonData []byte
+	var err error
+	jsonData, estimatedInput, err = p.prepareChatCompletionRequestContext(streamCtx, messages, tools)
 	if err != nil {
 		return nil, err
 	}
-	estimatedInput = requestTokensFor(request.Messages, p.PreserveReasoningEnabled()) + EstimateToolSchemaTokens(request.Tools)
 
-	resilient := transporthttp.NewResilientClient(transporthttp.RetryConfig{
-		MaxRetries: 3,
-		BaseDelay:  time.Second,
-		Client:     p.HTTPClient,
-		BeforeAttempt: func(int) error {
-			if err := p.checkContextOrTimeout(ctx, streamCtx, timedOut, "LLM request timed out after "); err != nil {
-				return err
-			}
-			if err := run.RecordRequestAttempt(ctx); err != nil {
-				return err
-			}
-			if counter, _ := ctx.Value(contextKeyHTTPAttempts).(*atomic.Int64); counter != nil {
-				counter.Add(1)
-			}
-			return nil
-		},
-		DescribeError: func(err error) error {
-			return fmt.Errorf("HTTP request failed: %w. Check your endpoint (%s)", err, transporthttp.RedactURL(p.Config.Endpoint))
-		},
-	})
-
-	resp, err := resilient.DoWithRetry(streamCtx, func() (*http.Request, error) {
-		req, err := http.NewRequestWithContext(streamCtx, "POST", url, bytes.NewBuffer(jsonData))
-		if err != nil {
-			return nil, fmt.Errorf("failed to create HTTP request: %w", err)
-		}
-		req.Header.Set("Content-Type", "application/json")
-		req.Header.Set("Accept", "text/event-stream")
-		req.Header.Set("loop", buildinfo.Version)
-		if profile, ok := p.Config.Providers[p.Config.ActiveProvider]; ok {
-			transporthttp.ApplyProviderHeaders(req.Header, profile.Headers)
-		}
-		transporthttp.ApplyProviderAuthHeaders(req.Header, "chat-completions", p.requestKey(streamCtx))
-		if wireID == 0 && p.OnWireRequest != nil {
-			wireID = p.OnWireRequest(WireExchange{
-				Timestamp: time.Now(),
-				API:       "chat-completions",
-				Model:     p.Config.Model,
-				Method:    "POST",
-				URL:       transporthttp.RedactURL(url),
-				Headers:   redactWireHeaders(req.Header),
-				Body:      jsonData,
-			})
-		}
-		return req, nil
-	})
+	resp, wireID, err := p.doStreamPost(ctx, streamCtx, timedOut, "chat-completions", url, jsonData)
 	if err != nil {
-		if ctxErr := p.checkContextOrTimeout(ctx, streamCtx, timedOut, "LLM request timed out after "); ctxErr != nil {
-			return nil, ctxErr
-		}
 		return nil, err
 	}
 	wireStatus = resp.StatusCode
@@ -631,9 +645,6 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	assistantMsg := buildMessage()
 	if len(toolCallsMap) > 0 {
 		argumentBuffers.flush(toolCallsMap)
-		if wireID > 0 && p.OnWireRawToolCalls != nil {
-			p.OnWireRawToolCalls(wireID, orderedToolCalls(toolCallsMap))
-		}
 		if err := validateProviderCalls(toolCallsMap); err != nil {
 			return assistantMsg, err
 		}

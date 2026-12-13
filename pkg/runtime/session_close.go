@@ -72,7 +72,6 @@ func (s *Session) finishClose() {
 		s.Agent.CancelLifetime()
 	}
 	_ = s.Wait(context.Background())
-	s.eventHooks.Wait()
 	s.runMu.Lock()
 	// Storage contention must not keep processes alive or block exit forever.
 	disposeErr := s.Agent.Dispose(context.Background())

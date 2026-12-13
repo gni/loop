@@ -106,83 +106,36 @@ func buildCallKey(toolName, arguments string) string {
 	return fmt.Sprintf("%s:%x", toolName, sha256.Sum256([]byte(canonical)))
 }
 
-func (g *TurnExecutionGuard) GetAdvisoryReminder(toolName, arguments string) string {
-	if g == nil {
-		return ""
-	}
-	key := buildCallKey(toolName, arguments)
-	streak := g.outcomes[key].repeats
-	if key == g.lastCallKey {
-		streak = max(g.callStreak, streak)
-	}
-
-	thresholds := g.reminderThresholds
-	if len(thresholds) == 0 {
-		thresholds = []int{3, 5}
-	}
-
-	outcome := g.outcomes[key]
-	if toolName == "task_state" && !outcome.failed && (streak == thresholds[0] || (len(thresholds) > 1 && streak == thresholds[1])) {
-		return "Request progress is unchanged. Continue the work or give the final result instead of repeating this assessment."
-	}
-	if outcome.noProgress && (outcome.repeats == thresholds[0] || (len(thresholds) > 1 && outcome.repeats == thresholds[1])) {
-		return "This action has repeatedly left the file unchanged. Reuse the current contents or revise the requested change before trying again."
-	}
-	if isStatusPollingTool(toolName) && (outcome.repeats == thresholds[0] || (len(thresholds) > 1 && outcome.repeats == thresholds[1])) {
-		return "The background status has not changed. Allow the task time to run, or work on another independent step before polling again."
-	}
-	if (outcome.failed || tool.PolicyForName(toolName, arguments).ReadOnly) && (outcome.repeats == thresholds[0] || (len(thresholds) > 1 && outcome.repeats == thresholds[1])) {
-		if outcome.failed {
-			return fmt.Sprintf("The same failure has occurred %d times. Use the diagnostic to correct its cause before another attempt; alternating other tools does not resolve this failure.", outcome.repeats)
-		}
-		return fmt.Sprintf("This inspection has returned unchanged evidence %d times. Reuse it; change the search query or read offset only when you need new information.", outcome.repeats)
-	}
-	if len(thresholds) > 0 && streak == thresholds[0] {
-		return RuntimeMessage("reminder_first", "Advisory Reminder: You are repeating the exact same tool call with identical arguments. Carefully analyze the previous result before calling again: if the task is not complete, try a different approach, different search query, or different arguments instead of repeating the call.")
-	}
-	if len(thresholds) > 1 && streak == thresholds[1] {
-		preview := arguments
-		if len(preview) > 300 {
-			preview = filetool.UTF8SafePrefix(preview, 300) + "..."
-		}
-		return RuntimeMessagef("warning_second", "Advisory Loop Warning: Repeated tool call detected:\n- tool: %s\n- consecutive_calls: %d\n- arguments: %s\nThe repeated calls are not making progress. Do not repeat this exact call again. Inspect the latest result and choose a different action, adjust your arguments, or proceed to completion.", toolName, streak, preview)
-	}
-	return ""
-}
-
 func (g *TurnExecutionGuard) CheckPreExecution(toolName, arguments string) (guardErr error) {
 	defer func() {
 		if guardErr != nil {
 			guardErr = &RepetitionError{Cause: guardErr}
 		}
 	}()
-	if g == nil {
+	if g == nil || isStatusPollingTool(toolName) {
 		return nil
 	}
 
-	if err := g.outcomeRejection(toolName, buildCallKey(toolName, arguments)); err != nil {
+	callKey := buildCallKey(toolName, arguments)
+	if err := g.outcomeRejection(toolName, callKey); err != nil {
 		return err
-	}
-	if isStatusPollingTool(toolName) {
-		return nil
 	}
 
 	if toolName == "bash" {
 		cmd, dir := extractBashRequest(arguments)
 		if cmd != "" && bashFailureKey(cmd, dir) == g.lastFailedKey && g.failureStreak >= g.maxConsecutiveFailures {
-			return fmt.Errorf(RuntimeMessage("loop_failing_command", "loop detected: command '%s' has failed %d times in a row. Stop repeating this failing command; address the error or adjust arguments before retrying"), cmd, g.failureStreak)
+			return fmt.Errorf("loop detected: command '%s' has failed %d times in a row. Stop repeating this failing command; address the error or adjust arguments before retrying", cmd, g.failureStreak)
 		}
 	}
 
 	if toolName == "read" {
 		if target := g.ExtractTargetFile(toolName, arguments); target != "" && target == g.lastTarget && g.targetStreak >= g.maxConsecutiveReads && readWindowSeen(target, arguments, g.readWindows) {
-			return fmt.Errorf(RuntimeMessage("loop_repeated_target", "loop detected: target '%s' has already been inspected %d times in a row and its contents are already in context above. Inspect the existing output or proceed with your next action"), target, g.targetStreak)
+			return fmt.Errorf("loop detected: target '%s' has already been inspected %d times in a row and its contents are already in context above. Inspect the existing output or proceed with your next action", target, g.targetStreak)
 		}
 	}
 
-	callKey := buildCallKey(toolName, arguments)
 	if callKey == g.lastCallKey && g.callStreak >= g.maxConsecutiveCalls {
-		return fmt.Errorf(RuntimeMessage("loop_identical_call", "loop detected: identical tool call repeated %d times in a row. Stop repeating the same call and choose a different action"), g.callStreak)
+		return fmt.Errorf("loop detected: identical tool call repeated %d times in a row. Stop repeating the same call and choose a different action", g.callStreak)
 	}
 
 	return nil

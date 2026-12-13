@@ -18,15 +18,14 @@ import (
 )
 
 const (
-	maxVaultBytes       = 1 << 20 // 1 MiB
-	vaultWrapHKDFInfo   = "loop-pqc-v1:vault-key-wrap"
-	maxFailedTOTPBefore = 5
+	maxVaultBytes     = 1 << 20 // 1 MiB
+	vaultWrapHKDFInfo = "loop-pqc-v1:vault-key-wrap"
 )
 
 // ErrVaultLocked indicates that an encrypted PQC payload cannot be opened until the vault is unlocked.
 var ErrVaultLocked = errors.New("PQC vault is locked; unlock with --pqc")
 
-// Vault manages a persistent hybrid PQC keystore, TOTP authenticator gate, and in-memory key lifecycle.
+// Vault manages a persistent hybrid PQC keystore and in-memory key lifecycle.
 type Vault struct {
 	mu               sync.Mutex
 	dir              string
@@ -34,7 +33,6 @@ type Vault struct {
 	file             VaultFile
 	manifestVerified bool
 	identity         *Identity
-	nowFn            func() time.Time
 }
 
 // VaultPath returns the canonical pqc.vault.json path inside configDir.
@@ -49,20 +47,6 @@ func VaultExists(configDir string) bool {
 	}
 	_, err := os.Stat(VaultPath(configDir))
 	return err == nil
-}
-
-func (v *Vault) now() time.Time {
-	if v != nil && v.nowFn != nil {
-		return v.nowFn()
-	}
-	return time.Now()
-}
-
-// SetClockForTesting overrides time source on a vault instance.
-func (v *Vault) SetClock(fn func() time.Time) {
-	v.mu.Lock()
-	v.nowFn = fn
-	v.mu.Unlock()
 }
 
 func vaultWrapAAD(vf *VaultFile) []byte {
@@ -258,30 +242,25 @@ func (v *Vault) persistLocked() error {
 	return writePrivateAtomic(v.path, data)
 }
 
-// InitVault creates a new hybrid PQC vault in configDir and returns it unlocked
-// alongside one-time authenticator app enrollment details.
-func InitVault(configDir string, opts InitOptions) (*Vault, *EnrollmentResult, error) {
+// InitVault creates a new hybrid PQC vault in configDir and returns it unlocked.
+func InitVault(configDir string, opts InitOptions) (*Vault, error) {
 	if strings.TrimSpace(configDir) == "" {
-		return nil, nil, fmt.Errorf("config directory is required")
+		return nil, fmt.Errorf("config directory is required")
 	}
 	if err := ValidatePassphrase(opts.Passphrase); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	suite, err := ParseSuite(string(opts.Suite))
 	if err != nil {
-		return nil, nil, err
-	}
-	algo, err := ParseTOTPAlgorithm(string(opts.TOTPAlgorithm))
-	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	kdf, err := NewKDFParams(opts.Argon2Time, opts.Argon2MemoryKB, opts.Argon2Threads)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	id, err := GenerateIdentity(suite)
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	vf := VaultFile{
@@ -295,68 +274,13 @@ func InitVault(configDir string, opts InitOptions) (*Vault, *EnrollmentResult, e
 	wrapped, err := wrapPrivateMaterial(id, opts.Passphrase, kdf, &vf)
 	if err != nil {
 		id.Destroy()
-		return nil, nil, err
+		return nil, err
 	}
 	vf.WrappedKeys = wrapped
 
-	enroll := &EnrollmentResult{
-		VaultPath:   VaultPath(configDir),
-		Suite:       suite,
-		KeyID:       id.KeyID,
-		TOTPEnabled: opts.EnableTOTP,
-	}
-
-	if opts.EnableTOTP {
-		issuer := strings.TrimSpace(opts.TOTPIssuer)
-		if issuer == "" {
-			issuer = "loop"
-		}
-		account := strings.TrimSpace(opts.TOTPAccount)
-		if account == "" {
-			account = "pqc-vault"
-		}
-		rawSecret, b32Secret, err := GenerateTOTPSecret()
-		if err != nil {
-			id.Destroy()
-			return nil, nil, err
-		}
-		sealedSecret, err := Seal(id, "totp-secret", rawSecret)
-		ZeroBytes(rawSecret)
-		if err != nil {
-			id.Destroy()
-			return nil, nil, err
-		}
-		codes, hashes, err := GenerateRecoveryCodes(DefaultRecoveryCodeCount)
-		if err != nil {
-			id.Destroy()
-			return nil, nil, err
-		}
-		uri := BuildOTPAuthURI(issuer, account, b32Secret, algo, DefaultTOTPDigits, DefaultTOTPPeriod)
-		qr, err := EncodeQR(uri)
-		if err != nil {
-			id.Destroy()
-			return nil, nil, err
-		}
-
-		vf.TOTP = TOTPState{
-			Enabled:        true,
-			Issuer:         issuer,
-			Account:        account,
-			Algorithm:      algo,
-			Digits:         DefaultTOTPDigits,
-			Period:         DefaultTOTPPeriod,
-			SealedSecret:   sealedSecret,
-			RecoveryHashes: hashes,
-		}
-		enroll.OTPAuthURI = uri
-		enroll.SecretBase32 = b32Secret
-		enroll.QRText = qr.RenderTerminal(true)
-		enroll.RecoveryCodes = codes
-	}
-
 	if err := signVaultManifest(id, &vf); err != nil {
 		id.Destroy()
-		return nil, nil, err
+		return nil, err
 	}
 
 	absDir, err := filepath.Abs(configDir)
@@ -372,9 +296,9 @@ func InitVault(configDir string, opts InitOptions) (*Vault, *EnrollmentResult, e
 	}
 	if err := v.persistLocked(); err != nil {
 		id.Destroy()
-		return nil, nil, err
+		return nil, err
 	}
-	return v, enroll, nil
+	return v, nil
 }
 
 // OpenVault loads pqc.vault.json and immediately verifies its hybrid Ed25519 + ML-DSA
@@ -410,92 +334,18 @@ func OpenVault(configDir string) (*Vault, error) {
 	}, nil
 }
 
-// Unlock authenticates passphrase + TOTP (or one-time recovery code) and loads
-// the hybrid PQC identity into RAM.
-func (v *Vault) Unlock(passphrase, totpOrRecovery string) error {
+// Unlock unwraps the hybrid PQC identity using passphrase and loads it into RAM.
+func (v *Vault) Unlock(passphrase string) error {
 	if v == nil {
 		return fmt.Errorf("vault is nil")
 	}
 	v.mu.Lock()
 	defer v.mu.Unlock()
 
-	if v.file.TOTP.LockedUntil != "" {
-		if until, err := time.Parse(time.RFC3339, v.file.TOTP.LockedUntil); err == nil && v.now().Before(until) {
-			wait := until.Sub(v.now()).Round(time.Second)
-			return fmt.Errorf("vault temporarily locked after repeated failed attempts; retry in %v", wait)
-		}
-	}
-
 	id, err := unwrapPrivateMaterial(passphrase, &v.file)
 	if err != nil {
 		return fmt.Errorf("unlock PQC vault: %w", err)
 	}
-
-	if v.file.TOTP.Enabled {
-		if strings.TrimSpace(totpOrRecovery) == "" {
-			id.Destroy()
-			return fmt.Errorf("authenticator app TOTP code (or recovery code) is required")
-		}
-		if v.file.TOTP.SealedSecret == nil {
-			id.Destroy()
-			return fmt.Errorf("vault TOTP secret is missing")
-		}
-		secret, openErr := Open(id, "totp-secret", v.file.TOTP.SealedSecret)
-		if openErr != nil {
-			id.Destroy()
-			return fmt.Errorf("unseal TOTP secret: %w", openErr)
-		}
-		step, ok, verifyErr := VerifyTOTP(
-			secret,
-			totpOrRecovery,
-			v.now(),
-			v.file.TOTP.Algorithm,
-			v.file.TOTP.Digits,
-			v.file.TOTP.Period,
-			v.file.TOTP.LastAcceptedStep,
-		)
-		ZeroBytes(secret)
-		if verifyErr != nil {
-			id.Destroy()
-			return verifyErr
-		}
-
-		usedRecovery := false
-		if !ok {
-			if remaining, recOK := ConsumeRecoveryCode(v.file.TOTP.RecoveryHashes, totpOrRecovery); recOK {
-				v.file.TOTP.RecoveryHashes = remaining
-				usedRecovery = true
-				ok = true
-			}
-		}
-		if !ok {
-			v.file.TOTP.FailedAttempts++
-			if v.file.TOTP.FailedAttempts >= maxFailedTOTPBefore {
-				shift := min(v.file.TOTP.FailedAttempts-maxFailedTOTPBefore, 5)
-				backoff := (30 * time.Second) << uint(shift)
-				v.file.TOTP.LockedUntil = v.now().UTC().Add(backoff).Format(time.RFC3339)
-			}
-			_ = signVaultManifest(id, &v.file)
-			_ = v.persistLocked()
-			id.Destroy()
-			return fmt.Errorf("invalid authenticator TOTP or recovery code")
-		}
-
-		if !usedRecovery {
-			v.file.TOTP.LastAcceptedStep = step
-		}
-		v.file.TOTP.FailedAttempts = 0
-		v.file.TOTP.LockedUntil = ""
-		if err := signVaultManifest(id, &v.file); err != nil {
-			id.Destroy()
-			return err
-		}
-		if err := v.persistLocked(); err != nil {
-			id.Destroy()
-			return err
-		}
-	}
-
 	if v.identity != nil {
 		v.identity.Destroy()
 	}
@@ -546,156 +396,20 @@ func (v *Vault) Status() VaultStatus {
 	v.mu.Lock()
 	defer v.mu.Unlock()
 	return VaultStatus{
-		Exists:            true,
-		VaultPath:         v.path,
-		Suite:             v.file.Suite,
-		KeyID:             v.file.KeyID,
-		ManifestVerified:  v.manifestVerified,
-		Unlocked:          v.identity != nil && !v.identity.destroyed,
-		TOTPEnabled:       v.file.TOTP.Enabled,
-		TOTPAlgorithm:     v.file.TOTP.Algorithm,
-		RecoveryRemaining: len(v.file.TOTP.RecoveryHashes),
-		KDFSummary:        fmt.Sprintf("argon2id (t=%d, m=%dMiB, p=%d)", v.file.KDF.Time, v.file.KDF.MemoryKiB/1024, v.file.KDF.Threads),
-		CreatedAt:         v.file.CreatedAt,
-		RotatedAt:         v.file.RotatedAt,
+		Exists:           true,
+		VaultPath:        v.path,
+		Suite:            v.file.Suite,
+		KeyID:            v.file.KeyID,
+		ManifestVerified: v.manifestVerified,
+		Unlocked:         v.identity != nil && !v.identity.destroyed,
+		KDFSummary:       fmt.Sprintf("argon2id (t=%d, m=%dMiB, p=%d)", v.file.KDF.Time, v.file.KDF.MemoryKiB/1024, v.file.KDF.Threads),
+		CreatedAt:        v.file.CreatedAt,
+		RotatedAt:        v.file.RotatedAt,
 	}
 }
 
-// VerifyLiveTOTP verifies a 6-digit authenticator code against the unlocked vault.
-func (v *Vault) VerifyLiveTOTP(code string) error {
-	if v == nil {
-		return fmt.Errorf("vault is nil")
-	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if v.identity == nil || v.identity.destroyed {
-		return ErrVaultLocked
-	}
-	if !v.file.TOTP.Enabled || v.file.TOTP.SealedSecret == nil {
-		return fmt.Errorf("TOTP authenticator is not enabled on this vault")
-	}
-	secret, err := Open(v.identity, "totp-secret", v.file.TOTP.SealedSecret)
-	if err != nil {
-		return err
-	}
-	defer ZeroBytes(secret)
-	step, ok, err := VerifyTOTP(secret, code, v.now(), v.file.TOTP.Algorithm, v.file.TOTP.Digits, v.file.TOTP.Period, v.file.TOTP.LastAcceptedStep)
-	if err != nil {
-		return err
-	}
-	if !ok {
-		return fmt.Errorf("invalid authenticator TOTP code")
-	}
-	v.file.TOTP.LastAcceptedStep = step
-	if err := signVaultManifest(v.identity, &v.file); err != nil {
-		return err
-	}
-	return v.persistLocked()
-}
-
-// ExportTOTPEnrollment reconstructs the otpauth URI and terminal QR from the unlocked vault.
-func (v *Vault) ExportTOTPEnrollment() (uri, b32, qrText string, err error) {
-	if v == nil {
-		return "", "", "", fmt.Errorf("vault is nil")
-	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if v.identity == nil || v.identity.destroyed {
-		return "", "", "", ErrVaultLocked
-	}
-	if !v.file.TOTP.Enabled || v.file.TOTP.SealedSecret == nil {
-		return "", "", "", fmt.Errorf("TOTP authenticator is not enabled on this vault")
-	}
-	secret, err := Open(v.identity, "totp-secret", v.file.TOTP.SealedSecret)
-	if err != nil {
-		return "", "", "", err
-	}
-	defer ZeroBytes(secret)
-	b32 = base32NoPad.EncodeToString(secret)
-	uri = BuildOTPAuthURI(v.file.TOTP.Issuer, v.file.TOTP.Account, b32, v.file.TOTP.Algorithm, v.file.TOTP.Digits, v.file.TOTP.Period)
-	qr, err := EncodeQR(uri)
-	if err != nil {
-		return "", "", "", err
-	}
-	return uri, b32, qr.RenderTerminal(true), nil
-}
-
-// ResetTOTP rotates the TOTP secret and generates fresh recovery codes on an unlocked vault.
-func (v *Vault) ResetTOTP(issuer, account string, algo TOTPAlgorithm) (*EnrollmentResult, error) {
-	if v == nil {
-		return nil, fmt.Errorf("vault is nil")
-	}
-	parsedAlgo, err := ParseTOTPAlgorithm(string(algo))
-	if err != nil {
-		return nil, err
-	}
-	v.mu.Lock()
-	defer v.mu.Unlock()
-	if v.identity == nil || v.identity.destroyed {
-		return nil, ErrVaultLocked
-	}
-	if strings.TrimSpace(issuer) == "" {
-		issuer = v.file.TOTP.Issuer
-	}
-	if strings.TrimSpace(issuer) == "" {
-		issuer = "loop"
-	}
-	if strings.TrimSpace(account) == "" {
-		account = v.file.TOTP.Account
-	}
-	if strings.TrimSpace(account) == "" {
-		account = "pqc-vault"
-	}
-
-	rawSecret, b32Secret, err := GenerateTOTPSecret()
-	if err != nil {
-		return nil, err
-	}
-	sealed, err := Seal(v.identity, "totp-secret", rawSecret)
-	ZeroBytes(rawSecret)
-	if err != nil {
-		return nil, err
-	}
-	codes, hashes, err := GenerateRecoveryCodes(DefaultRecoveryCodeCount)
-	if err != nil {
-		return nil, err
-	}
-	uri := BuildOTPAuthURI(issuer, account, b32Secret, parsedAlgo, DefaultTOTPDigits, DefaultTOTPPeriod)
-	qr, err := EncodeQR(uri)
-	if err != nil {
-		return nil, err
-	}
-
-	v.file.TOTP = TOTPState{
-		Enabled:        true,
-		Issuer:         issuer,
-		Account:        account,
-		Algorithm:      parsedAlgo,
-		Digits:         DefaultTOTPDigits,
-		Period:         DefaultTOTPPeriod,
-		SealedSecret:   sealed,
-		RecoveryHashes: hashes,
-	}
-	if err := signVaultManifest(v.identity, &v.file); err != nil {
-		return nil, err
-	}
-	if err := v.persistLocked(); err != nil {
-		return nil, err
-	}
-	return &EnrollmentResult{
-		VaultPath:     v.path,
-		Suite:         v.file.Suite,
-		KeyID:         v.file.KeyID,
-		TOTPEnabled:   true,
-		OTPAuthURI:    uri,
-		SecretBase32:  b32Secret,
-		QRText:        qr.RenderTerminal(true),
-		RecoveryCodes: codes,
-	}, nil
-}
-
-// RotateKeys generates a fresh hybrid PQC keypair, re-seals TOTP and any caller-supplied
-// sealed payloads via rewrap callback, and updates pqc.vault.json atomically.
+// RotateKeys generates a fresh hybrid PQC keypair, re-seals caller-supplied
+// sealed payloads via onRotate, and updates pqc.vault.json atomically.
 func (v *Vault) RotateKeys(newPassphrase string, newSuite Suite, onRotate func(oldID, newID *Identity) error) error {
 	if v == nil {
 		return fmt.Errorf("vault is nil")
@@ -728,24 +442,9 @@ func (v *Vault) RotateKeys(newPassphrase string, newSuite Suite, onRotate func(o
 	nextFile := v.file
 	nextFile.Suite = suite
 	nextFile.KeyID = newID.KeyID
-	nextFile.RotatedAt = v.now().UTC().Format(time.RFC3339)
+	nextFile.RotatedAt = time.Now().UTC().Format(time.RFC3339)
 	nextFile.KDF = kdf
 	nextFile.PublicKeys = newID.PublicBundle()
-
-	if nextFile.TOTP.Enabled && nextFile.TOTP.SealedSecret != nil {
-		rawSecret, openErr := Open(oldID, "totp-secret", nextFile.TOTP.SealedSecret)
-		if openErr != nil {
-			newID.Destroy()
-			return fmt.Errorf("unseal TOTP secret during rotation: %w", openErr)
-		}
-		resealed, sealErr := Seal(newID, "totp-secret", rawSecret)
-		ZeroBytes(rawSecret)
-		if sealErr != nil {
-			newID.Destroy()
-			return fmt.Errorf("re-seal TOTP secret during rotation: %w", sealErr)
-		}
-		nextFile.TOTP.SealedSecret = resealed
-	}
 
 	wrapped, err := wrapPrivateMaterial(newID, newPassphrase, kdf, &nextFile)
 	if err != nil {

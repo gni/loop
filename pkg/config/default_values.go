@@ -1,9 +1,10 @@
 package config
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"loop/pkg/domain/limits"
 )
@@ -45,8 +46,6 @@ func DefaultConfig() *Config {
 
 	return &Config{
 		UIConfig: UIConfig{
-			Logo:               true,
-			LogoBrightness:     55,
 			PromptMaxLines:     8,
 			ShowThinking:       false,
 			MarkdownRender:     true,
@@ -75,25 +74,19 @@ func DefaultConfig() *Config {
 			Model:               model,
 			Temperature:         0.2,
 			FrequencyPenalty:    .2,
-			SystemInstruction:   DefaultSystemInstruction,
 			ReasoningEffort:     "off",
 			Providers:           make(map[string]ProviderConfig),
 			MaxCompletionTokens: defaultMaxCompletionTokens,
-			CompactPrompt:       true,
 			Timeout:             120,
 		},
 		ContextConfig: ContextConfig{
 			MaxReasoningSteps:    defaultMaxReasoningSteps,
 			AdaptiveSteps:        true,
-			SubagentTimeout:      300,
-			SubagentTokenBudget:  32768,
 			ContextWindowLimit:   defaultContextWindowLimit,
 			AutoAdaptContext:     true,
 			HistoryCompression:   "safe",
 			MinContextWindow:     defaultMinContextWindow,
 			CompressionThreshold: 0.85,
-			RecapInterval:        5,
-			Recap:                false,
 		},
 		SafetyConfig: SafetyConfig{
 			DirectCommands:           false,
@@ -131,17 +124,14 @@ func (cfg *Config) defaultProviderProfile(name string) ProviderConfig {
 }
 
 func (cfg *Config) applyDefaults() {
-	if cfg.LogoBrightness <= 0 {
-		cfg.LogoBrightness = 55
-	}
-	if cfg.LogoBrightness > 100 {
-		cfg.LogoBrightness = 100
-	}
 	if cfg.PromptMaxLines <= 0 {
 		cfg.PromptMaxLines = 8
 	}
-	if len(cfg.SystemInstruction) > 5000 && strings.Contains(cfg.SystemInstruction, "Principal Software Architect") {
-		cfg.SystemInstruction = DefaultSystemInstruction
+	// Older releases persisted the built-in prompt on first launch. Match
+	// the exact default from 95bf0da87393 so edited copies remain overrides.
+	const previousDefault = "fa81aa8ed55fa144e905eb0261a58598583fc0c541e85b1f48300381f082bc09"
+	if cfg.SystemInstruction != "" && fmt.Sprintf("%x", sha256.Sum256([]byte(cfg.SystemInstruction))) == previousDefault {
+		cfg.SystemInstruction = ""
 	}
 	if cfg.APIKey == "" {
 		if os.Getenv("OPENAI_API_KEY") != "" {
@@ -160,12 +150,6 @@ func (cfg *Config) applyDefaults() {
 	if cfg.MaxReasoningSteps == 0 {
 		cfg.MaxReasoningSteps = defaultMaxReasoningSteps
 	}
-	if cfg.SubagentTimeout == 0 {
-		cfg.SubagentTimeout = 300
-	}
-	if cfg.SubagentTokenBudget == 0 {
-		cfg.SubagentTokenBudget = 32768
-	}
 	if cfg.ContextWindowLimit == 0 {
 		cfg.ContextWindowLimit = defaultContextWindowLimit
 	}
@@ -180,9 +164,6 @@ func (cfg *Config) applyDefaults() {
 	}
 	if cfg.MaxPasteLines <= 0 {
 		cfg.MaxPasteLines = 80
-	}
-	if cfg.RecapInterval == 0 {
-		cfg.RecapInterval = 5
 	}
 	if cfg.MaxPasteChars <= 0 {
 		cfg.MaxPasteChars = 8000

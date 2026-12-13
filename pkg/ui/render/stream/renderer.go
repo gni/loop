@@ -40,8 +40,6 @@ type StreamRenderer struct {
 	reasoningLineCount        int
 	reasoningSummaryLines     int
 	pendingThoughtTextGap     bool
-	prompt                    string
-	echoFilter                *agent.PromptEchoFilter
 
 	lastEndedWithNewline bool
 	markdownEnabled      bool
@@ -234,24 +232,13 @@ func (sr *StreamRenderer) InvalidateTrackedRows() {
 func (sr *StreamRenderer) SafeToReplay() bool {
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
-	return sr.parser == nil || sr.parser.ActiveToolName == "" || sr.parser.ActiveToolName == "task_state"
+	return sr.parser == nil || sr.parser.ActiveToolName == ""
 }
 
 func (sr *StreamRenderer) HasOutput() bool {
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
 	return sr.hasWrittenText || sr.hasWrittenThoughts
-}
-
-func (sr *StreamRenderer) SetPrompt(prompt string) {
-	sr.mu.Lock()
-	defer sr.mu.Unlock()
-	sr.prompt = strings.TrimSpace(prompt)
-	if sr.prompt != "" {
-		sr.echoFilter = agent.NewPromptEchoFilter(sr.prompt)
-	} else {
-		sr.echoFilter = nil
-	}
 }
 
 func (sr *StreamRenderer) Write(chunk string) {
@@ -345,11 +332,6 @@ func (sr *StreamRenderer) flushLocked() {
 }
 
 func (sr *StreamRenderer) flushActiveToolLocked() {
-	if sr.parser != nil && sr.parser.ActiveToolName == "task_state" {
-		sr.parser.ActiveToolName = ""
-		sr.parser.ActiveToolIndex = -1
-		return
-	}
 	if sr.parser != nil && sr.parser.ActiveToolName != "" {
 		sr.parser.FlushPending(sr.w, sr.theme)
 		if !sr.parser.TitlePrinted && sr.parser.CanPrintTitle() {

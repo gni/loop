@@ -18,13 +18,12 @@ import (
 
 const nonFileToolMaxBytes = 8192
 
-func sanitizeRequestMessages(inputMsgs []db.Message) ([]db.Message, int) {
-	return sanitizeRequestMessagesWithOptions(inputMsgs, false)
-}
-
-func sanitizeRequestMessagesWithOptions(inputMsgs []db.Message, preserveReasoning bool) ([]db.Message, int) {
-	validMessages := make([]db.Message, 0, len(inputMsgs))
-	totalChars := 0
+// appendRequestMessages filters and normalizes history for the provider. A
+// caller with a private copy can pass inputMsgs[:0] to filter it in place.
+func appendRequestMessages(dst, inputMsgs []db.Message, preserveReasoning bool) []db.Message {
+	if dst == nil {
+		dst = make([]db.Message, 0, len(inputMsgs))
+	}
 
 	for _, msg := range inputMsgs {
 		if strings.HasPrefix(msg.Content, "[user manually executed slash command:") {
@@ -32,7 +31,7 @@ func sanitizeRequestMessagesWithOptions(inputMsgs []db.Message, preserveReasonin
 		}
 		switch msg.Role {
 		case "system":
-			if len(validMessages) > 0 {
+			if len(dst) > 0 {
 				// Normalize mid-history system messages (e.g. compaction summaries)
 				// to user context turns so strict OpenAI-compatible proxies and chat templates
 				// (e.g. vLLM, llama.cpp, ChatML) don't reject them or break KV caching.
@@ -89,11 +88,10 @@ func sanitizeRequestMessagesWithOptions(inputMsgs []db.Message, preserveReasonin
 			}
 		}
 
-		validMessages = append(validMessages, msg)
-		totalChars += messageWireChars(msg, preserveReasoning)
+		dst = append(dst, msg)
 	}
 
-	return validMessages, totalChars
+	return dst
 }
 
 // trimMessagesToTokenBudget evicts old conversation units while preserving
@@ -124,33 +122,42 @@ func (p *OpenAICompatibleProvider) chatCapabilities() config.ChatCapabilities {
 	return caps
 }
 
-func (p *OpenAICompatibleProvider) prepareChatCompletionRequestContext(ctx context.Context, messages []db.Message, tools []tool.Tool) (ChatCompletionRequest, []db.Message, []byte, error) {
-	preserveReasoning := p.PreserveReasoningEnabled()
-	validMessages, _ := sanitizeRequestMessagesWithOptions(messages, preserveReasoning)
-
-	finalTools := prepareToolDefinitions(tools, p.Config != nil && p.Config.CompactPrompt)
+// Prepare the same history for every provider. Keep the original transcript
+// available for the optional compaction pass until the request fits.
+func (p *OpenAICompatibleProvider) prepareRequestMessages(ctx context.Context, messages []db.Message, tools []tool.Tool, preserveReasoning bool) ([]db.Message, ContextBudget, error) {
+	valid := appendRequestMessages(nil, messages, preserveReasoning)
 	var compactFallback func() []db.Message
 	if historyCompressionEnabled(p.Config) {
 		compactFallback = func() []db.Message {
-			compacted := CompactHistoricalToolOutputs(messages)
-			valid, _ := sanitizeRequestMessagesWithOptions(compacted, preserveReasoning)
-			return valid
+			return appendRequestMessages(nil, CompactHistoricalToolOutputs(messages), preserveReasoning)
 		}
 	}
-	cleanMessages, maxCompTokens, err := p.budgetRequestContextWithFallback(ctx, validMessages, finalTools, compactFallback)
+	return p.budgetRequestContextWithFallback(ctx, valid, tools, compactFallback)
+}
+
+func (p *OpenAICompatibleProvider) prepareChatCompletionRequestContext(ctx context.Context, messages []db.Message, tools []tool.Tool) ([]byte, int, error) {
+	preserveReasoning := p.PreserveReasoningEnabled()
+	finalTools := prepareToolDefinitions(tools)
+	cleanMessages, budget, err := p.prepareRequestMessages(ctx, messages, finalTools, preserveReasoning)
 	if err != nil {
-		return ChatCompletionRequest{}, nil, nil, err
+		return nil, 0, err
 	}
 
-	reqBody, err := p.chatCompletionRequest(cleanMessages, finalTools, maxCompTokens)
+	reqBody, err := p.chatCompletionRequest(cleanMessages, finalTools, budget.Output)
 	if err != nil {
-		return ChatCompletionRequest{}, nil, nil, err
+		return nil, 0, err
 	}
 	if p.Config != nil && p.Config.PromptCacheBreakpoints {
 		transportllm.ApplyPromptCacheBreakpoints(reqBody.Messages)
 	}
+	// Calibrate against the final message layout. Only coalescing adjacent
+	// user turns can change the estimate after budgeting.
+	estimated := budget.EstimatedInput
+	if len(reqBody.Messages) != len(cleanMessages) {
+		estimated = requestTokensFor(reqBody.Messages, preserveReasoning) + budget.Tools
+	}
 	jsonData, err := marshalChatCompletionRequestWithOptions(reqBody, preserveReasoning)
-	return reqBody, cleanMessages, jsonData, err
+	return jsonData, estimated, err
 }
 
 // normalizedReasoningEffort returns a canonical effort string ("off", "low",

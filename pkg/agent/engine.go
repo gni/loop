@@ -72,32 +72,7 @@ type EnginePolicy struct {
 	ToolBatch      *ToolBatch
 	SessionKey     string
 	DebugPrefix    string
-	ShowRecapLine  bool
 	ExecContext    func() tool.AgentContext
-}
-
-type TurnAwareness struct {
-	Turn          int
-	MaxTurns      int
-	RecapInterval int
-}
-
-func (ta *TurnAwareness) ShouldRecap() bool {
-	return ta != nil && ta.RecapInterval > 0 && ta.Turn > 0 && ta.Turn%ta.RecapInterval == 0
-}
-
-func (ta *TurnAwareness) Format(who string, promptTokens, totalCompletion, effectiveLimit int) string {
-	pct := 0.0
-	if effectiveLimit > 0 {
-		pct = float64(promptTokens) / float64(effectiveLimit) * 100.0
-	}
-	if ta.MaxTurns == 0 {
-		return fmt.Sprintf("[recap %s] turn %d | nostop | prompt ~%d tokens | completion total ~%d tokens | effective window %d (%.1f%% used)", who, ta.Turn, promptTokens, totalCompletion, effectiveLimit, pct)
-	}
-	next := ta.RecapInterval - (ta.Turn % ta.RecapInterval)
-
-	return RuntimeMessagef("recap_line", "[recap %s] turn %d/%d | prompt ~%d tokens | completion total ~%d tokens | effective window %d (%.1f%% used) | next recap in %d turn(s). Track your remaining budget before opening new work.",
-		who, ta.Turn, ta.MaxTurns, promptTokens, totalCompletion, effectiveLimit, pct, next)
 }
 
 type TurnEngine struct {
@@ -105,14 +80,12 @@ type TurnEngine struct {
 	config                     *config.Config
 	policy                     EnginePolicy
 	guard                      *TurnExecutionGuard
-	awareness                  *TurnAwareness
 	guided                     *GuidedController
 	consecutiveGuardRejections int
 	compactionNoOpAt           int
 	batchFailure               string
 	batchFailureHard           bool
 	batchDependencySkipped     bool
-	batchFailures              []batchFailureEntry
 }
 
 func NewTurnEngine(a *Agent, policy EnginePolicy) *TurnEngine {
@@ -124,8 +97,6 @@ func NewTurnEngine(a *Agent, policy EnginePolicy) *TurnEngine {
 	}
 	limit := a.GetLimits().ConsecutiveLimit
 	thresholds := []int{3, 5}
-	maxSteps := 30
-	interval := 5
 	guidedEnabled := policy.GuidedMode
 	if cfg != nil {
 		if cfg.RepeatGuardLimit > 0 {
@@ -134,13 +105,6 @@ func NewTurnEngine(a *Agent, policy EnginePolicy) *TurnEngine {
 		if len(cfg.RepeatReminderThresholds) > 0 {
 			thresholds = cfg.RepeatReminderThresholds
 		}
-		if cfg.MaxReasoningSteps > 0 {
-			maxSteps = cfg.MaxReasoningSteps
-		}
-		if cfg.Nostop.Enabled() && policy.AgentName == "" {
-			maxSteps = 0
-		}
-		interval = cfg.RecapInterval
 		if cfg.GuidedMode && policy.AgentName == "" {
 			guidedEnabled = true
 		}
@@ -162,12 +126,11 @@ func NewTurnEngine(a *Agent, policy EnginePolicy) *TurnEngine {
 	}
 
 	return &TurnEngine{
-		agent:     a,
-		config:    cfg,
-		policy:    policy,
-		guard:     guard,
-		awareness: &TurnAwareness{MaxTurns: maxSteps, RecapInterval: interval},
-		guided:    guidedCtrl,
+		agent:  a,
+		config: cfg,
+		policy: policy,
+		guard:  guard,
+		guided: guidedCtrl,
 	}
 }
 
@@ -186,27 +149,6 @@ func (e *TurnEngine) agentLabel() string {
 	return "agent"
 }
 
-func (e *TurnEngine) ShouldRecap() bool {
-	if e.config != nil && !e.config.Recap {
-		return false
-	}
-	return e.awareness.ShouldRecap()
-}
-
-func (e *TurnEngine) BeginTurn() { e.awareness.Turn++ }
-
-func (e *TurnEngine) MaybeRecap(sink HistorySink, promptTokens, totalCompletion, effectiveLimit int, w io.Writer, theme style.UITheme) string {
-	if !e.ShouldRecap() {
-		return ""
-	}
-	content := e.awareness.Format(e.agentLabel(), promptTokens, totalCompletion, effectiveLimit)
-	sink.Append(db.Message{Role: "user", ContextKind: "runtime", Content: content})
-	if e.policy.ShowRecapLine && e.agent != nil && e.agent.UI != nil {
-		fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render(content))
-	}
-	return content
-}
-
 func (e *TurnEngine) recordRejectedState(output string) {
 	if e.agent == nil {
 		return
@@ -220,7 +162,7 @@ func (e *TurnEngine) recordRejectedState(output string) {
 func (e *TurnEngine) checkBeforeHook(tc db.ToolCall) (string, error) {
 	if e.policy.RunHooks {
 		if allowed, reason := e.agent.runBeforeToolHook(tc); !allowed {
-			return RuntimeMessagef("hook_blocked", "Error: Tool execution blocked by before-hook: %s", reason), fmt.Errorf("blocked by hook")
+			return fmt.Sprintf("Error: Tool execution blocked by before-hook: %s", reason), fmt.Errorf("blocked by hook")
 		}
 	}
 	return "", nil
@@ -292,7 +234,7 @@ func (e *TurnEngine) parallelMutationTargets(tc db.ToolCall) ([]string, bool) {
 		if err != nil || safe == "" {
 			return nil, false
 		}
-		key := normalizeSnapshotPath(safe)
+		key := safe
 		if !seen[key] {
 			seen[key] = true
 			resolved = append(resolved, key)
@@ -301,41 +243,16 @@ func (e *TurnEngine) parallelMutationTargets(tc db.ToolCall) ([]string, bool) {
 	return resolved, len(resolved) > 0
 }
 
-func (e *TurnEngine) canRunStateUpdateInParallel(tc db.ToolCall) bool {
-	if !e.parallelExecutionAllowed() || e.needsInteractiveApproval(tc) {
-		return false
-	}
-	switch tool.NormalizeName(tc.Function.Name) {
-	case "todo", "task_state":
-		return true
-	default:
-		return false
-	}
-}
-
-func (e *TurnEngine) canRunSubagentInParallel(tc db.ToolCall) bool {
-	if !e.parallelExecutionAllowed() || e.needsInteractiveApproval(tc) {
-		return false
-	}
-	return strings.HasPrefix(tool.NormalizeName(tc.Function.Name), "subagent__")
-}
-
 // parallelBatchEnd returns the exclusive end index for a maximal contiguous
-// parallel batch starting at start. Read-only parallel tools, distinct subagent
-// calls, and at most one plan/state update (such as todo, which never touches
-// workspace files) batch together; disjoint-file edit/write calls batch
-// together without mixing file reads and file mutations or overlapping files.
+// parallel batch starting at start. Keep plan updates ordered. In fail-fast
+// mode only inspections can start before earlier calls finish.
 func (e *TurnEngine) parallelBatchEnd(calls []db.ToolCall, start int) int {
 	if start < 0 || start >= len(calls) || !e.parallelExecutionAllowed() {
 		return start + 1
 	}
-	if e.canRunToolInParallel(calls[start]) || e.canRunStateUpdateInParallel(calls[start]) || e.canRunSubagentInParallel(calls[start]) {
+	failFast := e.batchFailFastEnabled()
+	if e.canRunToolInParallel(calls[start]) {
 		batchBashDir := ""
-		hasStateUpdate := e.canRunStateUpdateInParallel(calls[start])
-		var seenSubagents map[string]bool
-		if e.canRunSubagentInParallel(calls[start]) {
-			seenSubagents = map[string]bool{tool.NormalizeName(calls[start].Function.Name): true}
-		}
 		if tool.NormalizeName(calls[start].Function.Name) == "bash" {
 			batchBashDir = bashtool.ExplicitDir(calls[start].Function.Arguments)
 		}
@@ -354,26 +271,12 @@ func (e *TurnEngine) parallelBatchEnd(calls []db.ToolCall, start int) int {
 				end++
 				continue
 			}
-			if !hasStateUpdate && e.canRunStateUpdateInParallel(calls[end]) {
-				hasStateUpdate = true
-				end++
-				continue
-			}
-			if e.canRunSubagentInParallel(calls[end]) {
-				subName := tool.NormalizeName(calls[end].Function.Name)
-				if seenSubagents[subName] {
-					break
-				}
-				if seenSubagents == nil {
-					seenSubagents = make(map[string]bool)
-				}
-				seenSubagents[subName] = true
-				end++
-				continue
-			}
 			break
 		}
 		return end
+	}
+	if failFast {
+		return start + 1
 	}
 	targets, ok := e.parallelMutationTargets(calls[start])
 	if !ok {
@@ -411,21 +314,14 @@ func (e *TurnEngine) ensureToolHeaderRendered(idx int, tc db.ToolCall, assistant
 	if e.policy.BeforeToolCall != nil {
 		e.policy.BeforeToolCall(idx, tc)
 	}
-	if tc.Function.Name == "task_state" {
-		if tracker, ok := sr.(ProgressCallTracker); ok {
-			tracker.TrackProgressCall(idx)
-		}
-		return
-	}
 	if isParallel {
 		if sr.GetToolTitleLineNumber(idx) == -1 {
-			e.renderSubagentToolPrefix(w, theme)
 			render.ToolHeader(w, theme, tc.Function.Name, tc.Function.Arguments)
 		}
 		return
 	}
 	if sr.GetToolTitleLineNumber(idx) == -1 {
-		if e.policy.AgentName == "" && idx == 0 && strings.TrimSpace(assistantContent) != "" {
+		if idx == 0 && strings.TrimSpace(assistantContent) != "" {
 			// A deferred first tool (especially read) must not add a blank row
 			// after any assistant text that was just streamed.
 			if counter, ok := w.(*NewlineCounterWriter); ok {
@@ -433,8 +329,6 @@ func (e *TurnEngine) ensureToolHeaderRendered(idx int, tc db.ToolCall, assistant
 			} else {
 				fmt.Fprint(w, "\n")
 			}
-		} else {
-			e.renderSubagentToolPrefix(w, theme)
 		}
 		render.ToolHeader(w, theme, tc.Function.Name, tc.Function.Arguments)
 	}
@@ -450,7 +344,7 @@ func executionContext(e *TurnEngine, a *Agent) tool.AgentContext {
 }
 
 func (e *TurnEngine) HaltNotice() string {
-	return RuntimeMessagef("halt_notice", "[%s halted: loop protection rejected %d consecutive tool calls. Stop repeating blocked actions and proceed or provide a final response.]", e.agentLabel(), e.guard.maxConsecutiveCalls)
+	return fmt.Sprintf("[%s halted: loop protection rejected %d consecutive tool calls. Stop repeating blocked actions and proceed or provide a final response.]", e.agentLabel(), e.guard.maxConsecutiveCalls)
 }
 
 func (e *TurnEngine) RecordInterruption(sink HistorySink, calls []db.ToolCall, reason string) {
@@ -474,7 +368,7 @@ func (e *TurnEngine) recordInterruptedCall(retainCtx context.Context, sink Histo
 	} else {
 		outcome = observed.Outcome
 	}
-	text := RuntimeMessagef("tool_interrupted", "error: tool execution interrupted (%s)", reason)
+	text := fmt.Sprintf("error: tool execution interrupted (%s)", reason)
 	if observed.Changed != nil && *observed.Changed {
 		text += "\nFile changes were already applied."
 	}

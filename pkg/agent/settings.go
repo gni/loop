@@ -13,23 +13,6 @@ type ConfigurationController interface {
 	UpdateConfig(*config.Config) error
 }
 
-type MCPConfigurationController interface {
-	UpdateConfigAndReconnect(*config.Config) error
-}
-
-func (a *Agent) UpdateConfigAndReconnect(next *config.Config) error {
-	if a == nil {
-		return fmt.Errorf("agent is unavailable")
-	}
-	if controller, ok := a.ConfigControl.(MCPConfigurationController); ok {
-		return controller.UpdateConfigAndReconnect(next)
-	}
-	if a.ConfigControl != nil {
-		return fmt.Errorf("configuration controller does not support MCP reconnect")
-	}
-	return a.ApplyConfigAndReconnect(next)
-}
-
 // Configuration returns a snapshot that callers can edit without changing live state.
 func (a *Agent) Configuration() (*config.Config, error) {
 	if a == nil {
@@ -93,7 +76,6 @@ type LiveSettingsSnapshot struct {
 	Theme              string
 	SyntaxTheme        string
 	AskUserMode        string
-	MaxSubagentDepth   int
 }
 
 // LiveSettings returns a synchronized snapshot of live settings, safe for
@@ -134,7 +116,6 @@ func (a *Agent) LiveSettings() LiveSettingsSnapshot {
 		Theme:              cfg.Theme,
 		SyntaxTheme:        cfg.SyntaxTheme,
 		AskUserMode:        cfg.AskUserMode,
-		MaxSubagentDepth:   cfg.MaxSubagentDepth,
 	}
 }
 
@@ -258,9 +239,6 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	cur.HoverTooltips = normalizedNext.HoverTooltips
 	cur.ShowMicroseconds = normalizedNext.ShowMicroseconds
 	cur.StreamWrites = normalizedNext.StreamWrites
-	cur.Logo = normalizedNext.Logo
-	cur.ReducedMotion = normalizedNext.ReducedMotion
-	cur.LogoBrightness = normalizedNext.LogoBrightness
 	cur.PromptMaxLines = normalizedNext.PromptMaxLines
 	cur.HistoryPageSize = normalizedNext.HistoryPageSize
 	cur.MaxPasteLines = normalizedNext.MaxPasteLines
@@ -272,7 +250,6 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	cur.FrequencyPenalty = normalizedNext.FrequencyPenalty
 	cur.PresencePenalty = normalizedNext.PresencePenalty
 	cur.MaxCompletionTokens = normalizedNext.MaxCompletionTokens
-	cur.CompactPrompt = normalizedNext.CompactPrompt
 	cur.ToolExposure = normalizedNext.ToolExposure
 	cur.Timeout = normalizedNext.Timeout
 	if cur.ActiveProvider != "" && cur.ActiveProvider == normalizedNext.ActiveProvider && cur.Providers != nil {
@@ -285,20 +262,15 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	}
 	cur.PromptCacheBreakpoints = normalizedNext.PromptCacheBreakpoints
 
-	// Context, compression, step, and subagent budget settings.
+	// Context, compression, and step settings.
 	cur.MaxReasoningSteps = normalizedNext.MaxReasoningSteps
 	cur.AdaptiveSteps = normalizedNext.AdaptiveSteps
-	cur.SubagentTimeout = normalizedNext.SubagentTimeout
-	cur.SubagentTokenBudget = normalizedNext.SubagentTokenBudget
-	cur.MaxSubagentDepth = normalizedNext.MaxSubagentDepth
 	cur.ContextWindowLimit = normalizedNext.ContextWindowLimit
 	cur.ContextProfile = normalizedNext.ContextProfile
 	cur.AutoAdaptContext = normalizedNext.AutoAdaptContext
 	cur.HistoryCompression = normalizedNext.HistoryCompression
 	cur.MinContextWindow = normalizedNext.MinContextWindow
 	cur.CompressionThreshold = normalizedNext.CompressionThreshold
-	cur.RecapInterval = normalizedNext.RecapInterval
-	cur.Recap = normalizedNext.Recap
 
 	// Behavior, execution guards, and memory settings (hooks & disabled_tools stay structural).
 	cur.GuidedMode = normalizedNext.GuidedMode
@@ -314,7 +286,6 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	cur.StrictSyntax = normalizedNext.StrictSyntax
 	cur.FileObservationGuard = normalizedNext.FileObservationGuard
 	cur.ShellTimeout = normalizedNext.ShellTimeout
-	cur.ShellScanDefaults = normalizedNext.ShellScanDefaults
 	cur.ExtensionTimeout = normalizedNext.ExtensionTimeout
 	cur.MaxToolOutputBytes = normalizedNext.MaxToolOutputBytes
 	cur.ContextFiles = normalizedNext.ContextFiles
@@ -357,7 +328,6 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 }
 
 type promptAffectingLiveState struct {
-	compactPrompt      bool
 	toolExposure       string
 	contextFiles       bool
 	memoryPolicy       string
@@ -365,8 +335,6 @@ type promptAffectingLiveState struct {
 	contextWindowLimit int
 	autoAdaptContext   bool
 	minContextWindow   int
-	recap              bool
-	recapInterval      int
 	askUserMode        string
 	persistentBash     bool
 	strictSyntax       bool
@@ -377,7 +345,6 @@ func livePromptState(cfg *config.Config) promptAffectingLiveState {
 		return promptAffectingLiveState{}
 	}
 	return promptAffectingLiveState{
-		compactPrompt:      cfg.CompactPrompt,
 		toolExposure:       cfg.ToolExposure,
 		contextFiles:       cfg.ContextFiles,
 		memoryPolicy:       cfg.MemoryPolicy,
@@ -385,8 +352,6 @@ func livePromptState(cfg *config.Config) promptAffectingLiveState {
 		contextWindowLimit: cfg.ContextWindowLimit,
 		autoAdaptContext:   cfg.AutoAdaptContext,
 		minContextWindow:   cfg.MinContextWindow,
-		recap:              cfg.Recap,
-		recapInterval:      cfg.RecapInterval,
 		askUserMode:        cfg.AskUserMode,
 		persistentBash:     cfg.PersistentBash,
 		strictSyntax:       cfg.StrictSyntax,

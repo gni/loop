@@ -46,7 +46,6 @@ const (
 	AbsoluteMaxMCPConnectTimeout    = 30 * time.Second
 	AbsoluteMaxMCPRequestTimeout    = 60 * time.Second
 	AbsoluteMaxEscapeDisambiguation = 100 * time.Millisecond
-	AbsoluteMaxSubagentDepth        = 16
 	// AbsoluteMinConsecutiveLimit keeps the repetition guard switchable-on but
 	// never disabled: a guard threshold of 1 or 0 would block every call or
 	// silently turn the guard off.
@@ -71,7 +70,6 @@ const (
 	DefaultSkillDescBytes       = 2048
 	DefaultSkillContentBytes    = 128 * 1024
 	DefaultCompletionTokenFloor = 512
-	DefaultMaxSubagentDepth     = 4
 	DefaultSupervisedTasks      = 512
 	DefaultMaxCompletionTokens  = 16384
 
@@ -122,7 +120,6 @@ type Limits struct {
 	SkillDescMaxBytes          int           `json:"skill_desc_max_bytes,omitempty"`
 	SkillContentMaxBytes       int           `json:"skill_content_max_bytes,omitempty"`
 	CompletionTokenFloor       int           `json:"max_completion_tokens_floor,omitempty"`
-	MaxSubagentDepth           int           `json:"max_subagent_depth,omitempty"`
 	ConsecutiveLimit           int           `json:"repeat_guard_limit,omitempty"`
 	MaxOutputLines             int           `json:"max_output_lines,omitempty"`
 	MaxOutputBytes             int           `json:"max_output_bytes,omitempty"`
@@ -166,7 +163,6 @@ func Defaults() Limits {
 		SkillDescMaxBytes:          DefaultSkillDescBytes,
 		SkillContentMaxBytes:       DefaultSkillContentBytes,
 		CompletionTokenFloor:       DefaultCompletionTokenFloor,
-		MaxSubagentDepth:           DefaultMaxSubagentDepth,
 		ConsecutiveLimit:           DefaultConsecutiveLimit,
 		MaxOutputLines:             DefaultToolOutputLines,
 		MaxOutputBytes:             DefaultToolOutputBytes,
@@ -252,9 +248,6 @@ func Resolve(overrides Limits) Limits {
 	}
 	if overrides.ConsecutiveLimit > 0 {
 		out.ConsecutiveLimit = clamp(overrides.ConsecutiveLimit, AbsoluteMinConsecutiveLimit, AbsoluteMaxConsecutiveLimit)
-	}
-	if overrides.MaxSubagentDepth > 0 {
-		out.MaxSubagentDepth = clamp(overrides.MaxSubagentDepth, 0, AbsoluteMaxSubagentDepth)
 	}
 	if overrides.MaxOutputLines > 0 {
 		out.MaxOutputLines = clamp(overrides.MaxOutputLines, 1, AbsoluteMaxToolOutputLines)
@@ -390,12 +383,6 @@ func SkillContentMaxBytes() int {
 	limitsMu.RLock()
 	defer limitsMu.RUnlock()
 	return Master.SkillContentMaxBytes
-}
-
-func SubagentDepth() int {
-	limitsMu.RLock()
-	defer limitsMu.RUnlock()
-	return Master.MaxSubagentDepth
 }
 
 func ConsecutiveLimit() int {

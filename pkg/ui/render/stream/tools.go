@@ -36,17 +36,6 @@ func (sr *StreamRenderer) StartToolCall(toolName string, toolCallIndex int) {
 	if toolCallIndex < 0 {
 		return
 	}
-	if toolName == "task_state" {
-		sr.trackProgressCallLocked(toolCallIndex)
-		sr.endThinking()
-		sr.finishLiveTextLocked()
-		sr.flushActiveToolLocked()
-		if sr.parser != nil {
-			sr.parser.ActiveToolName = toolName
-			sr.parser.ActiveToolIndex = toolCallIndex
-		}
-		return
-	}
 
 	sr.endThinking()
 	if sr.pendingThoughtTextGap {
@@ -115,9 +104,6 @@ func (sr *StreamRenderer) WriteToolCall(content string) {
 	}
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
-	if sr.parser != nil && sr.parser.ActiveToolName == "task_state" {
-		return
-	}
 
 	if sr.parser != nil {
 		sr.parser.Feed(content, sr.w, sr.theme)
@@ -159,9 +145,6 @@ func (sr *StreamRenderer) DidStreamToolBody(index int) bool {
 }
 
 func (sr *StreamRenderer) CompleteToolCall(index int, toolName string, toolArgs string, isError bool) {
-	if toolName == "task_state" {
-		return
-	}
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
 

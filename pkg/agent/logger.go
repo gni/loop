@@ -4,16 +4,91 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"loop/pkg/agent/tool"
 	"loop/pkg/db"
 )
+
+// WireExchange describes an outgoing HTTP wire request for debug logging.
+type WireExchange struct {
+	ID        int
+	Timestamp time.Time
+	API       string
+	Model     string
+	Method    string
+	URL       string
+	Headers   map[string]string
+	Body      []byte
+}
+
+var wireExchangeSeq atomic.Int64
+
+func isSensitiveHeaderName(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	switch lower {
+	case "authorization", "proxy-authorization", "x-api-key", "api-key", "x-goog-api-key", "cookie", "set-cookie":
+		return true
+	}
+	for _, needle := range []string{"token", "secret", "apikey", "api-key", "password", "auth"} {
+		if strings.Contains(lower, needle) {
+			return true
+		}
+	}
+	return false
+}
+
+func redactWireHeaders(h http.Header) map[string]string {
+	if len(h) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(h))
+	for name, values := range h {
+		if isSensitiveHeaderName(name) {
+			out[name] = "<redacted>"
+			continue
+		}
+		out[name] = strings.Join(values, ", ")
+	}
+	return out
+}
+
+func (a *Agent) BeginWireExchange(ex WireExchange) int {
+	if a == nil {
+		return 0
+	}
+	a.LLMProviderMu.RLock()
+	dl := a.DebugLogger
+	a.LLMProviderMu.RUnlock()
+	if dl == nil {
+		return 0
+	}
+	ex.ID = int(wireExchangeSeq.Add(1))
+	if ex.Timestamp.IsZero() {
+		ex.Timestamp = time.Now()
+	}
+	dl.LogWireRequest(ex)
+	return ex.ID
+}
+
+func (a *Agent) FinishWireExchange(id int, statusCode int, duration time.Duration, err error, errorBody string, msg *db.Message) {
+	if a == nil || id <= 0 {
+		return
+	}
+	a.LLMProviderMu.RLock()
+	dl := a.DebugLogger
+	a.LLMProviderMu.RUnlock()
+	if dl != nil {
+		dl.LogWireResponse(id, statusCode, duration, err, errorBody, msg)
+	}
+}
 
 // DebugLogger records execution traces to an opt-in file.
 // By default it writes metadata only (zero prompts, arguments, outputs, or wire

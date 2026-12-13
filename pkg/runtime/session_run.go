@@ -151,19 +151,9 @@ func (s *Session) runPrepared(ctx context.Context, prompt string, w io.Writer, t
 		}
 		attachmentSuffix := strings.TrimPrefix(attached, attachmentSource)
 
-		transformed, err := s.transformInput(ctx, prompt)
-		if err != nil {
-			result.Status = agent.RunBlocked
-			result.Error = err.Error()
-			return result, err
-		}
-		expanded := transformed
-		if !preExpanded && (!literal || strings.HasPrefix(strings.TrimSpace(attachmentSource), "/")) {
-			s.Agent.LLMProviderMu.RLock()
-			projectResources := s.Agent.Config.ProjectResources
-			promptDirs := slices.Clone(s.Agent.Config.PromptDirectories)
-			s.Agent.LLMProviderMu.RUnlock()
-			expanded, err = resources.ExpandPrompt(transformed, resources.PromptDirectories(resources.AgentDirectory(s.Agent.ConfigPath), s.Workspace, projectResources, promptDirs))
+		expanded := prompt
+		if !preExpanded && strings.HasPrefix(prompt, "/") && (!literal || strings.HasPrefix(strings.TrimSpace(attachmentSource), "/")) {
+			expanded, err = resources.ExpandPrompt(prompt, s.Agent.PromptDirectories())
 			if err != nil {
 				return result, err
 			}

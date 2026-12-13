@@ -153,15 +153,6 @@ func SetActiveReaderProvider(provider func() io.Reader) {
 	activeReaderProvider = provider
 }
 
-func SetInApprovalPrompt(in bool) {
-	activeReaderMu.Lock()
-	notify := onApprovalPromptChange
-	activeReaderMu.Unlock()
-	if notify != nil {
-		notify(in)
-	}
-}
-
 func OnApprovalPromptChange(fn func(bool)) {
 	activeReaderMu.Lock()
 	defer activeReaderMu.Unlock()
@@ -689,59 +680,4 @@ func AskUserQuestion(w io.Writer, theme style.UITheme, question string, options 
 		return menuOptions[selected].Label, nil
 	}
 	return "operation cancelled by user", nil
-}
-
-func AskForSubagentCancellation(w io.Writer, theme style.UITheme, agentName string) agent.SubagentCancellationDecision {
-	return AskForSubagentCancellationWithReader(w, nil, theme, agentName)
-}
-
-func AskForSubagentCancellationWithReader(w io.Writer, input io.Reader, theme style.UITheme, agentName string) agent.SubagentCancellationDecision {
-	options := []ChoiceMenuOption{
-		{Label: fmt.Sprintf("skip current agent (%s)", agentName), Keys: "kK"},
-		{Label: "stop completely", Keys: "xX"},
-	}
-	var selected int
-	var dismissed bool
-	if IsNilReader(input) {
-		selected, dismissed = runModalChoice(w, theme, " cancel active subagent?", options, 1)
-	} else {
-		selected, dismissed = runSubagentChoiceWithReader(w, input, theme, " cancel active subagent?", options, 1)
-	}
-	if dismissed {
-		return agent.SubagentCancellationContinue
-	}
-	if selected == 0 {
-		return agent.SubagentCancellationSkipCurrent
-	}
-	return agent.SubagentCancellationStopAll
-}
-
-func runSubagentChoiceWithReader(w io.Writer, input io.Reader, theme style.UITheme, prompt string, options []ChoiceMenuOption, selected int) (int, bool) {
-	fd := int(os.Stdin.Fd())
-	if f, ok := input.(*os.File); ok && f != nil {
-		fd = int(f.Fd())
-	}
-	if term.IsTerminal(fd) {
-		if oldState, err := term.MakeRaw(fd); err == nil {
-			defer term.Restore(fd, oldState)
-		}
-	}
-
-	var inputController approvalInputController
-	if controller, ok := input.(approvalInputController); ok {
-		inputController = controller
-		if approvalInput := controller.BeginApprovalInput(); approvalInput != nil {
-			input = approvalInput
-		}
-	}
-
-	SetInApprovalPrompt(true)
-	defer func() {
-		SetInApprovalPrompt(false)
-		if inputController != nil {
-			inputController.EndApprovalInput()
-		}
-	}()
-
-	return runChoiceMenu(input, w, theme, prompt, options, selected)
 }

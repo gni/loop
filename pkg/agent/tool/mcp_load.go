@@ -3,6 +3,8 @@ package tool
 import (
 	"fmt"
 	"strings"
+
+	domaintool "loop/pkg/domain/tool"
 )
 
 type MCPLoader interface {
@@ -10,61 +12,43 @@ type MCPLoader interface {
 	DeferredMCPServers() []string
 }
 
-type loadMCPTool struct{}
+type loadMCPArgs struct {
+	Name       string `json:"name"`
+	ServerName string `json:"server"`
+}
 
 func NewLoadMCPTool() ToolExecutor {
-	return &loadMCPTool{}
-}
-
-func (t *loadMCPTool) Name() string { return "load_mcp" }
-
-func (t *loadMCPTool) PromptSnippet() string {
-	return FormatToolSnippet(t.Name(), "Connect a deferred MCP server and make its tools available")
-}
-
-func (t *loadMCPTool) Definition() Tool {
-	return NewFunctionTool(
-		"load_mcp",
-		FormatToolDescription("load_mcp", "Connect an MCP server that was configured without always_load and register its tools. Omit the name to list the servers that are still deferred."),
-		map[string]SchemaProp{
-			"name": StringProp(FormatParamDescription("load_mcp", "name", "The configured MCP server name to connect. Optional: empty lists the deferred servers.")),
+	return domaintool.FuncTool[loadMCPArgs]{
+		Def: NewFunctionTool(
+			"load_mcp",
+			"Connect a deferred MCP server and register its tools. Omit name to list deferred servers.",
+			map[string]SchemaProp{
+				"name": StringProp("Configured MCP server name to connect (optional: empty lists deferred servers)."),
+			},
+			"name",
+		),
+		Fallback: func(a *loadMCPArgs, s string) { a.Name = s },
+		Run: func(ctx AgentContext, args loadMCPArgs) (string, error) {
+			loader, ok := ctx.(MCPLoader)
+			if !ok {
+				return "", fmt.Errorf("agent does not support on-demand MCP loading")
+			}
+			name := strings.TrimSpace(FirstNonEmpty(args.Name, args.ServerName))
+			deferred := loader.DeferredMCPServers()
+			if name == "" {
+				if len(deferred) == 0 {
+					return "no MCP servers are deferred: every configured server is connected", nil
+				}
+				return fmt.Sprintf("deferred MCP servers: %s", strings.Join(deferred, ", ")), nil
+			}
+			summary, err := loader.LoadMCPServer(name)
+			if err != nil {
+				return "", err
+			}
+			if summary == "" {
+				return fmt.Sprintf("connected MCP server '%s'", name), nil
+			}
+			return summary, nil
 		},
-		"name",
-	)
-}
-
-func (t *loadMCPTool) Execute(ctx AgentContext, arguments string) (string, error) {
-	loader, ok := ctx.(MCPLoader)
-	if !ok {
-		return "", fmt.Errorf("agent does not support on-demand MCP loading")
 	}
-
-	var raw string
-	var args struct {
-		Name       string `json:"name"`
-		ServerName string `json:"server"`
-	}
-	if trimmed := strings.TrimSpace(arguments); trimmed != "" && trimmed != "{}" {
-		if err := ParseToolArguments(arguments, &args, func(s string) { raw = s }); err != nil {
-			return "", fmt.Errorf("JSON validation failed: %w", err)
-		}
-	}
-	name := strings.TrimSpace(FirstNonEmpty(raw, args.Name, args.ServerName))
-
-	deferred := loader.DeferredMCPServers()
-	if name == "" {
-		if len(deferred) == 0 {
-			return "no MCP servers are deferred: every configured server is connected", nil
-		}
-		return fmt.Sprintf("deferred MCP servers: %s", strings.Join(deferred, ", ")), nil
-	}
-
-	summary, err := loader.LoadMCPServer(name)
-	if err != nil {
-		return "", err
-	}
-	if summary == "" {
-		summary = fmt.Sprintf("connected MCP server '%s'", name)
-	}
-	return summary, nil
 }

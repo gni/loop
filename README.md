@@ -61,7 +61,7 @@ To reopen your latest conversation when starting Loop:
 | `/nostop off` | Turn nonstop mode off |
 | `/exit` | Quit |
 
-Loop can read and edit files, search code, run background commands, and delegate work to subagents. Skills, plugins, and custom slash commands let you extend it.
+Loop can read and edit files, search code, run background commands. Skills, plugins, and custom slash commands let you extend it.
 
 Loop runs commands on your machine. Review approvals and use source control; use an isolated environment for untrusted work. `--yes` skips approval prompts.
 

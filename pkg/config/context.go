@@ -54,11 +54,9 @@ func (cfg *Config) ApplyContextProfile(name string) error {
 	}
 	if strings.HasPrefix(name, "local-") {
 		next.ChatCapabilities.MaxTokens = true
-		next.AutoAdaptContext, next.AdaptiveSteps, next.CompactPrompt = true, true, true
+		next.AutoAdaptContext, next.AdaptiveSteps = true, true
 		next.ToolExposure, next.HistoryCompression, next.MemoryPolicy = "core", "safe", "auto"
-		next.MaxSubagentDepth = 0
 		next.MaxToolOutputBytes = min(8192, profile.window/2)
-		next.SubagentTimeout, next.SubagentTokenBudget = 300, profile.window*4
 	}
 	if err := next.ValidateSettings(); err != nil {
 		return err
@@ -90,7 +88,7 @@ func expandContextProfile(values map[string]json.RawMessage) error {
 		"max_completion_tokens": profile.output,
 	}
 	if strings.HasPrefix(name, "local-") {
-		maps.Copy(defaults, map[string]any{"chat_capabilities": ChatCapabilities{MaxTokens: true}, "auto_adapt_context": true, "adaptive_steps": true, "compact_prompt": true, "tool_exposure": "core", "history_compression": "safe", "memory_policy": "auto", "max_subagent_depth": 0, "max_tool_output_bytes": min(8192, profile.window/2), "subagent_timeout": 300, "subagent_token_budget": profile.window * 4})
+		maps.Copy(defaults, map[string]any{"chat_capabilities": ChatCapabilities{MaxTokens: true}, "auto_adapt_context": true, "adaptive_steps": true, "tool_exposure": "core", "history_compression": "safe", "memory_policy": "auto", "max_tool_output_bytes": min(8192, profile.window/2)})
 	}
 	for key, value := range defaults {
 		if raw, explicit := values[key]; !explicit || strings.TrimSpace(string(raw)) == "null" {

@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,11 +9,8 @@ import (
 	"time"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/swarm"
 	"loop/pkg/config"
 	"loop/pkg/db"
-	"loop/pkg/ui/interactive"
-	imcp "loop/pkg/ui/interactive/mcp"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/style"
 )
@@ -32,15 +28,11 @@ func HandleMCPCommand(
 		return
 	}
 	calcHistoryTokens := func() (int, int, bool) {
-		var mam *swarm.MultiAgentManager
-		if kiReader != nil {
-			mam = kiReader.MAM
-		}
 		var msgs []db.Message
 		if messages != nil {
 			msgs = *messages
 		}
-		return calculateActiveTokenUsage(a, msgs, activeToolAllowlist(kiReader), mam)
+		return calculateActiveTokenUsage(a, msgs, activeToolAllowlist(kiReader))
 	}
 
 	applyMCP := func(next *config.Config) bool {
@@ -85,45 +77,9 @@ func HandleMCPCommand(
 		return true
 	}
 
-	if len(parts) < 2 {
-		snapshot, snapshotErr := a.Configuration()
-		if snapshotErr != nil {
-			fmt.Fprintln(w, snapshotErr)
-			return
-		}
-		var inputReader io.Reader
-		if kiReader != nil {
-			inputReader = kiReader
-		}
-		input, output, cleanup := getInteractiveIO(inputReader)
-		defer cleanup()
-
-		ShutdownStatusBar(os.Stderr)
-		newConfig, errInteractive := RunInteractiveMCPConfig(snapshot, theme, input, output, imcp.MCPConfigActions{Reconnect: func(next *config.Config) error {
-			applyErr := a.UpdateConfigAndReconnect(next)
-			if !agent.ConfigApplied(applyErr) {
-				return applyErr
-			}
-			syncAgentStatus(a, theme, calcHistoryTokens)
-			if saveErr := a.SaveConfig(); saveErr != nil {
-				return errors.Join(applyErr, fmt.Errorf("MCP settings applied, but could not save: %w", saveErr))
-			}
-			return applyErr
-		}, Statuses: a.MCPServerStatuses, Configuration: a.Configuration})
-		InitStatusBar(os.Stderr)
-		if errInteractive != nil {
-			if errors.Is(errInteractive, interactive.ErrSelectionCancelled) {
-				fmt.Fprintln(w, "MCP configuration cancelled (changes were not saved; press Esc or Ctrl+S to save).")
-			} else {
-				fmt.Fprintf(w, "MCP settings menu failed: %v\n", errInteractive)
-			}
-		} else if newConfig != nil && (a.Config.MCP != newConfig.MCP || !config.MCPServersEqual(a.Config.MCPServers, newConfig.MCPServers)) {
-			applyMCP(newConfig)
-		}
-
-		RestoreAfterModal(w, a, kiReader)
-
-		return
+	sub := "list"
+	if len(parts) >= 2 {
+		sub = parts[1]
 	}
 	next, err := a.Configuration()
 	if err != nil {
@@ -134,7 +90,6 @@ func HandleMCPCommand(
 		next.MCPServers = make(map[string]config.MCPServerConfig)
 	}
 
-	sub := parts[1]
 	switch sub {
 	case "list", "status":
 		state := "disabled"
@@ -248,7 +203,7 @@ func HandleMCPCommand(
 func printMCPHelp(w io.Writer, theme UITheme) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, style.NewStyle().Foreground(theme.Primary).Bold(true).Render("Usage:"))
-	fmt.Fprintln(w, "  /mcp                                       Open the interactive MCP editor")
+	fmt.Fprintln(w, "  /mcp                                       Show MCP status and configured servers")
 	fmt.Fprintln(w, "  /mcp list                                  Show MCP status and configured servers")
 	fmt.Fprintln(w, "  /mcp tools                                 List all registered MCP tools")
 	fmt.Fprintln(w, "  /mcp add <name> <url> [headerKey:val]...   Add or update an MCP server configuration")

@@ -6,10 +6,8 @@ import (
 	"io"
 	"os"
 	"strings"
-	"time"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/swarm"
 	"loop/pkg/db"
 	"loop/pkg/resources"
 	"loop/pkg/ui"
@@ -62,7 +60,6 @@ func renderTurnPromptHeader(
 
 func executeREPLTurn(
 	a *agent.Agent,
-	mam *swarm.MultiAgentManager,
 	ppWriter *ui.PromptPreservingWriter,
 	messages *[]db.Message,
 	line string,
@@ -84,69 +81,6 @@ func executeREPLTurn(
 	ui.GetUI().LiveSpinnerFrame = ""
 	ui.GetUI().LiveStatsText = ""
 	ui.GetUI().StateMu.Unlock()
-	if active := mam.CurrentActiveAgent(); active != nil {
-		stopTabTitle := ui.StartRunningTabTitle(os.Stderr, a, currentSessionID, active.Name, line)
-		defer stopTabTitle()
-		ui.GetUI().SetActiveCancel(active.CancelActiveTurn)
-
-		restore, restoreErr := ui.SetNonCanonical(fd)
-		if restoreErr == nil && restore != nil {
-			defer func() {
-				ui.GetUI().WaitModalClosed()
-				restore()
-			}()
-		}
-
-		wasCancelled := false
-		if err := mam.SendMessage(active.Name, line); err != nil {
-			fmt.Fprintf(ppWriter, "Error sending message: %v\n", err)
-		} else {
-			start := time.Now()
-			stopSpinner := make(chan struct{})
-			spinnerDone := make(chan struct{})
-			go func() {
-				defer close(spinnerDone)
-				ticker := time.NewTicker(style.ActivitySpinnerInterval)
-				defer ticker.Stop()
-				frame := 0
-				for {
-					select {
-					case <-stopSpinner:
-						return
-					case <-ticker.C:
-						live := a.LiveSettings()
-						activeTheme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
-						elapsed := style.FormatElapsedDuration(time.Since(start), live.ShowMicroseconds)
-						label := style.NewStyle().Foreground(activeTheme.Border).Render(fmt.Sprintf("[%s] working (%s) · Esc to cancel", active.Name, elapsed))
-						ui.DrawStaticStatsLine(os.Stderr, activeTheme, style.ActivitySpinnerFrame(activeTheme, frame), label)
-						frame++
-					}
-				}
-			}()
-			select {
-			case <-parent.Done():
-				active.CancelActiveTurn()
-				wasCancelled = true
-			case <-active.Context.Done():
-				fmt.Fprintln(ppWriter, "agent context cancelled.")
-				wasCancelled = true
-			case <-active.Output:
-			}
-			close(stopSpinner)
-			<-spinnerDone
-			ui.DrawStaticStatsLine(os.Stderr, theme, "", "")
-			ppWriter.EnsureNewline()
-		}
-
-		ui.GetUI().SetActiveCancel(nil)
-		if wasCancelled {
-			kiReader.ResetTypeAhead()
-			kiReader.ClearQueue()
-			kiReader.NotifyQueueChanged()
-			kiReader.Drain()
-		}
-		return
-	}
 
 	stopTabTitle := ui.StartRunningTabTitle(os.Stderr, a, currentSessionID, "", line)
 	defer stopTabTitle()

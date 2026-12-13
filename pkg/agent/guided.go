@@ -2,7 +2,6 @@ package agent
 
 import (
 	"fmt"
-	"os"
 	"strings"
 	"sync"
 
@@ -17,16 +16,6 @@ const (
 	GuidedPhaseExecute GuidedPhase = "execute"
 )
 
-type FileSnapshot struct {
-	AbsPath  string
-	Existed  bool
-	Data     []byte
-	Mode     os.FileMode
-	Target   string
-	Expected string
-	Previous string
-}
-
 type GuidedController struct {
 	mu           sync.RWMutex
 	enabled      bool
@@ -34,19 +23,12 @@ type GuidedController struct {
 	planApproved bool
 	planKey      string
 	taskID       string
-	snapshots    map[string]FileSnapshot
-	journalPath  string
-	journalHash  string
-	journalErr   error
-	journalBlobs map[string]bool
-	workspace    string
 }
 
 func NewGuidedController(enabled bool) *GuidedController {
 	return &GuidedController{
-		enabled:   enabled,
-		phase:     GuidedPhaseExplore,
-		snapshots: make(map[string]FileSnapshot),
+		enabled: enabled,
+		phase:   GuidedPhaseExplore,
 	}
 }
 

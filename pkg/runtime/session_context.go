@@ -2,16 +2,13 @@ package runtime
 
 import (
 	"context"
-	"path/filepath"
 	"slices"
 
 	"loop/pkg/agent"
 	"loop/pkg/agent/tool"
-	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 	domainsession "loop/pkg/domain/session"
-	"loop/pkg/resources"
 )
 
 func (s *Session) adoptInteractive(messages []db.Message, tools []string, id string) error {
@@ -64,20 +61,12 @@ func (s *Session) adoptInteractiveContext(ctx context.Context, messages []db.Mes
 			}
 			restoredName = sessionNameFromEntries(entries)
 		}
-		prepared, err := s.Manager.PrepareSessionDirectory(filepath.Join(resources.AgentDirectory(s.Agent.ConfigPath), "agents", config.WorkspaceKey(s.Workspace), id), s.options.NoSession)
-		if err != nil {
-			return err
-		}
-		defer prepared.Close()
 		applyErr := s.Agent.ApplyConfig(cfg)
 		if !agent.ConfigApplied(applyErr) {
 			return applyErr
 		}
 		if applyErr != nil {
 			s.Agent.SetPendingSystemEvent(applyErr.Error())
-		}
-		if err := prepared.Commit(); err != nil {
-			return err
 		}
 		if err := s.Agent.SetTodos(todos); err != nil {
 			return err

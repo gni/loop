@@ -13,7 +13,6 @@ type legacyBoolean struct {
 var legacyBooleans = map[string]legacyBoolean{
 	"disable_local_plugins":          {"local_plugins", true},
 	"disable_file_observation_guard": {"file_observation_guard", true},
-	"disable_recap":                  {"recap", true},
 	"no_context_files":               {"context_files", true},
 	"skip_verify":                    {"tls_verify", true},
 	"approval_always_answer":         {"auto_approve", false},

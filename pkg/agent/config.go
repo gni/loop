@@ -4,13 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
 	"reflect"
 
 	"loop/pkg/agent/tool"
 	"loop/pkg/config"
 	"loop/pkg/domain/limits"
-	domaintool "loop/pkg/domain/tool"
 )
 
 // ConfigApplyError reports a configuration that was committed before a
@@ -29,26 +27,16 @@ func ConfigApplied(err error) bool {
 // ApplyConfig prepares local resources before replacing the active configuration.
 // Callers must keep inference idle while changing configuration.
 func (a *Agent) ApplyConfig(input *config.Config) error {
-	return a.applyConfig(input, configApplyOptions{})
-}
-
-// ApplyConfigAndReconnect commits settings and refreshes MCP in one idle operation.
-func (a *Agent) ApplyConfigAndReconnect(input *config.Config) error {
-	return a.applyConfig(input, configApplyOptions{reconnectMCP: true})
+	return a.applyConfig(input, false)
 }
 
 // ReloadConfigResources refreshes file-backed resources before committing their
 // new configuration. Callers must reserve the owning session's idle guard.
 func (a *Agent) ReloadConfigResources(input *config.Config) error {
-	return a.applyConfig(input, configApplyOptions{reloadResources: true})
+	return a.applyConfig(input, true)
 }
 
-type configApplyOptions struct {
-	reconnectMCP    bool
-	reloadResources bool
-}
-
-func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) error {
+func (a *Agent) applyConfig(input *config.Config, reloadResources bool) error {
 	if a == nil || a.Registry == nil {
 		return fmt.Errorf("agent is unavailable")
 	}
@@ -60,18 +48,6 @@ func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) er
 	if err := next.ValidateSettings(); err != nil {
 		return err
 	}
-	if options.reconnectMCP {
-		if !next.MCP {
-			return fmt.Errorf("enable MCP before reconnecting")
-		}
-		enabled := false
-		for _, server := range next.MCPServers {
-			enabled = enabled || server.Enabled
-		}
-		if !enabled {
-			return fmt.Errorf("enable at least one MCP server before reconnecting")
-		}
-	}
 	next.NormalizeSafety()
 	next.Limits = limits.Resolve(next.Limits)
 	previous := a.Config
@@ -80,7 +56,7 @@ func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) er
 		return err
 	}
 	plugins := tool.NewToolRegistry()
-	pluginsChanged := options.reloadResources || previous == nil || previous.LocalPlugins != next.LocalPlugins || previous.ProjectResources != next.ProjectResources || !reflect.DeepEqual(previous.PluginDirectories, next.PluginDirectories)
+	pluginsChanged := reloadResources || previous == nil || previous.LocalPlugins != next.LocalPlugins || previous.ProjectResources != next.ProjectResources || !reflect.DeepEqual(previous.PluginDirectories, next.PluginDirectories)
 	if pluginsChanged && next.LocalPlugins {
 		for _, dir := range a.pluginDirsForConfig(next) {
 			if err := tool.RegisterPluginsContext(a.Context(), plugins, dir); err != nil {
@@ -88,7 +64,7 @@ func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) er
 			}
 		}
 	}
-	skillsChanged := options.reloadResources || previous == nil || previous.SkillsDir != next.SkillsDir || previous.ProjectResources != next.ProjectResources || !reflect.DeepEqual(previous.SkillDirectories, next.SkillDirectories)
+	skillsChanged := reloadResources || previous == nil || previous.SkillsDir != next.SkillsDir || previous.ProjectResources != next.ProjectResources || !reflect.DeepEqual(previous.SkillDirectories, next.SkillDirectories)
 	var skills []Skill
 	var skillWarnings []string
 	if skillsChanged {
@@ -111,31 +87,11 @@ func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) er
 			logger.Close()
 		}
 	}()
-	catalogChanged := options.reloadResources || previous == nil || previous.PromptsFile != next.PromptsFile
-	var nextCatalog *domaintool.PromptCatalog
-	if catalogChanged || next.PromptsFile != "" {
-		path := next.PromptsFile
-		if path != "" {
-			if _, err := os.Stat(path); err != nil {
-				return fmt.Errorf("load prompt catalog: %w", err)
-			}
-		} else {
-			path = domaintool.DefaultPromptCatalogPath()
-		}
-		loadedCatalog, err := domaintool.ReadPromptCatalog(path)
-		if err != nil {
-			return err
-		}
-		nextCatalog = loadedCatalog
-	}
 	mcpChanged := previous == nil || previous.MCP != next.MCP || !config.MCPServersEqual(previous.MCPServers, next.MCPServers) || tlsSettingsChanged(previous, next)
 	a.LLMProviderMu.Lock()
 	previousClient := a.HTTPClient
 	a.HTTPClient = client
 	a.Config = next
-	if nextCatalog != nil {
-		a.Prompts = nextCatalog
-	}
 	a.ensureGuided().SetEnabled(next.GuidedMode)
 	if a.FileObservations != nil {
 		a.FileObservations.SetDisabled(!next.FileObservationGuard)
@@ -173,15 +129,9 @@ func (a *Agent) applyConfig(input *config.Config, options configApplyOptions) er
 	a.stateMu.Unlock()
 	a.syncToolAvailability()
 	a.markSystemPromptDirty()
-	if mcpChanged || options.reconnectMCP {
+	if mcpChanged {
 		a.StopMCPServers()
 		servers := config.CopyMCPServers(next.MCPServers)
-		if options.reconnectMCP {
-			for name, server := range servers {
-				server.AlwaysLoad = true
-				servers[name] = server
-			}
-		}
 		if err := a.StartMCPServers(servers); err != nil {
 			return &ConfigApplyError{Err: err}
 		}

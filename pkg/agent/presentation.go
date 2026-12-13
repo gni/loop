@@ -18,21 +18,12 @@ type StreamRenderer interface {
 	DidStreamToolBody(index int) bool
 	CompleteToolCall(index int, toolName string, toolArgs string, isError bool)
 	GetReasoningDuration() float64
-	SetPrompt(prompt string)
 }
 
 type TurnLoader interface {
 	Pause()
 	Resume()
 }
-
-type SubagentCancellationDecision uint8
-
-const (
-	SubagentCancellationContinue SubagentCancellationDecision = iota
-	SubagentCancellationSkipCurrent
-	SubagentCancellationStopAll
-)
 
 type AgentUI interface {
 	DrawStatusBar(w io.Writer, theme style.UITheme)
@@ -44,7 +35,6 @@ type AgentUI interface {
 	DrawStatsLine(w io.Writer, theme style.UITheme, spinnerFrame string, statsText string)
 	AskForApproval(w io.Writer, theme style.UITheme, allowSession bool) (bool, bool)
 	AskUserQuestion(w io.Writer, theme style.UITheme, question string, options []string, recommended string) (string, error)
-	AskForSubagentCancellation(w io.Writer, theme style.UITheme, agentName string) SubagentCancellationDecision
 	RenderToolHeader(w io.Writer, theme style.UITheme, toolName string, toolArgs string)
 	RenderToolOutput(w io.Writer, output string, isError bool, collapseResults bool, theme style.UITheme, toolName string, toolArgs string, bodyWasStreamed bool)
 	SetCursorHidden(hidden bool)
@@ -75,7 +65,6 @@ type ToolResultLineChangesRecorder interface {
 type ToolOutputStatsPresenter interface {
 	RenderToolOutputWithStats(w io.Writer, output string, isError bool, collapseResults bool, theme style.UITheme, toolName string, toolArgs string, bodyWasStreamed bool, lineChanges *evidence.LineChanges)
 }
-type ProgressCallTracker interface{ TrackProgressCall(int) }
 
 func (a *Agent) ShouldShowThinking() bool {
 	live := a.LiveSettings()
@@ -86,7 +75,7 @@ func (a *Agent) ShouldShowThinking() bool {
 	return effort != "off" && effort != "none"
 }
 
-func (a *Agent) NewTurnStreamRenderer(w io.Writer, theme style.UITheme, agentName, prompt string) StreamRenderer {
+func (a *Agent) NewTurnStreamRenderer(w io.Writer, theme style.UITheme, agentName, _ string) StreamRenderer {
 	live := a.LiveSettings()
 	var sr StreamRenderer
 	if a != nil && a.UI != nil {
@@ -94,13 +83,12 @@ func (a *Agent) NewTurnStreamRenderer(w io.Writer, theme style.UITheme, agentNam
 	} else {
 		sr = &FallbackStreamRenderer{w: w}
 	}
-	sr.SetPrompt(prompt)
 	if presenter, ok := sr.(interface{ SetLiveCollapse(bool) }); ok && a != nil {
 		presenter.SetLiveCollapse(live.CollapseResults)
 	}
 	if presenter, ok := sr.(interface{ SetInteractiveQuestions(bool) }); ok {
 		presenter.SetInteractiveQuestions(a != nil && a.UI != nil && a.Inquirer == nil &&
-			live.AskUserMode != "auto_recommended")
+			strings.ToLower(strings.TrimSpace(live.AskUserMode)) != "auto_recommended")
 	}
 	return sr
 }

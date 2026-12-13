@@ -70,7 +70,6 @@ func (a *Agent) EnableTools(names ...string) {
 	}
 
 	wasMCPDisabled := !a.Config.MCP
-	wasSubagentsDisabled := a.Config.MaxSubagentDepth <= 0
 	requested := make(map[string]bool, len(names))
 	for _, name := range names {
 		normalized := tool.NormalizeName(name)
@@ -84,29 +83,17 @@ func (a *Agent) EnableTools(names ...string) {
 		if normalized == "load_mcp" || normalized == "list_mcp_resources" || normalized == "list_mcp_resource_templates" || normalized == "read_mcp_resource" || strings.HasPrefix(normalized, "mcp__") {
 			a.Config.MCP = true
 		}
-		if tool.IsSubagentTool(normalized) {
-			if a.Config.MaxSubagentDepth <= 0 {
-				a.Config.MaxSubagentDepth = 1
-			}
-		}
 	}
 
 	// Turning on a feature through a single tool must not silently enable all
 	// related tools. Those other tools remain individually opt-in.
 	if wasMCPDisabled && a.Config.MCP {
-		for _, name := range []string{"load_mcp", "search_tools", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"} {
+		for _, name := range []string{"load_mcp", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"} {
 			if !requested[name] && !containsDisabledTool(a.Config.DisabledTools, name) {
 				a.Config.DisabledTools = append(a.Config.DisabledTools, name)
 			}
 		}
 		a.enableMCPDeferred()
-	}
-	if wasSubagentsDisabled && a.Config.MaxSubagentDepth > 0 {
-		for _, name := range []string{"create_subagent", "remove_subagent", "list_subagents", "inspect_subagent"} {
-			if !requested[name] && !containsDisabledTool(a.Config.DisabledTools, name) {
-				a.Config.DisabledTools = append(a.Config.DisabledTools, name)
-			}
-		}
 	}
 
 	filtered := a.Config.DisabledTools[:0]
@@ -154,9 +141,6 @@ func (a *Agent) EnableAllTools() {
 	if wasMCPDisabled {
 		a.enableMCPDeferred()
 	}
-	if a.Config.MaxSubagentDepth <= 0 {
-		a.Config.MaxSubagentDepth = 1
-	}
 	a.syncToolAvailability()
 	a.markSystemPromptDirty()
 }
@@ -198,14 +182,6 @@ func (a *Agent) enforceOptionalTools() {
 				if !ok || !server.Enabled {
 					a.Registry.Disable(name)
 				}
-			}
-		}
-	}
-	if a.Config.MaxSubagentDepth <= 0 {
-		a.Registry.Disable("create_subagent", "remove_subagent", "list_subagents", "inspect_subagent")
-		for name := range a.Registry.GetAllExecutors() {
-			if strings.HasPrefix(name, "subagent__") {
-				a.Registry.Disable(name)
 			}
 		}
 	}

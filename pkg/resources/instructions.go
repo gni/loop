@@ -1,6 +1,7 @@
 package resources
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -11,9 +12,21 @@ import (
 	"loop/pkg/storage"
 )
 
+const (
+	MaxInstructionFileBytes  = 16 << 10
+	MaxTotalInstructionBytes = 16 << 10
+)
+
 type Diagnostic struct {
 	Path    string `json:"path"`
 	Message string `json:"message"`
+}
+
+type InstructionFile struct {
+	Path    string
+	Content string
+	Size    int
+	Digest  [32]byte
 }
 
 type cachedAncestors struct {
@@ -67,6 +80,8 @@ func ReadCachedTextFile(path string, maxBytes int64) (string, bool, error) {
 	return text, true, nil
 }
 
+// Ancestors returns directories from the git root down to workspace. If no git
+// root exists, it returns only workspace so Loop never harvests unrelated parent folders.
 func Ancestors(workspace string) []string {
 	clean := filepath.Clean(workspace)
 	now := time.Now()
@@ -79,17 +94,23 @@ func Ancestors(workspace string) []string {
 	instructionsCacheMu.Unlock()
 
 	var directories []string
+	foundGit := false
 	for directory := clean; ; directory = filepath.Dir(directory) {
 		directories = append(directories, directory)
 		if _, err := os.Stat(filepath.Join(directory, ".git")); err == nil {
+			foundGit = true
 			break
 		}
 		if filepath.Dir(directory) == directory {
 			break
 		}
 	}
-	for left, right := 0, len(directories)-1; left < right; left, right = left+1, right-1 {
-		directories[left], directories[right] = directories[right], directories[left]
+	if !foundGit {
+		directories = []string{clean}
+	} else {
+		for left, right := 0, len(directories)-1; left < right; left, right = left+1, right-1 {
+			directories[left], directories[right] = directories[right], directories[left]
+		}
 	}
 
 	instructionsCacheMu.Lock()
@@ -98,75 +119,82 @@ func Ancestors(workspace string) []string {
 	return directories
 }
 
-func InstructionsForDirectories(directories ...string) (string, []Diagnostic) {
-	var output strings.Builder
+// DiscoverInstructions loads only LOOP.md and AGENTS.md from the given directories,
+// enforcing per-file and total byte caps so prompt size stays bounded.
+func DiscoverInstructions(directories ...string) ([]InstructionFile, []Diagnostic) {
+	var files []InstructionFile
 	var diagnostics []Diagnostic
-	seen := make(map[string]bool, len(directories))
+	seenDirs := make(map[string]bool, len(directories))
+	seenPaths := make(map[string]bool)
+	totalBytes := 0
+
 	for _, dir := range directories {
 		if dir == "" {
 			continue
 		}
 		cleanDir := filepath.Clean(dir)
-		if seen[cleanDir] {
+		if seenDirs[cleanDir] {
 			continue
 		}
-		seen[cleanDir] = true
+		seenDirs[cleanDir] = true
 
-		candidateFiles := []string{
-			"AGENTS.override.md",
-			"AGENTS.md",
-			"CLAUDE.md",
-			".cursorrules",
-			".windsurfrules",
-			filepath.Join(".github", "copilot-instructions.md"),
-			"CONVENTIONS.md",
-		}
-
-		for _, name := range candidateFiles {
+		for _, name := range []string{"LOOP.md", "AGENTS.md"} {
 			path := filepath.Join(cleanDir, name)
-			info, err := os.Stat(path)
-			if os.IsNotExist(err) {
+			if seenPaths[path] {
 				continue
 			}
+			text, exists, err := ReadCachedTextFile(path, MaxInstructionFileBytes)
+			if !exists && err == nil {
+				continue
+			}
+			seenPaths[path] = true
 			if err != nil {
 				diagnostics = append(diagnostics, Diagnostic{path, err.Error()})
-				break
-			}
-			if info.Size() > 256<<10 {
-				diagnostics = append(diagnostics, Diagnostic{path, "instruction file exceeds 256 KiB"})
-				break
-			}
-			text, _, err := ReadCachedTextFile(path, 256<<10)
-			if err != nil {
-				diagnostics = append(diagnostics, Diagnostic{path, err.Error()})
-				break
-			}
-			fmt.Fprintf(&output, "\n\nInstructions (%s):\n%s", path, strings.TrimSpace(text))
-			break
-		}
-
-		cursorRulesDir := filepath.Join(cleanDir, ".cursor", "rules")
-		entries, err := os.ReadDir(cursorRulesDir)
-		if err != nil {
-			if !os.IsNotExist(err) {
-				diagnostics = append(diagnostics, Diagnostic{cursorRulesDir, err.Error()})
-			}
-			continue
-		}
-		for _, entry := range entries {
-			if entry.IsDir() || (!strings.HasSuffix(entry.Name(), ".md") && !strings.HasSuffix(entry.Name(), ".mdc")) {
 				continue
 			}
-			rulePath := filepath.Join(cursorRulesDir, entry.Name())
-			text, exists, err := ReadCachedTextFile(rulePath, 128<<10)
-			if err != nil {
-				diagnostics = append(diagnostics, Diagnostic{rulePath, err.Error()})
+			trimmed := strings.TrimSpace(text)
+			if trimmed == "" {
 				continue
 			}
-			if exists && strings.TrimSpace(text) != "" {
-				fmt.Fprintf(&output, "\n\nInstructions (%s):\n%s", rulePath, strings.TrimSpace(text))
+			if totalBytes+len(trimmed) > MaxTotalInstructionBytes {
+				remaining := MaxTotalInstructionBytes - totalBytes
+				if remaining <= 0 {
+					diagnostics = append(diagnostics, Diagnostic{path, "skipped: total instruction budget (16 KiB) reached"})
+					continue
+				}
+				trimmed = trimmed[:remaining]
 			}
+			totalBytes += len(trimmed)
+			files = append(files, InstructionFile{
+				Path:    path,
+				Content: trimmed,
+				Size:    len(trimmed),
+				Digest:  sha256.Sum256([]byte(trimmed)),
+			})
 		}
 	}
-	return output.String(), diagnostics
+	return files, diagnostics
+}
+
+func FormatInstructions(files []InstructionFile) string {
+	if len(files) == 0 {
+		return ""
+	}
+	var output strings.Builder
+	for _, f := range files {
+		fmt.Fprintf(&output, "\n\nInstructions (%s):\n%s", f.Path, f.Content)
+	}
+	return output.String()
+}
+
+func InstructionsDigest(files []InstructionFile) [32]byte {
+	h := sha256.New()
+	for _, f := range files {
+		h.Write([]byte(f.Path))
+		h.Write([]byte{0})
+		h.Write(f.Digest[:])
+	}
+	var sum [32]byte
+	copy(sum[:], h.Sum(nil))
+	return sum
 }

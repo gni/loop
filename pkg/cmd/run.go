@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -40,7 +41,6 @@ func runRoot(cmd *cobra.Command, args []string) (runErr error) {
 	if err != nil {
 		return err
 	}
-	loadCustomThemes(workspace)
 	noninteractive := printOnce || len(args) > 0 || outputMode != "text" || !term.IsTerminal(int(os.Stdin.Fd())) || !term.IsTerminal(int(os.Stdout.Fd()))
 	trusted := resolveWorkspaceTrust(cmd, workspace)
 	if !cmd.Flags().Changed("trust") && !ignoreProject && !noninteractive {
@@ -55,9 +55,6 @@ func runRoot(cmd *cobra.Command, args []string) (runErr error) {
 
 	cfg, err := config.LoadWorkspaceConfigContext(cmd.Context(), configPath, workspace, trusted)
 	if err != nil {
-		return err
-	}
-	if err := applyPromptCatalog(cfg); err != nil {
 		return err
 	}
 	applyFlagOverrides(cmd, cfg)
@@ -84,6 +81,11 @@ func runRoot(cmd *cobra.Command, args []string) (runErr error) {
 		allowed = []string{}
 	}
 	options := runtime.Options{Config: cfg, ConfigPath: configPath, Workspace: workspace, SessionID: sessionIDFlag, SessionName: sessionName, Resume: resumeSession, NoSession: noSession, Tools: allowed, KeepSelection: cmd.Flags().Changed("model") || cmd.Flags().Changed("endpoint") || cmd.Flags().Changed("reasoning"), KeepDisabledTools: cmd.Flags().Changed("disable-tools") || cmd.Flags().Changed("disabled-tools")}
+	if !noninteractive {
+		options.ConfirmInstructions = func(files []resources.InstructionFile) bool {
+			return confirmInstructionFiles(cmd.InOrStdin(), os.Stderr, cfg, files)
+		}
+	}
 	if outputMode == "text" && cfg.Nostop.Enabled() {
 		options.Output = cmd.OutOrStdout()
 	}
@@ -170,4 +172,34 @@ func runRoot(cmd *cobra.Command, args []string) (runErr error) {
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), result.Text)
 	}
 	return err
+}
+
+func confirmInstructionFiles(in io.Reader, out io.Writer, cfg *config.Config, files []resources.InstructionFile) bool {
+	if len(files) == 0 {
+		return false
+	}
+	if ui.IsInteractiveMode() {
+		names := make([]string, len(files))
+		for i, f := range files {
+			names[i] = fmt.Sprintf("%s (%d B)", f.Path, f.Size)
+		}
+		theme := ui.GetConfiguredTheme(cfg)
+		ans, err := ui.AskUserQuestion(out, theme, "Load instruction files into context: "+strings.Join(names, ", ")+"?", []string{"Load", "Skip"}, "Skip")
+		return err == nil && strings.EqualFold(strings.TrimSpace(ans), "Load")
+	}
+	fmt.Fprintln(out, "Found instruction file(s):")
+	for _, f := range files {
+		if f.Size >= 1024 {
+			fmt.Fprintf(out, "  - %s (%.1f KiB)\n", f.Path, float64(f.Size)/1024.0)
+		} else {
+			fmt.Fprintf(out, "  - %s (%d B)\n", f.Path, f.Size)
+		}
+	}
+	fmt.Fprint(out, "Load into agent context? [y/N]: ")
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && len(line) == 0 {
+		return false
+	}
+	ans := strings.ToLower(strings.TrimSpace(line))
+	return ans == "y" || ans == "yes"
 }

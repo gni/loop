@@ -47,9 +47,6 @@ func (c ChatCapabilities) Merge(other ChatCapabilities) ChatCapabilities {
 
 // UIConfig groups terminal presentation, streaming display, and editor settings.
 type UIConfig struct {
-	Logo               bool   `json:"logo"`
-	ReducedMotion      bool   `json:"reduced_motion"`
-	LogoBrightness     int    `json:"logo_brightness"`
 	PromptMaxLines     int    `json:"prompt_max_lines,omitempty"`
 	ShowThinking       bool   `json:"show_thinking"`
 	MarkdownRender     bool   `json:"markdown_render"`
@@ -82,33 +79,27 @@ type InferenceConfig struct {
 	Temperature            float64                   `json:"temperature"`
 	FrequencyPenalty       float64                   `json:"frequency_penalty"`
 	PresencePenalty        float64                   `json:"presence_penalty,omitempty"`
-	SystemInstruction      string                    `json:"system_instruction"`
+	SystemInstruction      string                    `json:"system_instruction,omitempty"`
 	ChatCapabilities       ChatCapabilities          `json:"chat_capabilities"`
 	ReasoningEffort        string                    `json:"reasoning_effort,omitempty"`
 	Providers              map[string]ProviderConfig `json:"providers,omitempty"`
 	ActiveProvider         string                    `json:"active_provider,omitempty"`
 	MaxCompletionTokens    int                       `json:"max_completion_tokens,omitempty"`
-	CompactPrompt          bool                      `json:"compact_prompt"`
 	ToolExposure           string                    `json:"tool_exposure,omitempty"`
 	Timeout                int                       `json:"timeout"`
 	PromptCacheBreakpoints bool                      `json:"prompt_cache_breakpoints"`
 }
 
-// ContextConfig groups context window, compaction, step limits, and subagent budgets.
+// ContextConfig groups context window, compaction, and step limits.
 type ContextConfig struct {
 	MaxReasoningSteps    int     `json:"max_reasoning_steps"`
 	AdaptiveSteps        bool    `json:"adaptive_steps"`
-	SubagentTimeout      int     `json:"subagent_timeout,omitempty"`
-	SubagentTokenBudget  int     `json:"subagent_token_budget,omitempty"`
-	MaxSubagentDepth     int     `json:"max_subagent_depth,omitempty"`
 	ContextWindowLimit   int     `json:"context_window_limit"`
 	ContextProfile       string  `json:"context_profile,omitempty"`
 	AutoAdaptContext     bool    `json:"auto_adapt_context"`
 	HistoryCompression   string  `json:"history_compression,omitempty"`
 	MinContextWindow     int     `json:"min_context_window,omitempty"`
 	CompressionThreshold float64 `json:"compression_threshold"`
-	RecapInterval        int     `json:"recap_interval,omitempty"`
-	Recap                bool    `json:"recap"`
 }
 
 // SafetyConfig groups execution approval, guards, hooks, and tool constraints.
@@ -129,7 +120,6 @@ type SafetyConfig struct {
 	ParallelToolCalls        bool     `json:"parallel_tool_calls"`
 	BatchFailFast            bool     `json:"batch_fail_fast"`
 	ShellTimeout             int      `json:"shell_timeout,omitempty"`
-	ShellScanDefaults        bool     `json:"shell_scan_defaults"`
 	ExtensionTimeout         int      `json:"extension_timeout,omitempty"`
 	MaxToolOutputBytes       int      `json:"max_tool_output_bytes,omitempty"`
 }
@@ -156,7 +146,6 @@ type ResourceConfig struct {
 	MCP                  bool                       `json:"mcp"`
 	DebugLogFile         string                     `json:"debug_log_file,omitempty"`
 	DebugLogPayloads     bool                       `json:"debug_log_payloads"`
-	PromptsFile          string                     `json:"prompts_file,omitempty"`
 }
 
 type Config struct {

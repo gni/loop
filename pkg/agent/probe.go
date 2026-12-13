@@ -128,9 +128,9 @@ func (p *OpenAICompatibleProvider) probeServerCapabilitiesHTTP(ctx context.Conte
 				SupportsThinking          bool `json:"supports_thinking"`
 			} `json:"chat_template_caps"`
 			DefaultGenerationSettings struct {
-				NCtx       int                    `json:"n_ctx"`
-				MaxContext int                    `json:"max_context"`
-				Params     map[string]interface{} `json:"params"`
+				NCtx       int            `json:"n_ctx"`
+				MaxContext int            `json:"max_context"`
+				Params     map[string]any `json:"params"`
 			} `json:"default_generation_settings"`
 		}
 		readProps, status := p.readServerMetadataStatus(checkCtx, base.String(), 128*1024, &props)

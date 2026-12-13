@@ -1,7 +1,6 @@
 package history
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -57,9 +56,6 @@ type ChatHistory struct {
 	searchPending                                   bool
 	previousSink                                    func(agent.Event) error
 	stopMouse                                       func()
-	logoEnabled, logoVisible                        bool
-	logoFrame                                       int
-	logoStop, logoDone                              chan struct{}
 	sessionID                                       string
 	drawn                                           []string
 	drawnHint                                       string
@@ -90,7 +86,6 @@ type ChatHistory struct {
 	lastCollapseResults                             bool
 	replayPending, allowActiveReplay                bool
 	notice                                          string
-	nativeHasOutput                                 bool
 	resetSequence                                   atomic.Uint64
 	closed                                          atomic.Bool
 }
@@ -387,7 +382,7 @@ func (h *ChatHistory) ensureNativeBufferLocked(width, bottom int) {
 }
 
 // SyncNativeScreenLocked synchronizes the native-scroll shadow screen after a
-// full-screen redraw and paints any active startup logo or slash-menu overlay
+// full-screen redraw and paints any active menu overlay
 // without emitting partial scroll regions.
 func (h *ChatHistory) SyncNativeScreenLocked(transcript []byte) {
 	if h.closed.Load() {
@@ -410,8 +405,6 @@ func (h *ChatHistory) SyncNativeScreenLocked(transcript []byte) {
 	h.browsing = false
 	h.drawn = nil
 	h.drawnHint = ""
-	h.logoVisible = false
-	h.nativeHasOutput = len(bytes.TrimSpace(transcript)) > 0
 	if len(transcript) > 0 {
 		_, _ = h.buffer.Write(transcript)
 		if h.buffer.Base() > 0 {
@@ -425,9 +418,6 @@ func (h *ChatHistory) SyncNativeScreenLocked(transcript []byte) {
 func (h *ChatHistory) onNativeBeforeWriteLocked() {
 	if h.closed.Load() || !h.isNativeScroll() {
 		return
-	}
-	if h.logoVisible {
-		h.clearChatLogoLocked()
 	}
 	if h.slashMenuOpen {
 		h.slashForced = false
@@ -465,9 +455,6 @@ func (h *ChatHistory) onNativeOutputLocked(data []byte) {
 	width, height := ui.GetTerminalSize()
 	bottom := style.ConsoleScrollBottom(height, ui.GetUI().GetPasteLinesOffset())
 	h.ensureNativeBufferLocked(width, bottom)
-	if strings.TrimSpace(style.StripAnsi(string(data))) != "" {
-		h.nativeHasOutput = true
-	}
 	_, _ = h.buffer.Write(data)
 	if h.buffer.Base() > 64 {
 		_, _ = h.buffer.Write([]byte("\x1b[3J"))
@@ -506,7 +493,7 @@ func (h *ChatHistory) paintNativeOverlayToLocked(dest io.Writer) {
 		hint = h.queueMenuHintLocked(width, theme)
 	}
 
-	hasOverlay := h.logoVisible || h.shouldRenderSlashMenuLocked() || h.shouldRenderQueueMenuLocked()
+	hasOverlay := h.shouldRenderSlashMenuLocked() || h.shouldRenderQueueMenuLocked()
 	if hasOverlay || len(h.drawn) > 0 {
 		prev := h.drawn
 		if prev == nil {

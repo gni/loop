@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/resources"
 )
 
@@ -25,6 +26,62 @@ func (a *Agent) emitOnceMemoryError(msg string) {
 	a.emit(Event{Type: "integration_error", Output: msg, IsError: true})
 }
 
+// Keep the same top-down memory excerpt across turns for prompt caching.
+func memoryExcerpt(text string, budget int) string {
+	if len(text) <= budget {
+		return text
+	}
+	const notice = "\n[Memory excerpt. Read the file for full context.]"
+	var out strings.Builder
+	for block := range strings.SplitSeq(text, "\n\n") {
+		remaining := budget - len(notice) - out.Len()
+		if remaining <= 2 {
+			break
+		}
+		if out.Len() > 0 {
+			out.WriteString("\n\n")
+			remaining -= 2
+		}
+		out.WriteString(filetool.UTF8SafePrefix(block, min(remaining, 2048)))
+	}
+	out.WriteString(notice)
+	return out.String()
+}
+
+// approveInstructions always confirms LOOP.md / AGENTS.md with the user before
+// loading them into the prompt. Approval is kept only in memory for the current
+// session and exact file digest; changing a file or restarting re-confirms.
+func (a *Agent) approveInstructions(files []resources.InstructionFile) bool {
+	if len(files) == 0 {
+		return false
+	}
+	digest := resources.InstructionsDigest(files)
+	a.stateMu.Lock()
+	if a.instructionDecisionSet && a.instructionDecisionDigest == digest {
+		approved := a.instructionApproved
+		a.stateMu.Unlock()
+		return approved
+	}
+	a.stateMu.Unlock()
+
+	approved := false
+	if a.ConfirmInstructions != nil {
+		approved = a.ConfirmInstructions(files)
+	} else {
+		a.LLMProviderMu.RLock()
+		autoApprove := a.Config != nil && a.Config.AutoApprove
+		a.LLMProviderMu.RUnlock()
+		approved = autoApprove
+	}
+
+	a.stateMu.Lock()
+	a.instructionDecisionDigest = digest
+	a.instructionDecisionSet = true
+	a.instructionApproved = approved
+	a.stateMu.Unlock()
+	return approved
+}
+
 func (a *Agent) LoadMemoryContext() string {
 	if a == nil || (a.Config != nil && !a.Config.ContextFiles) {
 		return ""
@@ -34,9 +91,8 @@ func (a *Agent) LoadMemoryContext() string {
 	if a.Config != nil && a.Config.MemoryPolicy != "" {
 		policy = strings.ToLower(strings.TrimSpace(a.Config.MemoryPolicy))
 	}
-	read := func(path, kind string) bool {
-		optional := strings.HasSuffix(strings.ToUpper(path), "MEMORY.MD")
-		if optional && policy == "off" {
+	readMemory := func(path string) bool {
+		if policy == "off" {
 			return false
 		}
 		content, exists, err := resources.ReadCachedTextFile(path, 256<<10)
@@ -48,49 +104,44 @@ func (a *Agent) LoadMemoryContext() string {
 			return true
 		}
 		if text := strings.TrimSpace(content); text != "" {
-			if optional && policy == "auto" {
-				// Use a deterministic top-down excerpt (empty query) so the
-				// system prompt prefix never shifts when the user prompt changes.
-				text = relevantKnowledge(text, "", max(512, min(4096, a.GetContextCeiling()/8)))
+			if policy == "auto" {
+				text = memoryExcerpt(text, max(512, min(4096, a.GetContextCeiling()/8)))
 			}
-			fmt.Fprintf(&output, "\n\n%s (%s):\n%s", kind, path, text)
+			fmt.Fprintf(&output, "\n\nProject memory (%s):\n%s", path, text)
 		}
 		return true
 	}
 
 	agentDir := resources.AgentDirectory(a.ConfigPath)
-	read(filepath.Join(agentDir, "LOOP.md"), "User directives")
-
-	trusted := a.Config == nil || a.Config.ProjectResources
-	if !trusted {
-		read(filepath.Join(agentDir, "MEMORY.md"), "Project architecture and learnings")
-		instructions, diagnostics := resources.InstructionsForDirectories(agentDir)
-		output.WriteString(instructions)
-		for _, diagnostic := range diagnostics {
-			a.emitOnceMemoryError(diagnostic.Path + ": " + diagnostic.Message)
-		}
-		return output.String()
-	}
-
 	roots := resources.Ancestors(a.WorkspaceRoot)
-	loadedMemory := false
-	for i := len(roots) - 1; i >= 0; i-- {
-		if read(filepath.Join(roots[i], "MEMORY.md"), "Project architecture and learnings") || read(filepath.Join(roots[i], ".loop", "MEMORY.md"), "Project architecture and learnings") {
-			loadedMemory = true
-			break
-		}
-	}
-	if !loadedMemory {
-		read(filepath.Join(agentDir, "MEMORY.md"), "Project architecture and learnings")
-	}
 
-	dirs := make([]string, 0, 1+len(roots))
-	dirs = append(dirs, agentDir)
-	dirs = append(dirs, roots...)
-	instructions, diagnostics := resources.InstructionsForDirectories(dirs...)
-	output.WriteString(instructions)
+	// Collect LOOP.md + AGENTS.md (user-global and workspace), always confirming
+	// with the user before injecting into agent context.
+	instrDirs := make([]string, 0, 1+len(roots))
+	instrDirs = append(instrDirs, agentDir)
+	instrDirs = append(instrDirs, roots...)
+	files, diagnostics := resources.DiscoverInstructions(instrDirs...)
 	for _, diagnostic := range diagnostics {
 		a.emitOnceMemoryError(diagnostic.Path + ": " + diagnostic.Message)
 	}
+	if len(files) > 0 && a.approveInstructions(files) {
+		output.WriteString(resources.FormatInstructions(files))
+	}
+
+	// Optional MEMORY.md (workspace when trusted, else user-global).
+	trusted := a.Config == nil || a.Config.ProjectResources
+	loadedMemory := false
+	if trusted {
+		for i := len(roots) - 1; i >= 0; i-- {
+			if readMemory(filepath.Join(roots[i], "MEMORY.md")) || readMemory(filepath.Join(roots[i], ".loop", "MEMORY.md")) {
+				loadedMemory = true
+				break
+			}
+		}
+	}
+	if !loadedMemory {
+		readMemory(filepath.Join(agentDir, "MEMORY.md"))
+	}
+
 	return output.String()
 }

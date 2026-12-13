@@ -65,10 +65,7 @@ func CompactionLimitWithLimits(effectiveLimit int, bounds limits.Limits, ratio .
 	}
 
 	reserve = max(reserve, minimumReserve)
-	limit := min(effectiveLimit-reserve, int(r*float64(effectiveLimit)))
-	if limit < 1 {
-		limit = 1
-	}
+	limit := max(min(effectiveLimit-reserve, int(r*float64(effectiveLimit))), 1)
 	return limit
 }
 
@@ -318,7 +315,7 @@ func (a *Agent) CompressHistoryWithOutcome(
 	readFiles := sortedMapKeys(readFilesMap)
 	modifiedFiles := sortedMapKeys(modifiedFilesMap)
 
-	summaryPrompt := fmt.Sprintf(a.PromptCatalog().SystemPromptsSnapshot().CompressionPrompt, transcript)
+	summaryPrompt := fmt.Sprintf(domaintool.CompressionPrompt, transcript)
 	if len(instructions) > 0 && strings.TrimSpace(instructions[0]) != "" {
 		summaryPrompt += fmt.Sprintf("\n\nUser Instructions for Focus: %s", strings.TrimSpace(instructions[0]))
 	}
@@ -478,7 +475,7 @@ func (a *Agent) CompressHistoryWithOutcome(
 		Usage:                 &usage,
 		Role:                  "user",
 		ContextKind:           "summary",
-		Content:               fmt.Sprintf(domaintool.RuntimeMessage("compression_summary_scaffold", "[System: Below is a summary of the earlier conversation history:%s\n%s]"), fileOpsHeader, summaryAssistantMsg.Content),
+		Content:               fmt.Sprintf("[System: Below is a summary of the earlier conversation history:%s\n%s]", fileOpsHeader, summaryAssistantMsg.Content),
 	}
 
 	keptMessages := make([]db.Message, 0, len(snapshot[keepIdx:]))

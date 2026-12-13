@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
-	"sort"
 	"strings"
 	"unicode"
 )
@@ -32,75 +30,10 @@ type JSONSchema struct {
 }
 
 var (
-	schemaPriorityKeys = []string{"path", "target_file", "targetFile", "file_path", "filePath", "file", "target", "command"}
-	todoIDKeys         = []string{"id", "task_id", "taskId", "number", "index", "key"}
-	todoDescKeys       = []string{"task", "content", "description", "title", "name", "text", "desc", "summary", "item", "body", "label", "value"}
-	todoStatusKeys     = []string{"status", "state"}
+	todoIDKeys     = []string{"id", "task_id", "taskId", "number", "index", "key"}
+	todoDescKeys   = []string{"task", "content", "description", "title", "name", "text", "desc", "summary", "item", "body", "label", "value"}
+	todoStatusKeys = []string{"status", "state"}
 )
-
-func isPrioritySchemaKey(key string) bool {
-	return slices.Contains(schemaPriorityKeys, key)
-}
-
-// MarshalJSON guarantees deterministic property ordering with file paths first.
-func (j JSONSchema) MarshalJSON() ([]byte, error) {
-	propsParts := make([]string, 0, len(j.Properties))
-
-	for _, key := range schemaPriorityKeys {
-		if prop, ok := j.Properties[key]; ok {
-			propBytes, err := json.Marshal(prop)
-			if err != nil {
-				return nil, err
-			}
-			propsParts = append(propsParts, fmt.Sprintf("%q:%s", key, string(propBytes)))
-		}
-	}
-
-	var otherKeys []string
-	for k := range j.Properties {
-		if !isPrioritySchemaKey(k) {
-			otherKeys = append(otherKeys, k)
-		}
-	}
-	sort.Strings(otherKeys)
-
-	for _, k := range otherKeys {
-		propBytes, err := json.Marshal(j.Properties[k])
-		if err != nil {
-			return nil, err
-		}
-		propsParts = append(propsParts, fmt.Sprintf("%q:%s", k, string(propBytes)))
-	}
-
-	propsJSON := "{" + strings.Join(propsParts, ",") + "}"
-
-	var requiredJSON string
-	if len(j.Required) > 0 {
-		orderedReq := make([]string, 0, len(j.Required))
-		for _, key := range schemaPriorityKeys {
-			for _, rk := range j.Required {
-				if rk == key {
-					orderedReq = append(orderedReq, rk)
-					break
-				}
-			}
-		}
-		for _, rk := range j.Required {
-			if !isPrioritySchemaKey(rk) {
-				orderedReq = append(orderedReq, rk)
-			}
-		}
-		reqBytes, err := json.Marshal(orderedReq)
-		if err != nil {
-			return nil, err
-		}
-		requiredJSON = fmt.Sprintf(",%q:%s", "required", string(reqBytes))
-	}
-
-	typeName := FirstNonEmpty(j.Type, "object")
-	fullJSON := fmt.Sprintf("{%q:%q,%q:%s%s}", "type", typeName, "properties", propsJSON, requiredJSON)
-	return mergeSchema([]byte(fullJSON), j.Extra)
-}
 
 // FunctionDefinition specifies the tool name, description, and parameter schema.
 type FunctionDefinition struct {
@@ -134,7 +67,6 @@ type AgentContext interface {
 	GetTaskStatus(taskID string) (string, string, error)
 	KillTask(taskID string) error
 	Context() context.Context
-	HasSubagent(name string) bool
 }
 
 // BackgroundTaskOptions carries process settings without rewriting shell input.
@@ -165,31 +97,12 @@ type FileMutationRecorder interface {
 }
 
 type AtomicWriteSettings interface{ IsAtomicWritesEnabled() bool }
-type CodeIndexInvalidator interface{ InvalidateCodeIndex(string) }
 
 // ToolExecutor defines the operational contract for executing a tool.
 type ToolExecutor interface {
 	Name() string
 	Definition() Tool
 	Execute(ctx AgentContext, arguments string) (string, error)
-}
-
-// GetPromptSnippet retrieves the prompt snippet for a tool executor.
-func GetPromptSnippet(t ToolExecutor) string {
-	if pc, ok := t.(interface{ PromptSnippet() string }); ok {
-		if s := pc.PromptSnippet(); s != "" {
-			return s
-		}
-	}
-	return t.Definition().Function.Description
-}
-
-// GetPromptGuidelines retrieves the prompt guidelines for a tool executor.
-func GetPromptGuidelines(t ToolExecutor) []string {
-	if pc, ok := t.(interface{ PromptGuidelines() []string }); ok {
-		return pc.PromptGuidelines()
-	}
-	return nil
 }
 
 // TodoItem represents an individual task in the agent's plan.
@@ -573,18 +486,6 @@ func ResolveAskUserRecommendation(options []AskUserOption, recommended string) (
 		return normalized, "Other"
 	}
 	return normalized, ""
-}
-
-// DefaultAskUserSelection resolves the fallback option when interactive prompting is bypassed.
-func DefaultAskUserSelection(options []AskUserOption, recommended string) string {
-	normalized, resolved := ResolveAskUserRecommendation(options, recommended)
-	if resolved != "" {
-		return resolved
-	}
-	if len(normalized) > 0 {
-		return normalized[0].Label
-	}
-	return "Confirmed"
 }
 
 // ParseToolArguments unmarshals arguments into dest; if arguments is a plain string

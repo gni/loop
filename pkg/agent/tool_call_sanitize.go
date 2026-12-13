@@ -111,13 +111,9 @@ func sanitizeToolArgField(normName, key, val string) (string, bool) {
 		if lowerKey == "command" || lowerKey == "cmd" {
 			return stripXMLToolBleed(val)
 		}
-	case "web_fetch":
-		if lowerKey == "url" || lowerKey == "uri" {
-			return filetool.SanitizeLeakedToolPath(val)
-		}
-	case "load_skill", "load_mcp", "inspect_subagent", "remove_subagent":
+	case "load_skill", "load_mcp":
 		switch lowerKey {
-		case "name", "skill", "skill_name", "server", "agent_name", "subagent_name", "agent", "subagent":
+		case "name", "skill", "skill_name", "server":
 			return filetool.SanitizeLeakedToolPath(val)
 		}
 	case "get_task_status", "stop_task":
@@ -158,6 +154,12 @@ func stripXMLToolBleed(val string) (string, bool) {
 	return strings.TrimRight(val[:loc[0]], " \t\r\n"), true
 }
 
+// Only inspect the ASCII error marker. A successful tool result can contain
+// an entire source file, including many capital letters and angle brackets.
+func hasPrefixFold(text, prefix string) bool {
+	return len(text) >= len(prefix) && strings.EqualFold(text[:len(prefix)], prefix)
+}
+
 // sanitizeHistoricalToolError neutralizes leaked XML tool-call tags inside
 // historical failed tool outputs before resending conversation history to the
 // model so broken server-side XML echoes cannot poison subsequent turns.
@@ -166,11 +168,10 @@ func sanitizeHistoricalToolError(content string, isError bool) string {
 		return content
 	}
 	trimmed := strings.TrimSpace(content)
-	lower := strings.ToLower(trimmed)
 	looksLikeError := isError ||
-		strings.HasPrefix(lower, "error:") ||
-		strings.HasPrefix(lower, "error [") ||
-		strings.HasPrefix(lower, "[error")
+		hasPrefixFold(trimmed, "error:") ||
+		hasPrefixFold(trimmed, "error [") ||
+		hasPrefixFold(trimmed, "[error")
 	if !looksLikeError || !xmlToolBleedRegex.MatchString(content) {
 		return content
 	}

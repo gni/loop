@@ -148,7 +148,7 @@ func (e *TurnEngine) prepareToolCallPlan(
 		}
 		// Enabled, allowed, non-hidden tools whose schema was omitted only to
 		// save prompt tokens remain callable directly; expose them for later steps.
-		run.NoteDiscoveredTool(ctx, tc.Function.Name)
+		e.agent.exposeDiscoveredTools(ctx, tc.Function.Name)
 	}
 
 	executor, prepared, err := e.agent.Registry.Prepare(tc.Function.Name, tc.Function.Arguments)

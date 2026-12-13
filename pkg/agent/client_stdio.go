@@ -86,20 +86,21 @@ func (c *mcpClient) startStdio() error {
 		defer stdout.Close()
 		defer c.failPendingRequests()
 		defer func() { _ = process.KillProcessGroup(cmd) }()
-		scanner := bufio.NewScanner(stdout)
-		scanner.Buffer(make([]byte, 0, 64*1024), 4*1024*1024)
-		for scanner.Scan() {
-			line := strings.TrimSpace(scanner.Text())
-			if line == "" || (!strings.HasPrefix(line, "{") && !strings.HasPrefix(line, "[")) {
-				continue
+		reader := bufio.NewReaderSize(stdout, 64<<10)
+		for {
+			rawLine, err := reader.ReadString('\n')
+			if line := strings.TrimSpace(rawLine); line != "" && (strings.HasPrefix(line, "{") || strings.HasPrefix(line, "[")) {
+				mcpLog("[MCP Rx] bytes=%d [payload omitted]\n", len(line))
+				c.handleMessage(line)
 			}
-			mcpLog("[MCP Rx] bytes=%d [payload omitted]\n", len(line))
-			c.handleMessage(line)
-		}
-		if err := scanner.Err(); err != nil {
-			mcpLog("stdio stream error for '%s': %v\n", c.name, err)
-		} else {
-			mcpLog("stdio stream closed for '%s'\n", c.name)
+			if err != nil {
+				if err != io.EOF {
+					mcpLog("stdio stream error for '%s': %v\n", c.name, err)
+				} else {
+					mcpLog("stdio stream closed for '%s'\n", c.name)
+				}
+				break
+			}
 		}
 	}()
 	go func() {

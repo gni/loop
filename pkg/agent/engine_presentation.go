@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/task"
 	"loop/pkg/ui/style"
 )
 
@@ -41,9 +40,6 @@ func (r *mainRenderer) ToolOutput(w io.Writer, theme style.UITheme, output strin
 }
 
 func (r *mainRenderer) ToolOutputWithStats(w io.Writer, theme style.UITheme, output string, isError bool, toolName, args string, bodyStreamed bool, lineChanges *evidence.LineChanges) {
-	if toolName == "task_state" && !isError && !task.ShowProgressNotice(output, args) {
-		return
-	}
 	if r.a != nil && r.a.UI != nil {
 		collapse := r.a.LiveSettings().CollapseResults
 		var rendered bytes.Buffer

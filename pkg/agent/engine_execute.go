@@ -32,12 +32,10 @@ func (e *TurnEngine) ExecuteToolCalls(
 	e.batchFailure = ""
 	e.batchFailureHard = false
 	e.batchDependencySkipped = false
-	e.batchFailures = nil
 	defer func() {
 		e.batchFailure = ""
 		e.batchFailureHard = false
 		e.batchDependencySkipped = false
-		e.batchFailures = nil
 	}()
 	defer func() {
 		if marker, ok := sr.(PendingWritePresenter); ok {
@@ -68,11 +66,6 @@ func (e *TurnEngine) ExecuteToolCalls(
 			return halted, aborted
 		}
 		i++
-	}
-	if !e.batchDependencySkipped {
-		if reminder := e.formatBatchFailureReminder(len(calls)); reminder != "" {
-			sink.Append(db.Message{Role: "user", ContextKind: "runtime", Content: reminder})
-		}
 	}
 	return false, false
 }
@@ -314,14 +307,14 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 					defer func() { <-sem }()
 				case <-ctx.Done():
 					p.toolErr = ctx.Err()
-					p.output = RuntimeMessagef("tool_interrupted", "error: tool execution interrupted (%s)", "cancelled before execution")
+					p.output = "error: tool execution interrupted (cancelled before execution)"
 					return
 				}
 			}
 
 			if ctx.Err() != nil {
 				p.toolErr = ctx.Err()
-				p.output = RuntimeMessagef("tool_interrupted", "error: tool execution interrupted (%s)", "cancelled during execution")
+				p.output = "error: tool execution interrupted (cancelled during execution)"
 				return
 			}
 
@@ -330,7 +323,7 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 			p.rich = rich
 			if ctx.Err() != nil {
 				p.toolErr = ctx.Err()
-				p.output = RuntimeMessagef("tool_interrupted", "error: tool execution interrupted (%s)", "cancelled during execution")
+				p.output = "error: tool execution interrupted (cancelled during execution)"
 				return
 			}
 			p.output, p.toolErr = e.applyAfterHook(p.call, rich.Output, err)

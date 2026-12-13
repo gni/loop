@@ -15,12 +15,12 @@ var actionPolicy = ExecutionPolicy{RequiresApproval: true, RequiresPlan: true}
 // such as plan updates stay ordered without requiring filesystem approval.
 func PolicyForName(name, arguments string) ExecutionPolicy {
 	switch NormalizeName(name) {
-	case "read", "grep", "find_files", "list_directory", "search_symbols", "web_fetch", "get_task_status", "list_subagents", "inspect_subagent",
+	case "read", "grep", "find_files", "list_directory", "get_task_status",
 		"search_tools", "list_mcp_resources", "list_mcp_resource_templates":
 		return inspectionPolicy
 	case "ask_user", "load_skill":
 		return ExecutionPolicy{ReadOnly: true, RetrySafe: false}
-	case "todo", "task_state":
+	case "todo":
 		var args struct {
 			Action string `json:"action"`
 		}

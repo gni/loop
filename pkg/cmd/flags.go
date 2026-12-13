@@ -26,17 +26,13 @@ var (
 	contextLimitFlag        int
 	directCommandsFlag      bool
 	maxCompletionTokensFlag int
-	compactPrompt           bool
 	debugFileFlag           string
 	debugPayloadsFlag       bool
 	pqcFlag                 bool
 	pqcUpperFlag            bool
 	pqcStrictFlag           bool
 	pqcPassphraseEnvFlag    string
-	pqcTOTPFlag             string
-	maxSubagentDepthFlag    int
 	timeoutFlag             int
-	recapIntervalFlag       int
 	nostopModeFlag          string
 	nostopIntervalFlag      int
 )
@@ -88,10 +84,6 @@ func applyFlagOverrides(cmd *cobra.Command, cfg *config.Config) {
 	if cmd.Flags().Changed("steps") {
 		cfg.MaxReasoningSteps = maxStepsFlag
 	}
-	if cmd.Flags().Changed("recap") {
-		cfg.RecapInterval = recapIntervalFlag
-		cfg.Recap = recapIntervalFlag > 0
-	}
 	if cmd.Flags().Changed("reasoning") {
 		if normalized, err := config.ParseReasoningEffort(reasoningEffortFlag); err == nil {
 			cfg.ReasoningEffort = normalized
@@ -108,9 +100,6 @@ func applyFlagOverrides(cmd *cobra.Command, cfg *config.Config) {
 	if cmd.Flags().Changed("max-completion-tokens") {
 		cfg.MaxCompletionTokens = maxCompletionTokensFlag
 	}
-	if cmd.Flags().Changed("compact") {
-		cfg.CompactPrompt = compactPrompt
-	}
 	if cmd.Flags().Changed("debug-file") {
 		cfg.DebugLogFile = debugFileFlag
 	}
@@ -123,9 +112,6 @@ func applyFlagOverrides(cmd *cobra.Command, cfg *config.Config) {
 	if pqcStrictFlag {
 		cfg.Crypt.Enabled = true
 		cfg.Crypt.StrictTLS = true
-	}
-	if cmd.Flags().Changed("max-subagent-depth") {
-		cfg.MaxSubagentDepth = maxSubagentDepthFlag
 	}
 	if cmd.Flags().Changed("timeout") {
 		cfg.Timeout = timeoutFlag
@@ -169,7 +155,6 @@ func initRootFlags(cmd *cobra.Command) {
 	cmd.PersistentFlags().IntVar(&contextLimitFlag, "context-limit", 0, fmt.Sprintf("Override context window limit (default: %d)", config.DefaultContextWindowLimit))
 	cmd.PersistentFlags().IntVar(&maxCompletionTokensFlag, "max-completion-tokens", 0, fmt.Sprintf("Override maximum completion/output tokens limit (default: %d)", config.DefaultMaxCompletionTokens))
 	cmd.PersistentFlags().BoolVar(&directCommandsFlag, "direct", false, "Enable direct execution of local shell commands (default: true in config)")
-	cmd.PersistentFlags().BoolVar(&compactPrompt, "compact", false, "Enable highly compressed system instructions for smaller models")
 	cmd.PersistentFlags().StringVar(&debugFileFlag, "debug-file", "", "Path to debug execution log file (disabled by default; also LOOP_DEBUG_FILE)")
 	cmd.PersistentFlags().BoolVar(&debugPayloadsFlag, "debug-payloads", false, "Include exact API wire JSON payloads (auth redacted), responses, and tool outputs in debug log")
 	cmd.PersistentFlags().BoolVar(&pqcFlag, "pqc", false, "Enable post-quantum hybrid cryptography, PQC TLS 1.3, and encrypted vault unlock")
@@ -177,10 +162,7 @@ func initRootFlags(cmd *cobra.Command) {
 	_ = cmd.PersistentFlags().MarkHidden("PQC")
 	cmd.PersistentFlags().BoolVar(&pqcStrictFlag, "pqc-strict", false, "Enforce PQC-only TLS 1.3 key exchange (reject classical fallback on non-loopback endpoints)")
 	cmd.PersistentFlags().StringVar(&pqcPassphraseEnvFlag, "pqc-passphrase-env", "LOOP_PQC_PASSPHRASE", "Environment variable providing PQC vault passphrase for non-interactive unlock")
-	cmd.PersistentFlags().StringVar(&pqcTOTPFlag, "pqc-totp", "", "Authenticator TOTP or recovery code for non-interactive PQC unlock (or LOOP_PQC_TOTP)")
-	cmd.PersistentFlags().IntVar(&maxSubagentDepthFlag, "max-subagent-depth", 0, "Maximum subagent nesting depth (default: 0, leaf subagents cannot spawn further subagents)")
 	cmd.PersistentFlags().IntVar(&timeoutFlag, "timeout", 0, "Override LLM request timeout in seconds (default: 120)")
 	cmd.PersistentFlags().StringVar(&nostopModeFlag, "nostop", "", "Nonstop pacing: eco, balanced, continuous (require --nostop-interval), or off")
 	cmd.PersistentFlags().IntVar(&nostopIntervalFlag, "nostop-interval", 0, "Required pause in seconds for nostop; zero allowed only in continuous mode")
-	cmd.PersistentFlags().IntVar(&recapIntervalFlag, "recap", 5, "Inject a turn/token recap into the agent history every N reasoning steps (negative disables)")
 }

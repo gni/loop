@@ -2,7 +2,9 @@ package sse
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -37,7 +39,7 @@ func (c *ctxReader) Read(p []byte) (int, error) {
 }
 
 type Reader struct {
-	scanner    *bufio.Scanner
+	br         *bufio.Reader
 	source     *ctxReader
 	closer     io.Closer
 	OnActivity func()
@@ -56,9 +58,43 @@ func NewLimitedReader(input io.Reader, maxBytes int64) *Reader {
 func NewReader(input io.Reader) *Reader {
 	source := &ctxReader{r: input}
 	closer, _ := input.(io.Closer)
-	scanner := bufio.NewScanner(source)
-	scanner.Buffer(make([]byte, 64<<10), MaxEventBytes)
-	return &Reader{scanner: scanner, source: source, closer: closer}
+	return &Reader{br: bufio.NewReaderSize(source, 32<<10), source: source, closer: closer}
+}
+
+// readLine reads one LF-delimited line via bufio.Reader, safely handling lines
+// larger than 64 KiB while enforcing MaxEventBytes and any response byte cap.
+func (r *Reader) readLine() (string, error) {
+	var buf bytes.Buffer
+	for {
+		frag, err := r.br.ReadSlice('\n')
+		if len(frag) > 0 {
+			if r.limited {
+				r.remaining -= int64(len(frag))
+				if r.remaining < 0 {
+					return "", fmt.Errorf("SSE response exceeds byte limit")
+				}
+			}
+			if buf.Len()+len(frag) > MaxEventBytes+2 {
+				return "", fmt.Errorf("SSE line exceeds 8 MiB")
+			}
+			buf.Write(frag)
+		}
+		if errors.Is(err, bufio.ErrBufferFull) {
+			continue
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) && buf.Len() > 0 {
+				return trimLineEnding(buf.String()), nil
+			}
+			return "", err
+		}
+		return trimLineEnding(buf.String()), nil
+	}
+}
+
+func trimLineEnding(s string) string {
+	s = strings.TrimSuffix(s, "\n")
+	return strings.TrimSuffix(s, "\r")
 }
 
 func (r *Reader) Read(ctx context.Context) (Event, error) {
@@ -85,21 +121,30 @@ func (r *Reader) Read(ctx context.Context) (Event, error) {
 	var event Event
 	var data strings.Builder
 	seen := false
-	for r.scanner.Scan() {
+	for {
+		line, err := r.readLine()
+		if err != nil {
+			if ctx != nil {
+				if cerr := ctx.Err(); cerr != nil {
+					return Event{}, cerr
+				}
+			}
+			if errors.Is(err, io.EOF) {
+				if seen {
+					event.Data = strings.TrimSuffix(data.String(), "\n")
+					return event, nil
+				}
+				return Event{}, io.EOF
+			}
+			return Event{}, err
+		}
 		if ctx != nil {
-			if err := ctx.Err(); err != nil {
-				return Event{}, err
+			if cerr := ctx.Err(); cerr != nil {
+				return Event{}, cerr
 			}
 		}
 		if r.OnActivity != nil {
 			r.OnActivity()
-		}
-		line := r.scanner.Text()
-		if r.limited {
-			r.remaining -= int64(len(line) + 1)
-			if r.remaining < 0 {
-				return Event{}, fmt.Errorf("SSE response exceeds byte limit")
-			}
 		}
 		if line == "" {
 			if seen {
@@ -130,17 +175,4 @@ func (r *Reader) Read(ctx context.Context) (Event, error) {
 			seen = true
 		}
 	}
-	if ctx != nil {
-		if err := ctx.Err(); err != nil {
-			return Event{}, err
-		}
-	}
-	if err := r.scanner.Err(); err != nil {
-		return Event{}, err
-	}
-	if seen {
-		event.Data = strings.TrimSuffix(data.String(), "\n")
-		return event, nil
-	}
-	return Event{}, io.EOF
 }

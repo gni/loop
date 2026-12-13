@@ -10,7 +10,6 @@ import (
 	"strings"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/swarm"
 	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/ui/interactive"
@@ -50,15 +49,11 @@ func HandleProviderCommand(
 	kiReader *keyInterceptorReader,
 ) {
 	calcHistoryTokens := func() (int, int, bool) {
-		var mam *swarm.MultiAgentManager
-		if kiReader != nil {
-			mam = kiReader.MAM
-		}
 		var msgs []db.Message
 		if messages != nil {
 			msgs = *messages
 		}
-		return calculateActiveTokenUsage(a, msgs, activeToolAllowlist(kiReader), mam)
+		return calculateActiveTokenUsage(a, msgs, activeToolAllowlist(kiReader))
 	}
 
 	syncStatus := func() {
@@ -66,7 +61,11 @@ func HandleProviderCommand(
 	}
 
 	applyMutation := func(mutate func(next *config.Config) bool) bool {
-		next := interactive.CloneProviderConfig(a.Config)
+		next, err := a.Configuration()
+		if err != nil {
+			fmt.Fprintf(w, "error: %v\n", err)
+			return false
+		}
 		if !mutate(next) {
 			return false
 		}
@@ -316,7 +315,7 @@ func listProviders(w io.Writer, cfg *config.Config, theme UITheme) {
 func printProviderHelp(w io.Writer, theme UITheme) {
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, style.NewStyle().Foreground(theme.Primary).Bold(true).Render("Usage:"))
-	fmt.Fprintln(w, "  /provider                                  Open custom interactive provider configuration page")
+	fmt.Fprintln(w, "  /provider                                  Open interactive provider configuration menu")
 	fmt.Fprintln(w, "  /provider <name> [model]                   Directly switch active provider (or /p <name>)")
 	fmt.Fprintln(w, "  /provider list                             List configured providers")
 	fmt.Fprintln(w, "  /provider add <name> <url> [key] [model]   Add a new provider profile")

@@ -73,11 +73,6 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 	}
 
 	promptPrefix := GetPromptSymbol(nil)
-	if kiReader != nil && kiReader.MAM != nil {
-		if name := kiReader.MAM.ActiveAgentName(); name != "" {
-			promptPrefix = fmt.Sprintf("[%s]%s", name, promptPrefix)
-		}
-	}
 
 	qLen := 0
 	if kiReader != nil {

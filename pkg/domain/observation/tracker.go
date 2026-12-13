@@ -1,6 +1,7 @@
 package observation
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -19,12 +20,12 @@ type FileObservation struct {
 	ModTime time.Time
 	Size    int64
 	ReadAt  time.Time
+	Lines   int
 	Ranges  []LineRange
 }
 
 type LineRange struct {
 	Start, End int
-	Complete   bool
 }
 
 type FileObservationTracker struct {
@@ -52,41 +53,47 @@ func (fot *FileObservationTracker) SetDisabled(disabled bool) {
 	fot.observations = make(map[string]FileObservation)
 }
 
-func (fot *FileObservationTracker) recordFile(absPath string, data []byte) {
-	if fot == nil {
+func (obs FileObservation) fullyRead() bool {
+	return len(obs.Ranges) == 1 && obs.Ranges[0].Start == 1 && obs.Ranges[0].End >= obs.Lines
+}
+
+// Only complete lines count toward a whole-file replacement. Coalesce all
+// adjoining pages, including when a later read fills a gap between two pages.
+func (obs *FileObservation) cover(start, end int) {
+	if start < 1 || start > end {
 		return
 	}
-	fot.mu.Lock()
-	defer fot.mu.Unlock()
-	if fot.disabled {
-		return
+	kept := obs.Ranges[:0]
+	for _, page := range obs.Ranges {
+		if start > page.End+1 || end < page.Start-1 {
+			kept = append(kept, page)
+			continue
+		}
+		start = min(start, page.Start)
+		end = max(end, page.End)
 	}
-
-	cleanPath := filepath.Clean(absPath)
-	hash := sha256.Sum256(data)
-
-	modTime := time.Now()
-	size := int64(len(data))
-	if fi, err := os.Stat(cleanPath); err == nil {
-		modTime = fi.ModTime()
-		size = fi.Size()
-	}
-
-	fot.observations[cleanPath] = FileObservation{
-		Path:    cleanPath,
-		SHA256:  hex.EncodeToString(hash[:]),
-		ModTime: modTime,
-		Size:    size,
-		ReadAt:  time.Now(),
+	obs.Ranges = append(kept, LineRange{start, end})
+	if len(obs.Ranges) > 128 {
+		obs.Ranges = append([]LineRange(nil), obs.Ranges[len(obs.Ranges)-128:]...)
 	}
 }
 
-func (fot *FileObservationTracker) RecordRead(absPath string, data []byte) {
-	fot.recordFile(absPath, data)
+func (fot *FileObservationTracker) RecordRead(path string, data []byte) {
+	fot.record(path, data, nil, false)
 }
 
-// Revision safety remains whole-file even when only a source window is shown.
 func (fot *FileObservationTracker) RecordReadRange(path string, data []byte, start, end int, complete bool) {
+	if !complete {
+		end = 0
+	}
+	fot.record(path, data, &LineRange{start, end}, false)
+}
+
+func (fot *FileObservationTracker) RecordMutation(path string, data []byte) {
+	fot.record(path, data, nil, true)
+}
+
+func (fot *FileObservationTracker) record(path string, data []byte, page *LineRange, mutation bool) {
 	if fot == nil {
 		return
 	}
@@ -98,31 +105,24 @@ func (fot *FileObservationTracker) RecordReadRange(path string, data []byte, sta
 		return
 	}
 	path = filepath.Clean(path)
-	entry := fot.observations[path]
+	entry, known := fot.observations[path]
+	// Targeted edits do not reveal the rest of a partially read file.
+	full := page == nil && (!mutation || !known || entry.fullyRead())
 	if entry.SHA256 != revision {
-		entry = FileObservation{Path: path, SHA256: revision, Size: int64(len(data))}
+		lines := bytes.Count(data, []byte{'\n'})
+		if len(data) == 0 || data[len(data)-1] != '\n' {
+			lines++
+		}
+		entry = FileObservation{Path: path, SHA256: revision, Size: int64(len(data)), Lines: lines}
 	}
 	entry.ReadAt = time.Now()
 	if info, err := os.Stat(path); err == nil {
 		entry.ModTime = info.ModTime()
 	}
-	if start > 0 && end >= start {
-		matched := false
-		for i := range entry.Ranges {
-			r := &entry.Ranges[i]
-			if r.Complete == complete && start <= r.End+1 && end >= r.Start-1 {
-				r.Start = min(r.Start, start)
-				r.End = max(r.End, end)
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			entry.Ranges = append(entry.Ranges, LineRange{start, end, complete})
-		}
-		if len(entry.Ranges) > 128 {
-			entry.Ranges = append([]LineRange(nil), entry.Ranges[len(entry.Ranges)-128:]...)
-		}
+	if full {
+		entry.Ranges = []LineRange{{1, entry.Lines}}
+	} else if page != nil {
+		entry.cover(page.Start, min(page.End, entry.Lines))
 	}
 	fot.observations[path] = entry
 }
@@ -154,6 +154,16 @@ func (fot *FileObservationTracker) InvalidateCoverage(path string) {
 }
 
 func (fot *FileObservationTracker) CheckMutationAllowed(absPath string, isEdit bool) error {
+	return fot.checkFile(absPath, isEdit, !isEdit)
+}
+
+// RecheckRevision repeats the disk comparison under the recovery lock after
+// the tool-specific edit or replacement guard has already passed.
+func (fot *FileObservationTracker) RecheckRevision(absPath string) error {
+	return fot.checkFile(absPath, false, false)
+}
+
+func (fot *FileObservationTracker) checkFile(absPath string, requireExisting, requireFullRead bool) error {
 	if fot == nil {
 		return nil
 	}
@@ -169,7 +179,7 @@ func (fot *FileObservationTracker) CheckMutationAllowed(absPath string, isEdit b
 	fi, err := os.Stat(cleanPath)
 	if err != nil {
 		if os.IsNotExist(err) {
-			if isEdit {
+			if requireExisting {
 				return &diagnostic.Error{Code: diagnostic.MissingPath, Target: cleanPath, Cause: fmt.Errorf("cannot edit '%s': file does not exist on disk. Locate the intended existing file before retrying", base)}
 			}
 			return nil
@@ -189,6 +199,9 @@ func (fot *FileObservationTracker) CheckMutationAllowed(absPath string, isEdit b
 	if fi.Size() != obs.Size {
 		return &diagnostic.Error{Code: diagnostic.RevisionChanged, Target: cleanPath, Cause: fmt.Errorf("cannot modify '%s': file size changed since your last read; read '%s' again", base, cleanPath)}
 	}
+	if requireFullRead && !obs.fullyRead() {
+		return &diagnostic.Error{Code: diagnostic.ReadRequired, Target: cleanPath, Cause: fmt.Errorf("cannot overwrite %q after a partial read. Read the remaining lines or use edit for a targeted change", base)}
+	}
 	if fi.Size() > 20*1024*1024 {
 		if !fi.ModTime().Equal(obs.ModTime) {
 			return &diagnostic.Error{Code: diagnostic.RevisionChanged, Target: cleanPath, Cause: fmt.Errorf("cannot modify '%s': large file changed since your last read; read '%s' again", base, cleanPath)}
@@ -205,10 +218,6 @@ func (fot *FileObservationTracker) CheckMutationAllowed(absPath string, isEdit b
 	}
 
 	return nil
-}
-
-func (fot *FileObservationTracker) RecordMutation(absPath string, data []byte) {
-	fot.recordFile(absPath, data)
 }
 
 func (fot *FileObservationTracker) Forget(absPath string) {

@@ -40,16 +40,10 @@ func (cfg *Config) ValidateSettings() error {
 	}
 	value := reflect.ValueOf(cfg).Elem()
 	for _, setting := range settingsSchema {
-		if setting.key == "recap_interval" {
-			continue
-		}
 		field := value.FieldByIndex(setting.field.Index)
 		if field.Kind() == reflect.Int && field.Int() < 0 {
 			return fmt.Errorf("%s must be non-negative", setting.key)
 		}
-	}
-	if cfg.LogoBrightness != 0 && (cfg.LogoBrightness < 10 || cfg.LogoBrightness > 100) {
-		return fmt.Errorf("logo_brightness must be between 10 and 100")
 	}
 	if math.IsNaN(cfg.Temperature) || math.IsInf(cfg.Temperature, 0) || cfg.Temperature < 0 || cfg.Temperature > 2 {
 		return fmt.Errorf("temperature must be between 0 and 2")
@@ -91,7 +85,7 @@ func (cfg *Config) ValidateTimeouts() error {
 	for _, setting := range []struct {
 		key   string
 		value int
-	}{{"timeout", cfg.Timeout}, {"shell_timeout", cfg.ShellTimeout}, {"extension_timeout", cfg.ExtensionTimeout}, {"subagent_timeout", cfg.SubagentTimeout}} {
+	}{{"timeout", cfg.Timeout}, {"shell_timeout", cfg.ShellTimeout}, {"extension_timeout", cfg.ExtensionTimeout}} {
 		if err := validateTimeoutValue(setting.key, int64(setting.value)); err != nil {
 			return err
 		}

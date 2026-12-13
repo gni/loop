@@ -126,28 +126,14 @@ func DetectProjectContext(workspaceRoot string) string {
 	projectContextMu.Unlock()
 
 	meta := inspectProject(cleanRoot)
-	var sb strings.Builder
-
-	if meta.GitBranch != "" {
-		fmt.Fprintf(&sb, "Git Branch: %s\n", meta.GitBranch)
-	}
+	result := ""
 	if meta.Stack != "" {
-		fmt.Fprintf(&sb, "Tech Stack: %s\n", meta.Stack)
+		if len(meta.KeyConfigs) > 0 {
+			result = fmt.Sprintf("Stack: %s (%s)", meta.Stack, strings.Join(meta.KeyConfigs[:min(4, len(meta.KeyConfigs))], ", "))
+		} else {
+			result = "Stack: " + meta.Stack
+		}
 	}
-	if meta.TestCommand != "" {
-		fmt.Fprintf(&sb, "Primary Test Command: %s\n", meta.TestCommand)
-	}
-	if meta.BuildCommand != "" {
-		fmt.Fprintf(&sb, "Primary Build Command: %s\n", meta.BuildCommand)
-	}
-	if len(meta.KeyDirectories) > 0 {
-		fmt.Fprintf(&sb, "Key Directories: %s\n", strings.Join(meta.KeyDirectories, ", "))
-	}
-	if len(meta.KeyConfigs) > 0 {
-		fmt.Fprintf(&sb, "Key Configs: %s\n", strings.Join(meta.KeyConfigs, ", "))
-	}
-
-	result := strings.TrimSpace(sb.String())
 	projectContextMu.Lock()
 	projectContextCache[cleanRoot] = cachedProjectContext{checkedAt: time.Now(), context: result}
 	projectContextMu.Unlock()

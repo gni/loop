@@ -103,25 +103,6 @@ func safeLiveLabel(value string) string {
 	return strings.TrimSpace(b.String())
 }
 
-// TrackProgressCall records a quiet call even when argument previews are off.
-// Its result may still contain a blocker that must survive a redraw.
-func (sr *StreamRenderer) TrackProgressCall(index int) {
-	sr.mu.Lock()
-	defer sr.mu.Unlock()
-	sr.trackProgressCallLocked(index)
-}
-
-func (sr *StreamRenderer) trackProgressCallLocked(index int) {
-	if sr.liveCallViews == nil {
-		sr.liveCallViews = make(map[int]*liveCallView)
-	}
-	if sr.liveCallViews[index] != nil {
-		return
-	}
-	sr.liveCallViews[index] = &liveCallView{name: "task_state", titleLine: -1, compactLine: -1, endsWithNewline: true}
-	sr.liveReplayEvents = append(sr.liveReplayEvents, liveReplayEvent{kind: "tool", index: index})
-}
-
 // ShowLiveToolContent is called in model-stream order. It never writes a file
 // and never runs a tool. It appends actual decoded text deltas, rather than
 // rewriting an arbitrarily sized block of terminal rows. Writes stream even
@@ -131,15 +112,9 @@ func (sr *StreamRenderer) ShowLiveToolContent(index int, name, path, delta strin
 	if name == "" {
 		return
 	}
-	if name != "task_state" {
-		sr.runBeforeWrite()
-	}
+	sr.runBeforeWrite()
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
-	if name == "task_state" {
-		sr.trackProgressCallLocked(index)
-		return
-	}
 	if name == "ask_user" && sr.interactiveQuestions {
 		path, delta = "", ""
 	}
@@ -261,36 +236,11 @@ func (sr *StreamRenderer) ShowLiveToolContent(index int, name, path, delta strin
 		view.endsWithNewline = strings.HasSuffix(delta, "\n")
 	} else if name == "bash" {
 		sr.writeLiveBashLocked(view, delta)
-	} else if name == "create_subagent" || strings.HasPrefix(name, "subagent__") {
-		sr.writeLiveIndentedMutedLocked(view, delta)
 	} else {
 		fmt.Fprint(sr.w, delta)
 		view.endsWithNewline = strings.HasSuffix(delta, "\n")
 	}
 	view.bytes += len(delta)
-}
-
-func (sr *StreamRenderer) writeLiveIndentedMutedLocked(view *liveCallView, delta string) {
-	delta = strings.ReplaceAll(delta, "\r\n", "\n")
-	delta = strings.ReplaceAll(delta, "\r", "\n")
-	muted := style.NewStyle().Foreground(sr.theme.TextMuted)
-	for delta != "" {
-		if view.endsWithNewline {
-			fmt.Fprint(sr.w, "  ")
-			view.endsWithNewline = false
-		}
-		idx := strings.IndexByte(delta, '\n')
-		if idx < 0 {
-			fmt.Fprint(sr.w, muted.Render(delta))
-			return
-		}
-		if idx > 0 {
-			fmt.Fprint(sr.w, muted.Render(delta[:idx]))
-		}
-		fmt.Fprint(sr.w, "\n")
-		view.endsWithNewline = true
-		delta = delta[idx+1:]
-	}
 }
 
 // showCollapsedLiveCallLocked updates a single compact progress row instead of
@@ -825,7 +775,7 @@ func (sr *StreamRenderer) BeginToolExecution(index int, name, arguments string) 
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
 	view := sr.liveCallViews[index]
-	if view == nil || name == "task_state" {
+	if view == nil {
 		return
 	}
 	if view.headerShown && (name == "write" || name == "edit") {

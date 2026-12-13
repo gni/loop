@@ -159,11 +159,6 @@ func handlePromptEditKey(line string, pos int, key rune, a *agent.Agent, history
 			}
 			width, _ := ui.GetTerminalSize()
 			prefix := ui.GetPromptSymbol(nil)
-			if reader.MAM != nil {
-				if name := reader.MAM.ActiveAgentName(); name != "" {
-					prefix = "[" + name + "]" + prefix
-				}
-			}
 			live := a.LiveSettings()
 			activeTheme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 			_, fullPrefix := style.FormatPromptWithQueue(activeTheme, prefix, reader.QueueLen())

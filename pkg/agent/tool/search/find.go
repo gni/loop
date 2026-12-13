@@ -13,54 +13,35 @@ import (
 	domaintool "loop/pkg/domain/tool"
 )
 
-type findTool struct{}
+type findArgs struct {
+	Pattern string  `json:"pattern"`
+	Glob    string  `json:"glob"`
+	Path    string  `json:"path"`
+	Dir     string  `json:"dir"`
+	Limit   float64 `json:"limit"`
+	Offset  float64 `json:"offset"`
+}
 
 // NewFindTool creates a new file finder tool.
 func NewFindTool() domaintool.ToolExecutor {
-	return &findTool{}
-}
-
-func (t *findTool) Name() string { return "find_files" }
-
-func (t *findTool) PromptSnippet() string {
-	return domaintool.FormatToolSnippet(t.Name(), "Find files by glob pattern")
-}
-
-func (t *findTool) PromptGuidelines() []string {
-	return domaintool.FormatToolGuidelines(t.Name(), nil)
-}
-
-func (t *findTool) Definition() domaintool.Tool {
-	return domaintool.NewFunctionTool(
-		"find_files",
-		domaintool.FormatToolDescription("find_files", "Find files by glob pattern. Returns up to 500 results (max 2000). Notices report the next unread offset and a lower bound on matching files. Use offset to continue."),
-		map[string]domaintool.SchemaProp{
-			"pattern": domaintool.StringProp(domaintool.FormatParamDescription("find_files", "pattern", "Glob pattern to match files (e.g. *.py, **/*.json)")),
-			"path":    domaintool.StringProp(domaintool.FormatParamDescription("find_files", "path", "Directory to search in (default: current directory)")),
-			"limit":   domaintool.NumberProp(domaintool.FormatParamDescription("find_files", "limit", "Maximum results to return (default: 500)")),
-			"offset":  domaintool.NumberProp(domaintool.FormatParamDescription("find_files", "offset", file.DefaultLimitTexts["find_param_offset"])),
-		},
-		"pattern",
-	)
-}
-
-func (t *findTool) Execute(ctx domaintool.AgentContext, arguments string) (string, error) {
-	if err := ctx.Context().Err(); err != nil {
-		return "", err
+	return domaintool.FuncTool[findArgs]{
+		Def: domaintool.NewFunctionTool(
+			"find_files",
+			"Find files by glob pattern.",
+			map[string]domaintool.SchemaProp{
+				"pattern": domaintool.StringProp("Glob pattern to match files (e.g. *.py, **/*.json)"),
+				"path":    domaintool.StringProp("Directory to search in (default: current directory)"),
+				"limit":   domaintool.NumberProp("Maximum results to return (default: 500)"),
+				"offset":  domaintool.NumberProp("Result offset (1-indexed)."),
+			},
+			"pattern",
+		),
+		Fallback: func(a *findArgs, p string) { a.Pattern = p },
+		Run:      runFindFiles,
 	}
-	var args struct {
-		Pattern string  `json:"pattern"`
-		Glob    string  `json:"glob"`
-		Path    string  `json:"path"`
-		Dir     string  `json:"dir"`
-		Limit   float64 `json:"limit"`
-		Offset  float64 `json:"offset"`
-	}
+}
 
-	if err := domaintool.ParseToolArguments(arguments, &args, func(p string) { args.Pattern = p }); err != nil {
-		return "", err
-	}
-
+func runFindFiles(ctx domaintool.AgentContext, args findArgs) (string, error) {
 	pattern := domaintool.FirstNonEmpty(strings.TrimSpace(args.Pattern), strings.TrimSpace(args.Glob), "*")
 
 	searchPath := domaintool.FirstNonEmpty(args.Path, args.Dir, ".")

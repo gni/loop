@@ -61,7 +61,6 @@ var (
 	LayoutPrompt                       = chrome.LayoutPrompt
 	MovePromptVertical                 = chrome.MovePromptVertical
 	PromptRuneIndexAt                  = chrome.PromptRuneIndexAt
-	FilterSlashCommands                = chrome.FilterSlashCommands
 	RenderSlashMenuRows                = chrome.RenderSlashMenuRows
 	RenderQueueMenuRows                = chrome.RenderQueueMenuRows
 	RenderInlinePanelRows              = chrome.RenderInlinePanelRows

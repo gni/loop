@@ -12,7 +12,6 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"loop/pkg/domain/evidence"
 	domaintool "loop/pkg/domain/tool"
 )
 
@@ -32,16 +31,6 @@ func (e *MutationError) Unwrap() error { return e.Err }
 func mutationCommitted(err error, path string) bool {
 	var committed *MutationError
 	return errors.As(err, &committed) && committed.Path == path
-}
-
-func prepareSnapshotRollback(ctx domaintool.AgentContext, safePath string) func() {
-	sg, ok := ctx.(domaintool.SnapshotGuard)
-	if !ok || sg.HasSnapshot(safePath) {
-		return func() {}
-	}
-	return func() {
-		sg.DiscardSnapshot(safePath)
-	}
 }
 
 func AtomicWriteFile(filename string, data []byte, perm os.FileMode) error {
@@ -86,19 +75,12 @@ func AtomicWriteFile(filename string, data []byte, perm os.FileMode) error {
 	return nil
 }
 
-func commitFileMutation(ctx domaintool.AgentContext, safePath string, data []byte, perm os.FileMode, syntaxInspected bool) error {
+func commitFileMutation(ctx domaintool.AgentContext, safePath string, data []byte, perm os.FileMode) error {
 	if ctx == nil || ctx.Context() == nil {
 		return fmt.Errorf("file mutation requires an active context")
 	}
 	if err := ctx.Context().Err(); err != nil {
 		return fmt.Errorf("file mutation canceled: %w", err)
-	}
-	if !syntaxInspected {
-		if settings, ok := ctx.(domaintool.SyntaxValidationSettings); ok && settings.IsStrictSyntaxEnabled() {
-			if _, err := inspectCandidate(ctx, safePath, data, &evidence.Record{}); err != nil {
-				return err
-			}
-		}
 	}
 	// Recheck containment immediately before committing. The final path must
 	// remain within the original workspace after parent creation.
@@ -154,9 +136,6 @@ func commitFileMutation(ctx domaintool.AgentContext, safePath string, data []byt
 	if fo, ok := ctx.(domaintool.FileObserver); ok {
 		fo.RecordMutation(safePath, data)
 	}
-	if index, ok := ctx.(domaintool.CodeIndexInvalidator); ok {
-		index.InvalidateCodeIndex(safePath)
-	}
 	if shouldReloadSkillsForPath(ctx, safePath) {
 		ctx.ReloadSkills()
 	}
@@ -173,7 +152,7 @@ func shouldReloadSkillsForPath(ctx domaintool.AgentContext, safePath string) boo
 	case "SKILL.MD", "AGENTS.MD", "CLAUDE.MD", "LOOP.MD", "MEMORY.MD":
 		return true
 	}
-	for _, seg := range strings.Split(filepath.ToSlash(cleanTarget), "/") {
+	for seg := range strings.SplitSeq(filepath.ToSlash(cleanTarget), "/") {
 		switch strings.ToLower(seg) {
 		case "skills", ".loop", ".agents", ".claude":
 			return true

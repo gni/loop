@@ -24,7 +24,7 @@ func ResolveConfigCategory(raw string) (string, bool) {
 		return "appearance", true
 	case "behavior", "agent", "workflow", "execution":
 		return "behavior", true
-	case "context", "memory", "compression", "subagents":
+	case "context", "memory", "compression":
 		return "context", true
 	case "tools", "mcp", "plugins", "hooks", "debug":
 		return "tools", true
@@ -57,10 +57,10 @@ var configCategoryKeys = []struct {
 	{
 		id:          "appearance",
 		label:       "Appearance",
-		description: "Color themes, syntax highlighting, status bar badges, logo, and scroll mode",
+		description: "Color themes, syntax highlighting, status bar badges, and scroll mode",
 		keys: []string{
 			"theme", "syntax_theme", "bash_syntax_color", "markdown_render",
-			"collapse_results", "logo", "reduced_motion", "logo_brightness",
+			"collapse_results",
 			"prompt_max_lines", "native_scroll", "show_tokens", "show_workspace",
 			"show_session", "show_reasoning_badge", "show_collapse_badge",
 			"show_git_branch", "show_sticky_question", "show_auto_badge",
@@ -75,19 +75,18 @@ var configCategoryKeys = []struct {
 			"auto_approve", "guided_mode", "ask_user_mode", "parallel_tool_calls",
 			"batch_fail_fast", "stream_writes", "direct_commands", "persistent_bash",
 			"file_observation_guard", "strict_syntax", "atomic_writes", "adaptive_steps",
-			"shell_scan_defaults", "tool_exposure", "recap", "recap_interval",
+			"tool_exposure",
 			"repeat_guard_limit", "repeat_reminder_thresholds",
 		},
 	},
 	{
 		id:          "context",
 		label:       "Context",
-		description: "Dynamic context scaling, history compression, memory files, and subagent budgets",
+		description: "Dynamic context scaling, history compression, and memory files",
 		keys: []string{
 			"auto_adapt_context", "min_context_window", "history_compression",
-			"compression_threshold", "compact_prompt", "context_files", "memory_policy",
+			"compression_threshold", "context_files", "memory_policy",
 			"prompt_cache_breakpoints", "history_page_size", "max_tool_output_bytes",
-			"max_subagent_depth", "subagent_timeout", "subagent_token_budget",
 		},
 	},
 	{
@@ -95,14 +94,14 @@ var configCategoryKeys = []struct {
 		label:       "Tools & MCP",
 		description: "MCP servers, local plugins, tool restrictions, hooks, prompts, and debug logging",
 		keys: []string{
-			"mcp", "local_plugins", "disabled_tools", "prompts_file",
+			"mcp", "local_plugins", "disabled_tools",
 			"before_tool_hook", "after_tool_hook", "debug_log_file", "debug_log_payloads",
 		},
 	},
 	{
 		id:          "security",
 		label:       "Security",
-		description: "Post-quantum cryptography (ML-KEM + ML-DSA), TOTP authenticator, and TLS certificates",
+		description: "Post-quantum cryptography (ML-KEM + ML-DSA) and TLS certificates",
 		keys: []string{
 			"tls_verify", "ca_file", "cert_file", "key_file",
 		},
@@ -157,7 +156,7 @@ func buildConfigCategories(cloned *config.Config) []interactive.SettingCategory 
 		ID:          "reset_crypt",
 		Name:        "reset crypt settings to defaults",
 		Category:    "Security",
-		Description: "Restore post-quantum suite, TLS strictness, and TOTP defaults (does not delete vault keys)",
+		Description: "Restore post-quantum suite and TLS strictness defaults (does not delete vault keys)",
 		Value:       func() string { return config.FormatCryptSummary(cloned.Crypt) },
 		OnAction: func() error {
 			cloned.Crypt = config.DefaultCryptConfig()
@@ -316,7 +315,7 @@ func RunCryptMenu(rlInput io.Reader, rlOutput io.Writer, theme style.UITheme, cl
 	resetItem := &interactive.SettingItem{
 		ID:          "reset_crypt",
 		Name:        "reset crypt settings to defaults",
-		Description: "Restore post-quantum suite, TLS strictness, and TOTP defaults (does not delete vault keys)",
+		Description: "Restore post-quantum suite and TLS strictness defaults (does not delete vault keys)",
 		Value:       func() string { return config.FormatCryptSummary(cloned.Crypt) },
 		OnAction: func() error {
 			cloned.Crypt = config.DefaultCryptConfig()

@@ -16,7 +16,6 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 	"loop/pkg/domain/session"
-	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/resources"
 )
 
@@ -30,7 +29,6 @@ type Agent struct {
 	streamPresentationState
 	turnRuntimeState
 	coordinationState
-	wireTraceState
 	sessionModelsState
 
 	Lifetime       context.Context
@@ -39,14 +37,12 @@ type Agent struct {
 	Ephemeral      bool
 	ToolSelection  []string
 	Timing         *TimingRecorder
-	Bus            *EventBus
 	Credentials    *auth.Store
 	InputBlocks    []message.ContentBlock
 	Store          session.Store
 
 	UI            AgentUI
 	Config        *config.Config
-	Prompts       *domaintool.PromptCatalog
 	ConfigControl ConfigurationController
 	ConfigPath    string
 	ActiveSkills  []Skill
@@ -78,23 +74,15 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 	}
 
 	lifetime, cancelLifetime := context.WithCancel(context.Background())
-	promptCatalog := domaintool.DefaultPromptCatalog()
-	if cfg != nil && cfg.PromptsFile != "" {
-		if loaded, err := domaintool.ReadPromptCatalog(cfg.PromptsFile); err == nil {
-			promptCatalog = loaded
-		}
-	}
 	a := &Agent{
 		Lifetime:        lifetime,
 		CancelLifetime:  cancelLifetime,
 		Config:          cfg,
-		Prompts:         promptCatalog,
 		providerState:   providerState{HTTPClient: httpClient},
 		mcpState:        mcpState{MCPClients: make(map[string]*mcpClient), MCPStartErrors: make(map[string]error), mcpPending: make(map[string]config.MCPServerConfig)},
 		backgroundTasks: backgroundTasks{Tasks: make(map[string]*Task), NextTaskID: 1},
 		coordinationState: coordinationState{
-			SpawnedAgents: make(map[string]bool),
-			SystemEvents:  make(chan string, 100),
+			SystemEvents: make(chan string, 100),
 		},
 		Timing:           NewTimingRecorder(),
 		Credentials:      auth.NewStore(filepath.Join(resources.AgentDirectory(configPath), "auth.json")),
@@ -106,21 +94,20 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 		Guided:           NewGuidedController(guidedEnabled),
 	}
 	a.LLMProvider = &OpenAICompatibleProvider{
-		Config:             cfg,
-		HTTPClient:         httpClient,
-		ChunkDropObserver:  a.recordDroppedChunk,
-		ResolveCredential:  a.resolveCredential,
-		OnWireRequest:      a.BeginWireExchange,
-		OnWireRawToolCalls: a.RecordWireRawToolCalls,
-		OnWireResponse:     a.FinishWireExchange,
-		SessionModels:      a.SessionModelsFor,
+		Config:            cfg,
+		HTTPClient:        httpClient,
+		ChunkDropObserver: a.recordDroppedChunk,
+		ResolveCredential: a.resolveCredential,
+		OnWireRequest:     a.BeginWireExchange,
+		OnWireResponse:    a.FinishWireExchange,
+		SessionModels:     a.SessionModelsFor,
 	}
 
 	a.FileObservations.SetDisabled(cfg != nil && !cfg.FileObservationGuard)
 
 	a.Registry.UnknownToolHook = a.ResolveUnknownTool
 	a.Registry.Register(tool.NewLoadMCPTool())
-	a.Registry.Register(&toolSearch{agent: a})
+	a.Registry.Register(a.newToolSearch())
 	a.Registry.Register(tool.NewBashTool())
 	a.Registry.Register(tool.NewReadTool())
 	a.Registry.Register(tool.NewWriteTool())
@@ -128,17 +115,14 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 	a.Registry.Register(tool.NewGrepTool())
 	a.Registry.Register(tool.NewListTool())
 	a.Registry.Register(tool.NewFindTool())
-	a.Registry.Register(tool.NewSymbolTool())
-	a.Registry.Register(tool.NewWebFetchTool())
 	a.Registry.Register(tool.NewLoadSkillTool())
 	a.Registry.Register(tool.NewTaskStatusTool())
 	a.Registry.Register(tool.NewTaskKillTool())
 	a.Registry.Register(tool.NewTodoTool())
-	a.Registry.Register(tool.NewTaskStateTool())
 	a.Registry.Register(tool.NewAskUserTool())
 
 	if a.Config != nil && a.Config.LocalPlugins {
-		for _, dir := range a.pluginDirs() {
+		for _, dir := range a.pluginDirsForConfig(a.Config) {
 			if err := tool.RegisterPluginsContext(a.Context(), a.Registry, dir); err != nil {
 				fmt.Fprintf(os.Stderr, "cannot load plugins: %v\n", err)
 			}
@@ -147,16 +131,6 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 
 	a.syncToolAvailability()
 	return a
-}
-
-func (a *Agent) PromptCatalog() *domaintool.PromptCatalog {
-	if a == nil {
-		return nil
-	}
-	a.LLMProviderMu.RLock()
-	catalog := a.Prompts
-	a.LLMProviderMu.RUnlock()
-	return catalog
 }
 
 func (a *Agent) markSystemPromptDirty() {
@@ -314,25 +288,11 @@ func (a *Agent) skillDirsForConfig(cfg *config.Config) []string {
 	if a == nil || cfg == nil {
 		return nil
 	}
-	trusted := cfg.ProjectResources
-	dirs := SkillSearchDirsForWorkspace(cfg.SkillsDir, a.WorkspaceRoot, trusted)
-	seen := make(map[string]bool, len(dirs))
-	for _, d := range dirs {
-		seen[filepath.Clean(d)] = true
-	}
+	dirs := SkillSearchDirsForWorkspace(cfg.SkillsDir, a.WorkspaceRoot, cfg.ProjectResources)
 	for _, raw := range cfg.SkillDirectories {
-		resolved := resolveSkillDir(raw)
-		if resolved == "" {
-			continue
-		}
-		clean := filepath.Clean(resolved)
-		if seen[clean] || !a.resourceAllowed(cfg, clean) {
-			continue
-		}
-		seen[clean] = true
-		dirs = append(dirs, clean)
+		dirs = append(dirs, resolveSkillDir(raw))
 	}
-	return dirs
+	return a.allowedResourceDirs(cfg, dirs)
 }
 
 func (a *Agent) ReloadSkills() []tool.Skill {
@@ -365,10 +325,6 @@ func (a *Agent) ReloadSkillsChecked() ([]tool.Skill, error) {
 	return a.GetActiveSkills(), nil
 }
 
-func defaultAskUserSelection(options []tool.AskUserOption, recommended string) string {
-	return tool.DefaultAskUserSelection(options, recommended)
-}
-
 func (a *Agent) estimateTurnContext(messages []db.Message, allowlist []string) (int, int) {
 	promptTokens, _, _ := a.GetGlobalTokenUsage(messages, allowlist)
 	return promptTokens, a.GetEffectiveContextLimit(promptTokens)
@@ -378,20 +334,18 @@ func (a *Agent) AskUser(question string, options []tool.AskUserOption, recommend
 	if a == nil {
 		return "", fmt.Errorf("agent is unavailable")
 	}
-	mode := a.LiveSettings().AskUserMode
+	mode := strings.ToLower(strings.TrimSpace(a.LiveSettings().AskUserMode))
 	if mode == "disabled" {
 		return "", fmt.Errorf("ask_user tool is disabled by configuration")
 	}
-	if a.Inquirer == nil {
-		if mode == "auto_recommended" {
-			return defaultAskUserSelection(options, recommended), nil
-		}
-		if a.UI == nil {
-			if mode == "always_ask" {
-				return "", fmt.Errorf("ask_user_mode=always_ask requires an interactive UI; no UI attached")
+	if a.Inquirer == nil && mode == "auto_recommended" {
+		normalized, _ := tool.ResolveAskUserRecommendation(options, recommended)
+		for _, option := range normalized {
+			if option.Recommended {
+				return fmt.Sprintf("Automatically selected %q by configuration. No user replied.", option.Label), nil
 			}
-			return defaultAskUserSelection(options, recommended), nil
 		}
+		return "", fmt.Errorf("auto_recommended requires a recommended option")
 	}
 	return a.askUserInteractively(question, options, recommended)
 }
@@ -403,7 +357,7 @@ func (a *Agent) askUserInteractively(question string, options []tool.AskUserOpti
 		return a.Inquirer(question, options, recommended)
 	}
 	if a.UI == nil {
-		return "", fmt.Errorf("no interactive approval input is available")
+		return "", fmt.Errorf("no interactive input is available to answer this question")
 	}
 
 	optStrings := make([]string, 0, len(options))
@@ -439,15 +393,6 @@ func (a *Agent) IsPersistentBashEnabled() bool {
 	return a.Config.PersistentBash
 }
 
-func (a *Agent) IsShellScanDefaultsEnabled() bool {
-	if a == nil {
-		return false
-	}
-	a.LLMProviderMu.RLock()
-	defer a.LLMProviderMu.RUnlock()
-	return a.Config != nil && a.Config.ShellScanDefaults
-}
-
 func (a *Agent) IsStrictSyntaxEnabled() bool {
 	if a == nil {
 		return false
@@ -467,10 +412,6 @@ func (a *Agent) IsAtomicWritesEnabled() bool {
 		return true
 	}
 	return a.Config.AtomicWrites
-}
-
-func getPluginDirs(workspaceRoot string) []string {
-	return tool.PluginSearchDirs(workspaceRoot)
 }
 
 func (a *Agent) ReloadPlugins() error { return a.ReloadPluginsContext(a.Context()) }
@@ -499,60 +440,6 @@ func (a *Agent) ReloadPluginsContext(ctx context.Context) error {
 	a.Registry.ReplacePrefix("plugin__", staged.GetAllExecutors())
 	a.markSystemPromptDirty()
 	return nil
-}
-
-func (a *Agent) HasSubagent(name string) bool {
-	a.SpawnedAgentsMu.RLock()
-	defer a.SpawnedAgentsMu.RUnlock()
-	return a.SpawnedAgents[name]
-}
-
-func (a *Agent) ProjectResourceAllowed(path string) bool {
-	if a == nil {
-		return true
-	}
-	a.LLMProviderMu.RLock()
-	cfg := a.Config
-	a.LLMProviderMu.RUnlock()
-	return a.resourceAllowed(cfg, path)
-}
-
-func (a *Agent) resourceAllowed(cfg *config.Config, path string) bool {
-	if cfg == nil || cfg.ProjectResources {
-		return true
-	}
-	rel, err := filepath.Rel(a.WorkspaceRoot, path)
-	return err == nil && (rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)))
-}
-
-func (a *Agent) pluginDirs() []string {
-	if a == nil {
-		return nil
-	}
-	a.LLMProviderMu.RLock()
-	cfg := a.Config
-	a.LLMProviderMu.RUnlock()
-	return a.pluginDirsForConfig(cfg)
-}
-
-func (a *Agent) pluginDirsForConfig(cfg *config.Config) []string {
-	var allowed []string
-	seen := make(map[string]bool)
-	dirs := getPluginDirs(a.WorkspaceRoot)
-	if cfg != nil {
-		dirs = append(dirs, cfg.PluginDirectories...)
-	}
-	for _, dir := range dirs {
-		dir = filepath.Clean(dir)
-		if seen[dir] {
-			continue
-		}
-		seen[dir] = true
-		if a.resourceAllowed(cfg, dir) {
-			allowed = append(allowed, dir)
-		}
-	}
-	return allowed
 }
 
 // IsShellExecutionAllowed gates shell and background tasks on persistent,

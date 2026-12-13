@@ -22,23 +22,13 @@ func NewWriteTool() domaintool.ToolExecutor {
 
 func (t *writeTool) Name() string { return "write" }
 
-func (t *writeTool) PromptSnippet() string {
-	return domaintool.FormatToolSnippet(t.Name(), "Create or overwrite a file")
-}
-
-func (t *writeTool) PromptGuidelines() []string {
-	return domaintool.FormatToolGuidelines(t.Name(), []string{
-		"Use 'write' only for new files or complete replacements.",
-	})
-}
-
 func (t *writeTool) Definition() domaintool.Tool {
 	return domaintool.NewFunctionTool(
 		"write",
-		domaintool.FormatToolDescription("write", "Create or replace a file. Creates parent directories. Read existing files before overwriting; use distinct new filenames when names are unspecified. Independent writes may be batched; execution remains ordered. File observation requirements depend on configuration."),
+		"Create or replace a file. Creates parent directories.",
 		map[string]domaintool.SchemaProp{
-			"path":    domaintool.StringProp(domaintool.FormatParamDescription("write", "path", "Path to the target file.")),
-			"content": domaintool.StringProp(domaintool.FormatParamDescription("write", "content", "Complete content to write into the file.")),
+			"path":    domaintool.StringProp("Path to the target file."),
+			"content": domaintool.StringProp("Complete content to write into the file."),
 		},
 		"path", "content",
 	)
@@ -91,15 +81,11 @@ func (t *writeTool) execute(ctx domaintool.AgentContext, arguments string, obser
 		return "", fmt.Errorf("refusing to write file: detected code omission placeholder(s) like: %q. Please provide the complete file content without shorthand placeholders or comments like '// ... rest of code'.", placeholders)
 	}
 
-	discardIfUncommitted := prepareSnapshotRollback(ctx, safePath)
-
 	observer, ok := ctx.(domaintool.FileObserver)
 	if !ok {
-		discardIfUncommitted()
 		return "", fmt.Errorf("file observation guard is unavailable")
 	}
 	if err := observer.CheckMutationAllowed(safePath, false); err != nil {
-		discardIfUncommitted()
 		return "", err
 	}
 
@@ -112,7 +98,6 @@ func (t *writeTool) execute(ctx domaintool.AgentContext, arguments string, obser
 				unchanged := false
 				observed.Changed = &unchanged
 				observer.RecordRead(safePath, data)
-				discardIfUncommitted()
 				warning, validationErr := inspectCandidate(ctx, safePath, data, observed)
 				return "No changes made: file already contains the requested content." + warning, validationErr
 			}
@@ -121,14 +106,10 @@ func (t *writeTool) execute(ctx domaintool.AgentContext, arguments string, obser
 
 	warning, err := inspectCandidate(ctx, safePath, []byte(content), observed)
 	if err != nil {
-		discardIfUncommitted()
 		return "", err
 	}
 
-	if err := commitFileMutation(ctx, safePath, []byte(content), 0644, true); err != nil {
-		if !mutationCommitted(err, safePath) {
-			discardIfUncommitted()
-		}
+	if err := commitFileMutation(ctx, safePath, []byte(content), 0644); err != nil {
 		return "", fmt.Errorf("failed to write file: %w", err)
 	}
 

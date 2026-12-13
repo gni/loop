@@ -21,9 +21,6 @@ func (w *historyOutput) Write(data []byte) (int, error) {
 		h.initialOutput = true
 		h.initialFilling = false
 	}
-	if !h.captureOnly {
-		h.clearChatLogoLocked()
-	}
 	dropped := h.buffer.Dropped()
 	h.buffer.Write(data)
 	if err := h.buffer.Err(); err != nil {

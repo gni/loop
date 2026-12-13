@@ -13,34 +13,33 @@ import (
 	"sync"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/swarm"
 	"loop/pkg/agent/tool"
 	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 	domainsession "loop/pkg/domain/session"
 	"loop/pkg/resources"
-	"loop/pkg/ui/style"
 )
 
 var ErrBusy = errors.New("session is already running; use steer or follow_up")
 
 type Options struct {
-	Config            *config.Config
-	ConfigPath        string
-	Workspace         string
-	SessionID         string
-	SessionName       string
-	Resume            bool
-	NoSession         bool
-	KeepSelection     bool
-	KeepDisabledTools bool
-	Store             domainsession.ContextStore
-	HTTPClient        *http.Client
-	Output            io.Writer
-	Events            func(agent.Event) error
-	Tools             []string
-	Inquirer          func(string, []tool.AskUserOption, string) (string, error)
+	Config              *config.Config
+	ConfigPath          string
+	Workspace           string
+	SessionID           string
+	SessionName         string
+	Resume              bool
+	NoSession           bool
+	KeepSelection       bool
+	KeepDisabledTools   bool
+	Store               domainsession.ContextStore
+	HTTPClient          *http.Client
+	Output              io.Writer
+	Events              func(agent.Event) error
+	Tools               []string
+	Inquirer            func(string, []tool.AskUserOption, string) (string, error)
+	ConfirmInstructions func([]resources.InstructionFile) bool
 }
 
 type State struct {
@@ -60,12 +59,10 @@ type State struct {
 
 type Session struct {
 	Agent        *agent.Agent
-	Manager      *swarm.MultiAgentManager
 	Store        domainsession.ContextStore
 	ID           string
 	Workspace    string
 	mu           sync.Mutex
-	eventHooks   sync.WaitGroup
 	runMu        sync.Mutex
 	messages     []db.Message
 	steering     []string
@@ -78,8 +75,6 @@ type Session struct {
 	running      bool
 	options      Options
 	startupTools []string
-	hooks        []resources.Hook
-	loaded       resources.PackageResources
 }
 
 func New(options Options) (*Session, error) { return NewContext(context.Background(), options) }
@@ -134,17 +129,6 @@ func NewContext(ctx context.Context, options Options) (*Session, error) {
 	cfg.SkillDirectories = append(cfg.SkillDirectories, filepath.Join(agentDirectory, "skills"))
 	cfg.PluginDirectories = append(cfg.PluginDirectories, filepath.Join(agentDirectory, "plugins"))
 	cfg.ExtensionDirectories = append(cfg.ExtensionDirectories, filepath.Join(agentDirectory, "extensions"))
-	packageDirs := []string{agentDirectory}
-	if cfg.ProjectResources {
-		packageDirs = append(packageDirs, filepath.Join(workspace, ".loop"))
-	}
-	loaded, err := resources.LoadPackagesContext(ctx, packageDirs...)
-	if err != nil {
-		return nil, err
-	}
-	if err := applyResources(cfg, resources.PackageResources{}, loaded); err != nil {
-		return nil, err
-	}
 	if err := cfg.ValidateSettings(); err != nil {
 		return nil, err
 	}
@@ -201,7 +185,7 @@ func NewContext(ctx context.Context, options Options) (*Session, error) {
 		transport.TLSClientConfig = tls
 		client = &http.Client{Transport: transport}
 	}
-	s := &Session{Store: store, ID: id, Workspace: workspace, options: options, startupTools: startupTools, idle: make(chan struct{}), hooks: loaded.Hooks, loaded: loaded}
+	s := &Session{Store: store, ID: id, Workspace: workspace, options: options, startupTools: startupTools, idle: make(chan struct{})}
 	close(s.idle)
 	// Defer plugin discovery until after lifetime wiring so plugins load once
 	// under ctx cancellation and propagate load errors cleanly.
@@ -228,6 +212,7 @@ func NewContext(ctx context.Context, options Options) (*Session, error) {
 		}
 	}
 	s.Agent.Inquirer = options.Inquirer
+	s.Agent.ConfirmInstructions = options.ConfirmInstructions
 	s.Agent.ToolSelection = options.Tools
 	s.Agent.Ephemeral = options.NoSession
 	s.Agent.SetActiveSessionID(id)
@@ -235,27 +220,14 @@ func NewContext(ctx context.Context, options Options) (*Session, error) {
 	s.Agent.RunSession = s.RunInteractive
 	s.Agent.SyncSessionState = s.SyncInteractive
 	s.Agent.SelectSessionBranch = s.SelectBranch
-	s.Agent.Bus = agent.NewEventBus()
-	s.Agent.Bus.On(s.permissionHook)
 	s.Agent.EventSink = s.event
 	s.Agent.NextInput = s.takeSteering
-	s.Agent.TransformContext = s.transformContext
 	s.Agent.ReloadResources = s.Reload
 	if len(todos) > 0 {
 		if err := s.Agent.SetTodos(todos); err != nil {
 			return nil, err
 		}
 	}
-	output := options.Output
-	if output == nil {
-		output = io.Discard
-	}
-	s.Manager = swarm.NewMultiAgentManager(s.Agent, output, style.GetTheme("plain"))
-	if err := s.Manager.SetSessionDirectory(filepath.Join(resources.AgentDirectory(options.ConfigPath), "agents", config.WorkspaceKey(workspace), id), options.NoSession); err != nil {
-		return nil, err
-	}
-	s.Agent.MultiAgentManager = s.Manager
-	s.Agent.DisposeAgents = s.Manager.Close
 	if store != nil {
 		s.messages, err = s.Agent.RecoverSessionMessages(id, restoredMessages)
 		if err != nil {
@@ -271,11 +243,6 @@ func NewContext(ctx context.Context, options Options) (*Session, error) {
 	s.Agent.SyncSessionSystemPrompt(&s.messages, s.storageID())
 	if err := s.Agent.PersistenceError(); err != nil {
 		return nil, err
-	}
-	if cfg.MaxSubagentDepth > 0 {
-		if err := s.Manager.LoadSavedAgents(); err != nil {
-			return nil, err
-		}
 	}
 	if err := s.validateTools(options.Tools); err != nil {
 		return nil, err

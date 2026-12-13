@@ -9,13 +9,11 @@ import (
 	"loop/pkg/crypt"
 )
 
-// CryptConfig groups post-quantum encryption, hybrid signing, TLS PQC, and TOTP settings.
+// CryptConfig groups post-quantum encryption, hybrid signing, and TLS PQC settings.
 type CryptConfig struct {
 	Enabled         bool   `json:"enabled"`
 	Suite           string `json:"suite,omitempty"`
 	StrictTLS       bool   `json:"strict_tls"`
-	RequireTOTP     bool   `json:"require_totp"`
-	TOTPAlgorithm   string `json:"totp_algorithm,omitempty"`
 	EncryptSessions bool   `json:"encrypt_sessions"`
 }
 
@@ -25,8 +23,6 @@ func DefaultCryptConfig() CryptConfig {
 		Enabled:         false,
 		Suite:           string(crypt.SuiteStandard),
 		StrictTLS:       false,
-		RequireTOTP:     true,
-		TOTPAlgorithm:   string(crypt.TOTPAlgoSHA1),
 		EncryptSessions: true,
 	}
 }
@@ -63,21 +59,6 @@ var cryptSpecEntries = []CryptSettingSpec{
 		Name:        "strict PQC TLS 1.3",
 		Description: "Reject non-loopback HTTPS endpoints that fall back from hybrid ML-KEM TLS 1.3 to classical key exchange",
 		Kind:        "bool",
-	},
-	{
-		Key:         "crypt.require_totp",
-		Field:       "require_totp",
-		Name:        "require authenticator TOTP",
-		Description: "Require a 6-digit RFC 6238 authenticator app code during PQC vault enrollment and unlock",
-		Kind:        "bool",
-	},
-	{
-		Key:         "crypt.totp_algorithm",
-		Field:       "totp_algorithm",
-		Name:        "TOTP digest algorithm",
-		Description: "HMAC digest for authenticator app codes (SHA1 for universal app support, or SHA256/SHA512)",
-		Kind:        "option",
-		Options:     []string{string(crypt.TOTPAlgoSHA1), string(crypt.TOTPAlgoSHA256), string(crypt.TOTPAlgoSHA512)},
 	},
 	{
 		Key:         "crypt.encrypt_sessions",
@@ -122,9 +103,6 @@ func FormatCryptSummary(c CryptConfig) string {
 	if c.StrictTLS {
 		flags = append(flags, "strict-tls")
 	}
-	if c.RequireTOTP {
-		flags = append(flags, "totp")
-	}
 	return strings.Join(flags, ", ")
 }
 
@@ -137,11 +115,6 @@ func (c *CryptConfig) normalize() {
 	} else if parsed, err := crypt.ParseSuite(c.Suite); err == nil {
 		c.Suite = string(parsed)
 	}
-	if strings.TrimSpace(c.TOTPAlgorithm) == "" {
-		c.TOTPAlgorithm = string(crypt.TOTPAlgoSHA1)
-	} else if parsed, err := crypt.ParseTOTPAlgorithm(c.TOTPAlgorithm); err == nil {
-		c.TOTPAlgorithm = string(parsed)
-	}
 }
 
 func (c *CryptConfig) validate() error {
@@ -151,11 +124,6 @@ func (c *CryptConfig) validate() error {
 	if strings.TrimSpace(c.Suite) != "" {
 		if _, err := crypt.ParseSuite(c.Suite); err != nil {
 			return fmt.Errorf("crypt.suite: %w", err)
-		}
-	}
-	if strings.TrimSpace(c.TOTPAlgorithm) != "" {
-		if _, err := crypt.ParseTOTPAlgorithm(c.TOTPAlgorithm); err != nil {
-			return fmt.Errorf("crypt.totp_algorithm: %w", err)
 		}
 	}
 	return nil
@@ -178,13 +146,6 @@ func (cfg *Config) CryptSettingValue(key string) (string, error) {
 		return cfg.Crypt.Suite, nil
 	case "strict_tls":
 		return strconv.FormatBool(cfg.Crypt.StrictTLS), nil
-	case "require_totp":
-		return strconv.FormatBool(cfg.Crypt.RequireTOTP), nil
-	case "totp_algorithm":
-		if strings.TrimSpace(cfg.Crypt.TOTPAlgorithm) == "" {
-			return string(crypt.TOTPAlgoSHA1), nil
-		}
-		return cfg.Crypt.TOTPAlgorithm, nil
 	case "encrypt_sessions":
 		return strconv.FormatBool(cfg.Crypt.EncryptSessions), nil
 	default:
@@ -218,18 +179,6 @@ func (cfg *Config) SetCryptValue(key, raw string) error {
 			return err
 		}
 		cfg.Crypt.StrictTLS = v
-	case "require_totp":
-		v, err := ParseBoolValue(raw)
-		if err != nil {
-			return err
-		}
-		cfg.Crypt.RequireTOTP = v
-	case "totp_algorithm":
-		algo, err := crypt.ParseTOTPAlgorithm(raw)
-		if err != nil {
-			return err
-		}
-		cfg.Crypt.TOTPAlgorithm = string(algo)
 	case "encrypt_sessions":
 		v, err := ParseBoolValue(raw)
 		if err != nil {

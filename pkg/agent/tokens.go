@@ -9,6 +9,7 @@ import (
 	"loop/pkg/agent/tool"
 	"loop/pkg/config"
 	"loop/pkg/db"
+	"loop/pkg/domain/message"
 )
 
 const (
@@ -25,10 +26,6 @@ func TokensFromChars(chars int) int {
 		return 1
 	}
 	return tokens
-}
-
-func displayTokensFromChars(chars int) int {
-	return DisplayTokensFromChars(chars)
 }
 
 // DisplayTokensFromChars estimates BPE output tokens for live status-bar counters.
@@ -82,29 +79,11 @@ func estimateDisplayToolSchemaTokens(tools []tool.Tool) int {
 	if n == 0 {
 		return 0
 	}
-	return displayTokensFromChars(n) + 4*len(tools)
+	return DisplayTokensFromChars(n) + 4*len(tools)
 }
 
 func estimateDisplayMessageTokensFor(m db.Message, includeReasoning bool) int {
-	chars := len(m.Content) + len(m.Role) + len(m.Name) + len(m.ToolCallID)
-	if includeReasoning && m.Role == "assistant" {
-		chars += len(m.ReasoningContent)
-	}
-	for _, tc := range m.ToolCalls {
-		chars += len(tc.Function.Name) + len(tc.Function.Arguments)
-	}
-	for _, block := range m.ContentBlocks {
-		if block.Type == "image" {
-			chars += 4096
-		} else if block.Type == "thinking" {
-			if block.Signature != "" {
-				chars += len(block.Text)
-			}
-		} else {
-			chars += len(block.Text)
-		}
-	}
-	return displayTokensFromChars(chars) + 4
+	return DisplayTokensFromChars(messageWireChars(m, includeReasoning)) + 4
 }
 
 func EstimateToolSchemaTokens(tools []tool.Tool) int {
@@ -115,7 +94,7 @@ func EstimateToolSchemaTokens(tools []tool.Tool) int {
 	return TokensFromChars(n) + 8*len(tools)
 }
 
-func messageWireChars(m db.Message, includeReasoning bool) int {
+func messageContentChars(m db.Message, includeReasoning bool) int {
 	chars := len(m.Content)
 	if includeReasoning && m.Role == "assistant" {
 		chars += len(m.ReasoningContent)
@@ -137,8 +116,8 @@ func messageWireChars(m db.Message, includeReasoning bool) int {
 	return chars
 }
 
-func messageChars(m db.Message) int {
-	return messageWireChars(m, false)
+func messageWireChars(m db.Message, includeReasoning bool) int {
+	return messageContentChars(m, includeReasoning) + len(m.Role) + len(m.Name) + len(m.ToolCallID)
 }
 
 func EstimateMessageTokens(m db.Message) int {
@@ -148,7 +127,7 @@ func EstimateMessageTokens(m db.Message) int {
 func EstimateMessageTokensWithReasoning(m db.Message, includeReasoning bool) int {
 	// Provider usage describes an entire request, not the size of this message.
 	// Compaction must budget only the content actually sent on the wire.
-	return TokensFromChars(messageWireChars(m, includeReasoning)+len(m.Role)+len(m.Name)+len(m.ToolCallID)) + 8
+	return TokensFromChars(messageWireChars(m, includeReasoning)) + 8
 }
 
 func CacheTokenTotals(history []db.Message) (int, int) {
@@ -288,13 +267,11 @@ func ResolveAdaptiveContextLimit(cfg *config.Config, serverLimit, currentTokens 
 func CalculateHistoryTokens(history []db.Message) (int, int) {
 	var totalPrompt, totalCompletion, chars int
 	for _, m := range history {
+		contentChars := messageContentChars(m, false)
 		if m.Usage != nil {
 			totalPrompt += m.Usage.Input
 			totalCompletion += m.Usage.Output
-			chars += messageChars(m)
-			continue
-		}
-		if m.Role == "assistant" && (messageChars(m) > 0 || m.ReasoningContent != "") {
+		} else if m.Role == "assistant" && (contentChars > 0 || m.ReasoningContent != "") {
 			prompt := m.PromptTokens
 			if prompt == 0 {
 				prompt = TokensFromChars(chars)
@@ -302,7 +279,7 @@ func CalculateHistoryTokens(history []db.Message) (int, int) {
 			totalPrompt += prompt
 			totalCompletion += m.CompletionTokens
 		}
-		chars += messageChars(m)
+		chars += contentChars
 	}
 	return totalPrompt, totalCompletion
 }
@@ -312,15 +289,40 @@ func (a *Agent) GetGlobalTokens(messages []db.Message, allowedTools []string) (i
 	return prompt, completion
 }
 
+// lastMeasuredPromptIndex keeps the display and request budget on the same
+// measurement. Compaction replaces earlier prompts, including the prompts
+// measured for any assistant messages carried over in the retained tail.
+func lastMeasuredPromptIndex(messages []db.Message, activeModel string) int {
+	boundary, last := -1, -1
+	for i, msg := range messages {
+		if (msg.Role == "system" || msg.Role == "user") && (msg.Usage != nil || msg.IsContextSummary()) {
+			last = -1
+			tail := msg.CompactionTailMessages
+			if tail <= 0 || tail >= len(messages)-i {
+				// Legacy summaries without a reliable boundary stay estimated.
+				return -1
+			}
+			boundary = max(boundary, i+tail)
+		}
+		if i > boundary && msg.Role == "assistant" && msg.PromptTokens > 0 &&
+			(activeModel == "" || msg.Model == "" || msg.Model == activeModel) {
+			last = i
+		}
+	}
+	return last
+}
+
 func (a *Agent) GetGlobalTokenUsage(messages []db.Message, allowedTools []string) (int, int, bool) {
 	// Prefer exact provider-measured prompt tokens from the latest completed
 	// assistant turn (when no post-turn compaction summary invalidated it),
 	// adding a calibrated estimate only for unsent messages appended afterward.
-	var cfg *config.Config
-	preserveReasoning := false
+	var activeModel string
+	var preserveReasoning bool
 	if a != nil {
 		a.LLMProviderMu.RLock()
-		cfg = a.Config
+		if a.Config != nil {
+			activeModel = a.Config.Model
+		}
 		if pr, ok := a.LLMProvider.(interface{ PreserveReasoningEnabled() bool }); ok {
 			preserveReasoning = pr.PreserveReasoningEnabled()
 		}
@@ -329,27 +331,10 @@ func (a *Agent) GetGlobalTokenUsage(messages []db.Message, allowedTools []string
 	} else {
 		messages = compactRuntimeMessages(messages)
 	}
-	messages, _ = sanitizeRequestMessagesWithOptions(messages, preserveReasoning)
-	messages = EnforceToolPairingInvariance(messages)
+	messages = appendRequestMessages(messages[:0], messages, preserveReasoning)
+	messages = message.PairedToolHistory(messages)
 
-	// Ignore pre-compaction PromptTokens measurements on retained tail messages,
-	// but resume using exact provider measurements once a new assistant turn
-	// completes after the compaction boundary.
-	compactionBoundary := -1
-	lastMeasured := -1
-	for i, msg := range messages {
-		if (msg.Role == "system" || msg.Role == "user") && msg.Usage != nil {
-			if msg.CompactionTailMessages > 0 {
-				compactionBoundary = max(compactionBoundary, i+msg.CompactionTailMessages)
-			} else {
-				// Legacy summaries without a recorded tail boundary stay estimated.
-				compactionBoundary = len(messages)
-			}
-		}
-		if msg.Role == "assistant" && msg.PromptTokens > 0 && i > compactionBoundary {
-			lastMeasured = i
-		}
-	}
+	lastMeasured := lastMeasuredPromptIndex(messages, activeModel)
 	if lastMeasured >= 0 {
 		base := messages[lastMeasured].PromptTokens
 		if lastMeasured == len(messages)-1 {
@@ -370,10 +355,7 @@ func (a *Agent) GetGlobalTokenUsage(messages []db.Message, allowedTools []string
 	toolTokens := 0
 	if a != nil && a.Registry != nil {
 		tools := a.inferenceTools(a.Context(), allowedTools)
-		if cfg != nil {
-			tools = prepareToolDefinitions(tools, cfg.CompactPrompt)
-		}
-		toolTokens = estimateDisplayToolSchemaTokens(tools)
+		toolTokens = estimateDisplayToolSchemaTokens(prepareToolDefinitions(tools))
 	}
 
 	if estimate := messageTokens + toolTokens; estimate > 0 {

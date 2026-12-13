@@ -9,22 +9,21 @@ import (
 
 	"loop/pkg/agent/tool"
 	"loop/pkg/db"
+	"loop/pkg/resources"
 	"loop/pkg/ui/style"
 )
 
 // sessionHooks wires runtime session orchestration and external callbacks into Agent.
 type sessionHooks struct {
 	ReloadResources     func() error
-	TransformContext    func(context.Context, []db.Message) ([]db.Message, error)
 	RunSession          func(context.Context, io.Writer, *[]db.Message, string, []string, style.UITheme, string) (RunResult, error)
 	SyncSessionState    func([]db.Message, []string, string, bool) error
 	SelectSessionBranch func(context.Context, string) ([]db.Message, error)
 	SessionMessages     func() []db.Message
 	NextInput           func() []db.Message
 	Inquirer            func(string, []tool.AskUserOption, string) (string, error)
+	ConfirmInstructions func([]resources.InstructionFile) bool
 	EventSink           func(Event) error
-	DisposeAgents       func()
-	ClearAgentsFunc     func() error
 }
 
 // persistenceState records session storage write failures across a turn.
@@ -95,42 +94,42 @@ func (a *Agent) clearTurnStartTime() {
 
 // turnRuntimeState owns per-session and per-turn mutable execution state under stateMu.
 type turnRuntimeState struct {
-	stateMu                 sync.Mutex
-	activeSessionID         string
-	sessionGeneration       uint64
-	sessionAutoApprove      bool
-	sessionApprovedScopes   map[string]bool
-	sessionName             string
-	sessionNameKnown        bool
-	sessionNameDirty        bool
-	liveToolWriter          io.Writer
-	suppressLiveWriterDepth int
-	currentWriter           io.Writer
-	currentContext          context.Context
-	currentTheme            style.UITheme
-	lastToolOutput          string
-	lastToolIsError         bool
-	lastToolWasEdit         bool
-	lastGenerationDuration  time.Duration
-	liveBodyStreamed        bool
-	droppedChunks           int64
-	lastTurnDropped         int64
-	emittedMemoryErrors     map[string]bool
-	stagedAttachments       []StagedAttachment
-	skillWarnings           []string
-	liveToolResults         map[string]db.Message
-	activeParallelCallIDs   map[string]bool
-	ForceSystemPromptUpdate bool
+	stateMu                   sync.Mutex
+	activeSessionID           string
+	sessionGeneration         uint64
+	sessionAutoApprove        bool
+	sessionApprovedScopes     map[string]bool
+	sessionName               string
+	sessionNameKnown          bool
+	sessionNameDirty          bool
+	liveToolWriter            io.Writer
+	suppressLiveWriterDepth   int
+	currentWriter             io.Writer
+	currentContext            context.Context
+	currentTheme              style.UITheme
+	lastToolOutput            string
+	lastToolIsError           bool
+	lastToolWasEdit           bool
+	lastGenerationDuration    time.Duration
+	liveBodyStreamed          bool
+	droppedChunks             int64
+	lastTurnDropped           int64
+	emittedMemoryErrors       map[string]bool
+	stagedAttachments         []StagedAttachment
+	skillWarnings             []string
+	liveToolResults           map[string]db.Message
+	activeParallelCallIDs     map[string]bool
+	instructionDecisionDigest [32]byte
+	instructionDecisionSet    bool
+	instructionApproved       bool
+	ForceSystemPromptUpdate   bool
 }
 
-// coordinationState tracks swarm membership, system events, and task todos.
+// coordinationState tracks system events and task todos.
 type coordinationState struct {
-	SpawnedAgents          map[string]bool
-	SpawnedAgentsMu        sync.RWMutex
 	SystemEvents           chan string
 	pendingSystemEvent     string
 	pendingTaskCompletions []string
-	MultiAgentManager      any
 	Todos                  []tool.TodoItem
 	TodosMu                sync.RWMutex
 }

@@ -10,7 +10,7 @@ import (
 
 // CursorBlinkOnDuration and CursorBlinkOffDuration define a calm, unhurried
 // caret cadence (850ms visible, 650ms hidden) driven by a single clock that is
-// completely independent of logo, spinner, and streaming animation frame rates.
+// completely independent of spinner and streaming animation frame rates.
 const (
 	CursorBlinkOnDuration  = 850 * time.Millisecond
 	CursorBlinkOffDuration = 650 * time.Millisecond

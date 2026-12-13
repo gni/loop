@@ -214,9 +214,12 @@ func (e *PromptEditor) applyEditKey(line string, pos int, key rune) (string, int
 	newPos = min(max(0, newPos), len(newLine))
 	e.reader.SetPromptDraft(newLine, utf8.RuneCountInString(newLine[:newPos]))
 	if newLine != line && e.menu != nil {
-		if key == interceptor.PromptUpKey || key == interceptor.PromptDownKey || key == interceptor.PromptHistoryUpKey {
+		// Submit the clipboard text verbatim. Completing a pasted prefix on
+		// Enter could turn a literal like /qui into a local command.
+		switch key {
+		case interceptor.PromptPasteKey, interceptor.PromptUpKey, interceptor.PromptDownKey, interceptor.PromptHistoryUpKey:
 			e.menu.CloseSlashMenu()
-		} else {
+		default:
 			e.menu.SyncSlashMenu(newLine)
 		}
 	}

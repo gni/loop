@@ -70,7 +70,7 @@ func spillAndPruneOutput(ctx context.Context, workspace, sessionID, callID, name
 	// Do not re-truncate an already bounded page because of those notes.
 	tooManyLines := lineCount > bounds.MaxOutputLines
 	switch NormalizeName(name) {
-	case "read", "grep", "find_files", "list_directory", "search_symbols":
+	case "read", "grep", "find_files", "list_directory":
 		tooManyLines = false
 	}
 	if len(text) <= budget && !tooManyLines {

@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"loop/pkg/domain/ignore"
 	"loop/pkg/domain/limits"
@@ -12,47 +13,48 @@ import (
 	"loop/pkg/storage"
 )
 
-func resolveReadTarget(ctx domaintool.AgentContext, target string) (string, os.FileInfo, string, error) {
+var candidateFileExts = [...]string{".go", ".py", ".ts", ".js", ".tsx", ".jsx", ".json", ".md", ".yaml", ".yml"}
+
+func suggestNearbyFile(safePath, workspaceRoot string) string {
+	for _, ext := range candidateFileExts {
+		candidate := safePath + ext
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			if rel, err := filepath.Rel(workspaceRoot, candidate); err == nil && rel != "" {
+				return rel
+			}
+			return filepath.Base(candidate)
+		}
+	}
+	return ""
+}
+
+func resolveReadTarget(ctx domaintool.AgentContext, target string) (string, os.FileInfo, error) {
 	path, err := safeReadPath(ctx, target)
 	if err != nil {
-		return "", nil, "", err
+		return "", nil, err
 	}
 	root := ctx.GetWorkspaceRoot()
 	if ignore.HasComponent(path, root, false) {
-		return path, nil, "", fmt.Errorf("cannot read: path '%s' is inside a dependency or ignored folder (venv, node_modules, etc.)", target)
+		return path, nil, fmt.Errorf("cannot read: path '%s' is inside a dependency or ignored folder (venv, node_modules, etc.)", target)
 	}
 	info, err := os.Stat(path)
-	header := ""
 	if err != nil {
-		resolved, resolvedInfo, notice, found := resolveMissingReadTarget(path, target, root)
-		if !found {
-			return path, nil, "", fmt.Errorf("failed to read file info: %w", err)
+		if os.IsNotExist(err) {
+			if hint := suggestNearbyFile(path, root); hint != "" {
+				return path, nil, fmt.Errorf("failed to read file info (found '%s'): %w", hint, err)
+			}
 		}
-		path, info, header = resolved, resolvedInfo, notice
+		return path, nil, fmt.Errorf("failed to read file info: %w", err)
 	}
-	if info.IsDir() {
-		if resolved, resolvedInfo, notice, found := resolveDirEntrypoint(path, target, root); found {
-			path, info, header = resolved, resolvedInfo, notice
-		}
-	}
-	// Fallback extensions and entrypoints can resolve through another symlink.
-	path, err = safeReadPath(ctx, path)
-	if err != nil {
-		return "", nil, "", err
-	}
-	if ignore.HasComponent(path, root, false) {
-		return path, nil, "", fmt.Errorf("cannot read ignored path %s", target)
-	}
-	return path, info, header, nil
+	return path, info, nil
 }
 
 // ReadResultCurrent checks a cached read without observing source for the model.
-// Path resolution and byte limits match the actual read, including fallbacks.
 func (t *readTool) ReadResultCurrent(ctx context.Context, exec domaintool.AgentContext, arguments, target, revision string) (bool, error) {
 	if err := ctx.Err(); err != nil {
 		return false, err
 	}
-	path, info, _, err := resolveReadTarget(exec, ExtractFilePath(arguments))
+	path, info, err := resolveReadTarget(exec, ExtractFilePath(arguments))
 	if err != nil || path != target || !info.Mode().IsRegular() || info.Size() > int64(limits.For(exec).MaxReadFileBytes) {
 		return false, ctx.Err()
 	}

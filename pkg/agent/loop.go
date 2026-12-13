@@ -150,8 +150,10 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 		if persistenceErr := a.persistenceError(); persistenceErr != nil && !errors.Is(runErr, persistenceErr) {
 			runErr = errors.Join(runErr, persistenceErr)
 		}
-		result = result.WithErrorContext(ctx, runErr)
-		result.TaskState = run.EndTask(ctx, result.Status)
+		// The inference context is cancelled by cleanup before this defer runs.
+		// Only the operation context can distinguish cancellation from failure.
+		result = result.WithErrorContext(operationCtx, runErr)
+		result.TaskState = run.EndTask(operationCtx, result.Status)
 		a.MessagesMu.RLock()
 		if startedAt <= len(*messages) {
 			result.Messages = message.CloneAll((*messages)[startedAt:])
@@ -161,8 +163,8 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			outputErr := fmt.Errorf("event output: %w", err)
 			a.recordPersistenceError(outputErr)
 			runErr = errors.Join(runErr, outputErr)
-			result = result.WithErrorContext(ctx, runErr)
-			result.TaskState = run.EndTask(ctx, result.Status)
+			result = result.WithErrorContext(operationCtx, runErr)
+			result.TaskState = run.EndTask(operationCtx, result.Status)
 		}
 	}()
 	if !hasInput {
@@ -255,7 +257,6 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 		RunHooks:      true,
 		GuidedMode:    runConfig.GuidedMode,
 		Config:        runConfig,
-		ShowRecapLine: !isNonInteractive,
 	})
 	sink := NewAgentSink(a, messages, sessionID)
 	timer := a.Timing
@@ -305,11 +306,10 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			return err
 		},
 		Infer: func(ctx context.Context, iter int) (*db.Message, error) {
-			toolsForLog := a.Registry.GetAvailableTools(allowlist)
 			a.MessagesMu.RLock()
 			requestMessages := message.CloneAll(*messages)
 			a.MessagesMu.RUnlock()
-			a.DebugLogLLMRequest(sessionID, iter, runConfig.Model, runConfig.Endpoint, requestMessages, toolsForLog)
+			a.DebugLogLLMRequest(ctx, sessionID, iter, runConfig.Model, runConfig.Endpoint, requestMessages, allowlist)
 
 			chunkChan := make(chan StreamChunk, 200)
 			type streamResult struct {
@@ -347,7 +347,6 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 				a.CurrentStreamMu.Unlock()
 			}
 
-			echoFilter := NewPromptEchoFilter(prompt)
 			priorCompletionTokens := a.GetSessionTotalCompletionTokens(requestMessages)
 
 			updateStreamStatus := func(generating bool, liveTokens int, tps float64) {
@@ -427,15 +426,12 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 				toolStream = newToolStreamSequencer(sr, true)
 				toolStream.SetBatch(batch)
 			}
-			liveTokens, liveGenStart := a.consumeTurnChunks(ctx, chunkChan, sessionID, loader, echoFilter, sr, toolStream, func(tokens int, tps float64) {
+			liveTokens, liveGenStart := a.consumeTurnChunks(ctx, chunkChan, sessionID, loader, sr, toolStream, func(tokens int, tps float64) {
 				updateStreamStatus(true, tokens, tps)
 			})
 			lastStreamTokens = liveTokens
 			timer.Time("llm", "end")
 
-			if pending := echoFilter.Flush(); pending != "" {
-				sr.WriteReasoning(pending)
-			}
 			if loader != nil {
 				loader.ShowDots()
 			}
@@ -460,10 +456,6 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			return res.msg, res.err
 		},
 		Record: func(ctx context.Context, iter int, assistantMsg *db.Message) error {
-			if prompt != "" && assistantMsg.ReasoningContent != "" {
-				assistantMsg.ReasoningContent = StripEchoedPrompt(assistantMsg.ReasoningContent, prompt)
-			}
-
 			toolStream.Reconcile(assistantMsg.ToolCalls)
 			batch.Seal(assistantMsg.ToolCalls)
 			assistantMsg.ReasoningDuration = sr.GetReasoningDuration()

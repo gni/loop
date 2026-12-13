@@ -51,28 +51,35 @@ func PromptDirectories(agentDir, workspace string, trusted bool, additional []st
 	return append(directories, additional...)
 }
 
+// PromptTemplates resolves overrides in load order. Completion and expansion
+// both use the metadata and body of the last matching template.
+func PromptTemplates(directories []string) map[string]domaintool.PromptTemplate {
+	templates := make(map[string]domaintool.PromptTemplate)
+	for _, dir := range directories {
+		for _, tpl := range domaintool.LoadPromptTemplates(dir) {
+			templates[tpl.Name] = tpl
+		}
+	}
+	return templates
+}
+
+func ExpandTemplate(name, args string, directories []string) (string, bool) {
+	tpl, ok := PromptTemplates(directories)[name]
+	if !ok {
+		return "", false
+	}
+	return domaintool.SubstituteArgs(tpl.Content, domaintool.ParseCommandArgs(args)), true
+}
+
 func ExpandPrompt(input string, directories []string) (string, error) {
 	if !strings.HasPrefix(input, "/") {
 		return input, nil
 	}
-	parts := strings.SplitN(input[1:], " ", 2)
-	arguments := ""
-	if len(parts) > 1 {
-		arguments = parts[1]
+	name, args, _ := strings.Cut(input[1:], " ")
+	if expanded, ok := ExpandTemplate(name, args, directories); ok {
+		return expanded, nil
 	}
-	var selected *domaintool.PromptTemplate
-	for _, dir := range directories {
-		for _, template := range domaintool.LoadPromptTemplates(dir) {
-			if template.Name == parts[0] {
-				copy := template
-				selected = &copy
-			}
-		}
-	}
-	if selected == nil {
-		return input, nil
-	}
-	return domaintool.SubstituteArgs(selected.Content, domaintool.ParseCommandArgs(arguments)), nil
+	return input, nil
 }
 
 func AgentDirectory(configPath string) string {

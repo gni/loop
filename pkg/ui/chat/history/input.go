@@ -90,11 +90,6 @@ func (h *ChatHistory) promptAreaMetrics() (render.PromptLayoutMetrics, bool) {
 		return metrics, true
 	}
 	prefix := ui.GetPromptSymbol(nil)
-	if h != nil && h.reader != nil && h.reader.MAM != nil {
-		if name := h.reader.MAM.ActiveAgentName(); name != "" {
-			prefix = "[" + name + "]" + prefix
-		}
-	}
 	qLen := 0
 	if h != nil && h.reader != nil {
 		qLen = h.reader.QueueLen()
@@ -829,10 +824,7 @@ func (h *ChatHistory) stepQuestionLocked(dir int, oldTop *int) {
 	if len(anchors) == 0 {
 		return
 	}
-	idx := h.activeQuestionIndexLocked(anchors)
-	if idx < 0 {
-		idx = 0
-	}
+	idx := max(h.activeQuestionIndexLocked(anchors), 0)
 	targetIdx := idx
 	if dir < 0 {
 		if idx > 0 {

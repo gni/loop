@@ -107,51 +107,6 @@ type SignatureBundle struct {
 	SigMLDSA   string `json:"sig_mldsa"`
 }
 
-// TOTPAlgorithm enumerates supported RFC 6238 HMAC digests.
-type TOTPAlgorithm string
-
-const (
-	TOTPAlgoSHA1   TOTPAlgorithm = "SHA1"
-	TOTPAlgoSHA256 TOTPAlgorithm = "SHA256"
-	TOTPAlgoSHA512 TOTPAlgorithm = "SHA512"
-)
-
-// ParseTOTPAlgorithm normalizes an RFC 6238 digest algorithm name.
-func ParseTOTPAlgorithm(raw string) (TOTPAlgorithm, error) {
-	switch strings.ToUpper(strings.TrimSpace(raw)) {
-	case "", "SHA1", "SHA-1":
-		return TOTPAlgoSHA1, nil
-	case "SHA256", "SHA-256":
-		return TOTPAlgoSHA256, nil
-	case "SHA512", "SHA-512":
-		return TOTPAlgoSHA512, nil
-	default:
-		return "", fmt.Errorf("unsupported TOTP algorithm %q (use SHA1, SHA256, or SHA512)", raw)
-	}
-}
-
-// RecoveryHash stores one salted SHA3-256 hashed one-time recovery code.
-type RecoveryHash struct {
-	Salt string `json:"salt"`
-	Hash string `json:"hash"`
-}
-
-// TOTPState stores authenticator metadata, replay state, lockout state, and
-// the PQC-sealed 256-bit TOTP secret inside the vault file.
-type TOTPState struct {
-	Enabled          bool           `json:"enabled"`
-	Issuer           string         `json:"issuer,omitempty"`
-	Account          string         `json:"account,omitempty"`
-	Algorithm        TOTPAlgorithm  `json:"algorithm,omitempty"`
-	Digits           int            `json:"digits,omitempty"`
-	Period           int            `json:"period,omitempty"`
-	SealedSecret     *Envelope      `json:"sealed_secret,omitempty"`
-	LastAcceptedStep int64          `json:"last_accepted_step,omitempty"`
-	FailedAttempts   int            `json:"failed_attempts,omitempty"`
-	LockedUntil      string         `json:"locked_until,omitempty"`
-	RecoveryHashes   []RecoveryHash `json:"recovery_hashes,omitempty"`
-}
-
 // VaultFile is the on-disk representation of pqc.vault.json.
 type VaultFile struct {
 	Format           string       `json:"format"`
@@ -162,7 +117,6 @@ type VaultFile struct {
 	KDF              KDFParams    `json:"kdf"`
 	PublicKeys       PublicBundle `json:"public_keys"`
 	WrappedKeys      WrappedKeys  `json:"wrapped_keys"`
-	TOTP             TOTPState    `json:"totp"`
 	ManifestSigEd    string       `json:"manifest_sig_ed25519"`
 	ManifestSigMLDSA string       `json:"manifest_sig_mldsa"`
 }
@@ -183,39 +137,20 @@ type TLSObservation struct {
 type InitOptions struct {
 	Suite          Suite
 	Passphrase     string
-	EnableTOTP     bool
-	TOTPIssuer     string
-	TOTPAccount    string
-	TOTPAlgorithm  TOTPAlgorithm
 	Argon2Time     uint32
 	Argon2MemoryKB uint32
 	Argon2Threads  uint8
 }
 
-// EnrollmentResult returns one-time authenticator enrollment material shown once to the user.
-type EnrollmentResult struct {
-	VaultPath     string
-	Suite         Suite
-	KeyID         string
-	TOTPEnabled   bool
-	OTPAuthURI    string
-	SecretBase32  string
-	QRText        string
-	RecoveryCodes []string
-}
-
 // VaultStatus summarizes a vault's cryptographic posture for status views.
 type VaultStatus struct {
-	Exists            bool
-	VaultPath         string
-	Suite             Suite
-	KeyID             string
-	ManifestVerified  bool
-	Unlocked          bool
-	TOTPEnabled       bool
-	TOTPAlgorithm     TOTPAlgorithm
-	RecoveryRemaining int
-	KDFSummary        string
-	CreatedAt         string
-	RotatedAt         string
+	Exists           bool
+	VaultPath        string
+	Suite            Suite
+	KeyID            string
+	ManifestVerified bool
+	Unlocked         bool
+	KDFSummary       string
+	CreatedAt        string
+	RotatedAt        string
 }

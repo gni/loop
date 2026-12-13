@@ -15,9 +15,6 @@ func buildConfigSettingItems(cloned *config.Config) []*interactive.SettingItem {
 	reasoningOptions := []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 
 	items := []*interactive.SettingItem{
-		boolConfigItem("logo", "logo", "Show the logo in an empty chat", cloned),
-		boolConfigItem("reduced_motion", "reduced motion", "Keep the logo still", cloned),
-		{ID: "logo_brightness", Name: "logo brightness", Value: func() string { return strconv.Itoa(cloned.LogoBrightness) }, Description: "Logo contrast, 10-100", OnEdit: func(value string) error { return cloned.SetValue("logo_brightness", value) }},
 		intConfigItem("prompt_max_lines", "prompt max lines", "Maximum visible prompt rows; grows with text and scrolls beyond this limit (default 8)", cloned),
 		{
 			ID:          "temperature",
@@ -33,7 +30,6 @@ func buildConfigSettingItems(cloned *config.Config) []*interactive.SettingItem {
 		},
 		boolConfigItem("guided_mode", "guided mode", "Require workspace exploration, todo plan approval, and diff previews before mutating files", cloned),
 		boolConfigItem("file_observation_guard", "file observation guard", "Require a prior read before editing or overwriting files", cloned),
-		boolConfigItem("shell_scan_defaults", "shell scan defaults", "Apply dependency exclusions to shell scanners; disabled by default for normal shell behavior", cloned),
 		boolConfigItem("auto_approve", "auto approve", "Execute tool operations directly without interactive approval", cloned),
 		stringListConfigItem("disabled_tools", "disabled tools", "Comma-separated list of disabled tools (e.g. bash,edit)", &cloned.DisabledTools),
 		{
@@ -96,7 +92,6 @@ func buildConfigSettingItems(cloned *config.Config) []*interactive.SettingItem {
 		intConfigItem("max_reasoning_steps", "max reasoning steps", "Safety ceiling on autonomous tool execution turns before stopping", cloned),
 		boolConfigItem("adaptive_steps", "adaptive steps", "Extend work when new evidence appears and reassess stalled loops", cloned),
 		boolConfigItem("direct_commands", "direct commands", "Execute non-tool plain text as system shell instructions when recognized", cloned),
-		boolConfigItem("compact_prompt", "compact prompt", "Use short builtin schemas and avoid repeating native tool listings", cloned),
 		boolConfigItem("stream_writes", "stream writes", "Show file-write previews as content arrives", cloned),
 		boolConfigItem("local_plugins", "local plugins", "Load executable plugins and custom commands", cloned),
 		boolConfigItem("context_files", "context files", "Read project instructions and memory files", cloned),
@@ -125,15 +120,9 @@ func buildConfigSettingItems(cloned *config.Config) []*interactive.SettingItem {
 		selectConfigItem("syntax_theme", "syntax theme", "Code syntax highlighting style ('auto' matches the active UI theme)", style.GetSyntaxThemeNames, &cloned.SyntaxTheme, "syntax theme"),
 		boolConfigItem("bash_syntax_color", "bash syntax color", "Apply syntax highlighting to bash commands, heredocs, and bash results", cloned),
 		intConfigItem("timeout", "timeout", "Client HTTP and upstream completion request timeout threshold in seconds", cloned),
-		intConfigItem("max_subagent_depth", "max subagent depth", "Maximum hierarchical nesting depth for subagent tree delegations", cloned),
-		intConfigItem("subagent_timeout", "subagent timeout", "Maximum child execution time in seconds, including queueing", cloned),
-		intConfigItem("subagent_token_budget", "subagent token budget", "Maximum total inference tokens allocated to each child task", cloned),
 		intConfigItem("max_tool_output_bytes", "max tool output bytes", "Spill threshold in bytes before tool outputs are saved to disk scratch files", cloned),
 		intConfigItem("repeat_guard_limit", "repeat guard limit", "Loop repetition detection limit preventing cyclical infinite tool invocations", cloned),
 		intListConfigItem("repeat_reminder_thresholds", "repeat reminder thresholds", "Comma-separated repetition counts that inject escalating reminder messages (e.g. 3,5,8)", &cloned.RepeatReminderThresholds),
-		intConfigItem("recap_interval", "recap interval", "Inject a turn/token recap into agent history every N reasoning steps (negative disables)", cloned),
-		boolConfigItem("recap", "recap", "Show periodic task progress recaps", cloned),
-		stringConfigItem("prompts_file", "prompts file", "User-editable prompt catalog layered over embedded defaults (empty uses ~/.loop/prompts.json)", &cloned.PromptsFile),
 		stringConfigItem("before_tool_hook", "before tool hook", "Shell command script invoked prior to running tool commands", &cloned.BeforeToolHook),
 		stringConfigItem("after_tool_hook", "after tool hook", "Shell command script invoked upon successful tool execution", &cloned.AfterToolHook),
 		stringConfigItem("debug_log_file", "debug log file", "Destination file path for debug execution logs (metadata-only unless debug_log_payloads is enabled)", &cloned.DebugLogFile),

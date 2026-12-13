@@ -14,6 +14,38 @@ import (
 	"loop/pkg/ui/style"
 )
 
+func shortEntryID(id string) string {
+	if len(id) > 8 {
+		return id[:8]
+	}
+	return id
+}
+
+func resolveEntryID(entries []session.Record, target string) (string, error) {
+	target = strings.TrimSpace(target)
+	if target == "" {
+		return "", fmt.Errorf("empty entry ID")
+	}
+	for _, e := range entries {
+		if e.ID == target {
+			return e.ID, nil
+		}
+	}
+	var matches []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.ID, target) {
+			matches = append(matches, e.ID)
+		}
+	}
+	if len(matches) == 1 {
+		return matches[0], nil
+	}
+	if len(matches) > 1 {
+		return "", fmt.Errorf("ambiguous entry ID prefix %q matches %d entries", target, len(matches))
+	}
+	return "", fmt.Errorf("entry ID %q not found", target)
+}
+
 func handleBranchCommand(
 	a *agent.Agent,
 	parts []string,
@@ -30,7 +62,6 @@ func handleBranchCommand(
 
 	if len(parts) < 2 {
 		fmt.Fprintln(w, "usage: /branch <entry_id>")
-		fmt.Fprintln(w, "run /tree to view entry IDs along the conversation DAG.")
 		return
 	}
 

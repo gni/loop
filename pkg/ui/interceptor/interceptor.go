@@ -13,7 +13,6 @@ import (
 	"unicode/utf8"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/swarm"
 	"loop/pkg/db"
 	"loop/pkg/domain/limits"
 	"loop/pkg/ui/style"
@@ -45,7 +44,6 @@ type KeyInterceptorReader struct {
 	PasteStartPending        []byte
 	PastedText               string
 	CtrlCInterrupted         bool
-	MAM                      *swarm.MultiAgentManager
 	AllowedTools             []string
 	InputChan                chan byte
 	ApprovalChan             chan byte
@@ -485,11 +483,6 @@ func (ki *KeyInterceptorReader) Write(p []byte) (int, error) {
 	live := ki.Agent.LiveSettings()
 	activeTheme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 	promptPrefix := "▹ "
-	if ki.MAM != nil {
-		if name := ki.MAM.ActiveAgentName(); name != "" {
-			promptPrefix = fmt.Sprintf("[%s]%s", name, promptPrefix)
-		}
-	}
 	promptStr := style.NewStyle().Foreground(activeTheme.Primary).Bold(true).Render(promptPrefix)
 
 	p = StylePrompt(p, promptPrefix, promptStr)

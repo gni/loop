@@ -557,10 +557,7 @@ func (h *ChatHistory) handleQueueMenuWheel(delta, x, y int) bool {
 	visCount := max(1, h.queueMenuEndRow-h.queueMenuStartRow+1)
 	maxStart := max(0, total-visCount)
 	nextScroll := min(maxStart, max(0, h.queueScroll+delta))
-	nextSel := min(total-1, max(0, h.queueSelected+delta))
-	if nextSel < nextScroll {
-		nextSel = nextScroll
-	}
+	nextSel := max(min(total-1, max(0, h.queueSelected+delta)), nextScroll)
 	if nextSel >= nextScroll+visCount {
 		nextSel = nextScroll + visCount - 1
 	}

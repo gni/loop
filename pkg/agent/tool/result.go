@@ -37,7 +37,7 @@ func ExecutePreparedResult(ctx AgentContext, executor ToolExecutor, arguments st
 		}
 		for i := range result.Evidence.Checks {
 			check := &result.Evidence.Checks[i]
-			if check.StartedAt == 0 && result.Evidence.Kind != "subagent" && result.Evidence.TaskID == "" {
+			if check.StartedAt == 0 && result.Evidence.TaskID == "" {
 				check.StartedAt = started.UnixNano()
 			}
 		}

@@ -236,7 +236,7 @@ func absoluteSetting(base, path string) string {
 	return filepath.Join(base, path)
 }
 func resolveConfigPaths(cfg *Config, base string) {
-	for _, path := range []*string{&cfg.SkillsDir, &cfg.CertFile, &cfg.KeyFile, &cfg.CAFile, &cfg.PromptsFile} {
+	for _, path := range []*string{&cfg.SkillsDir, &cfg.CertFile, &cfg.KeyFile, &cfg.CAFile} {
 		*path = absoluteSetting(base, *path)
 	}
 	for _, paths := range [][]string{cfg.SkillDirectories, cfg.PluginDirectories, cfg.PromptDirectories, cfg.ExtensionDirectories} {
@@ -252,7 +252,7 @@ func resolveConfigPaths(cfg *Config, base string) {
 	}
 }
 func resolveProjectPaths(values map[string]any, base string) {
-	for _, key := range []string{"skills_dir", "cert_file", "key_file", "ca_file", "prompts_file"} {
+	for _, key := range []string{"skills_dir", "cert_file", "key_file", "ca_file"} {
 		if path, ok := values[key].(string); ok {
 			values[key] = absoluteSetting(base, path)
 		}

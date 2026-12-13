@@ -12,7 +12,6 @@ import (
 
 	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/task"
 	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/render/syntax"
@@ -143,8 +142,6 @@ func toolOutputIsCollapsible(toolName, argsJSON, output string, isError bool) bo
 		return strings.TrimSpace(output) != ""
 	}
 	switch toolName {
-	case "task_state":
-		return taskStateIsCollapsible(output, argsJSON)
 	case "todo":
 		return strings.Contains(strings.TrimRight(output, "\r\n"), "\n")
 	case "write":
@@ -173,14 +170,6 @@ func RenderToolOutputWithOptions(w io.Writer, output string, isError bool, colla
 func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collapse bool, theme style.UITheme, toolName string, argsJSON string, bodyWasStreamed bool, bashSyntaxColor bool, lineChanges *evidence.LineChanges) {
 	toolName = domaintool.NormalizeName(toolName)
 	if !isError {
-		if toolName == "task_state" {
-			if !task.ShowProgressNotice(output, argsJSON) {
-				return
-			}
-			if renderTaskState(w, output, argsJSON, collapse, theme) {
-				return
-			}
-		}
 		if toolName == "todo" {
 			// Single-line todo counts (such as "Plan updated: ...") and streamed
 			// todo checklists should always render as a styled summary row instead

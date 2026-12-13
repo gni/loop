@@ -3,99 +3,129 @@ package agent
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
 	"loop/pkg/agent/run"
 	"loop/pkg/agent/tool"
+	domaintool "loop/pkg/domain/tool"
 )
 
-type toolSearch struct{ agent *Agent }
-
-func (t *toolSearch) Name() string { return "search_tools" }
-func (t *toolSearch) Definition() tool.Tool {
-	return tool.NewFunctionTool(t.Name(), "Discover and expose matching tools. Their schemas become available on the next step.", map[string]tool.SchemaProp{"query": tool.StringProp("Search words in tool names and descriptions"), "server": tool.StringProp("Optional configured server name"), "limit": tool.NumberProp("Maximum results, up to 20")}, "query")
+type toolSearchArgs struct {
+	Query  string `json:"query"`
+	Server string `json:"server"`
+	Limit  int    `json:"limit"`
 }
-func (t *toolSearch) Execute(ctx tool.AgentContext, arguments string) (string, error) {
-	var args struct {
-		Query  string `json:"query"`
-		Server string `json:"server"`
-		Limit  int    `json:"limit"`
+
+func (a *Agent) newToolSearch() tool.ToolExecutor {
+	return domaintool.FuncTool[toolSearchArgs]{
+		Def: tool.NewFunctionTool("search_tools", "Discover matching tools for the next step. Prefer exact names or short queries.", map[string]tool.SchemaProp{
+			"query":  tool.StringProp("Search words in tool names and descriptions"),
+			"server": tool.StringProp("Optional configured server name"),
+			"limit":  tool.NumberProp("Default 5, maximum 20. Exact names return one tool by default."),
+		}, "query"),
+		Fallback: func(in *toolSearchArgs, s string) { in.Query = s },
+		Run: func(ctx tool.AgentContext, args toolSearchArgs) (string, error) {
+			return a.runToolSearch(ctx, args)
+		},
 	}
-	if err := json.Unmarshal([]byte(arguments), &args); err != nil {
-		return "", err
-	}
-	if strings.TrimSpace(args.Query) == "" {
+}
+
+func (a *Agent) runToolSearch(ctx tool.AgentContext, args toolSearchArgs) (string, error) {
+	query := strings.ToLower(strings.TrimSpace(args.Query))
+	if query == "" {
 		return "", fmt.Errorf("query must not be empty")
 	}
 	// Discovery must not launch an executable integration. Connecting to a
 	// deferred server is an explicit load_mcp action subject to approval.
-	deferred := t.agent.DeferredMCPServers()
-	if args.Server != "" {
-		for _, name := range deferred {
-			if name == args.Server {
-				return "", fmt.Errorf("MCP server %q is deferred; use load_mcp before searching its tools", name)
-			}
-		}
+	deferred := a.DeferredMCPServers()
+	if args.Server != "" && slices.Contains(deferred, args.Server) {
+		return "", fmt.Errorf("MCP server %q is deferred; use load_mcp before searching its tools", args.Server)
 	}
+
 	type match struct {
-		Definition tool.Tool
-		Score      int
+		definition  tool.Tool
+		exact       bool
+		words       int
+		nameMatches int
 	}
 	var matches []match
-	words := strings.Fields(strings.ToLower(args.Query))
-	allowlist := run.ToolSearchAllowlist(ctx.Context(), t.agent.ToolSelection)
-	for _, executor := range t.agent.Registry.GetSearchableExecutors(allowlist) {
+	words := strings.Fields(query)
+	slices.Sort(words)
+	words = slices.Compact(words)
+	runCtx := ctx.Context()
+	a.LLMProviderMu.RLock()
+	selection := a.ToolSelection
+	a.LLMProviderMu.RUnlock()
+	allowlist := run.ToolSearchAllowlist(runCtx, selection)
+	cfg := a.configForRun(runCtx)
+	for _, executor := range a.Registry.GetSearchableExecutors(allowlist) {
 		name := executor.Name()
-		if name == t.Name() {
+		if name == "search_tools" || a.toolUnavailableInContext(cfg, name) {
 			continue
 		}
 		if args.Server != "" {
-			owner, ok := t.agent.MCPToolServer(name)
+			owner, ok := a.MCPToolServer(name)
 			if !ok || owner != args.Server {
 				continue
 			}
 		}
-		definition := executor.Definition()
-		haystack := strings.ToLower(name + " " + definition.Function.Description)
-		score := 0
+
+		lowerName := strings.ToLower(name)
+		entry := match{definition: executor.Definition(), exact: lowerName == query}
+		description := strings.ToLower(entry.definition.Function.Description)
 		for _, word := range words {
-			if strings.Contains(haystack, word) {
-				score++
+			if strings.Contains(lowerName, word) {
+				entry.nameMatches++
+				entry.words++
+			} else if strings.Contains(description, word) {
+				entry.words++
 			}
 		}
-		if score > 0 {
-			matches = append(matches, match{definition, score})
+		if entry.words > 0 {
+			matches = append(matches, entry)
 		}
 	}
 	sort.Slice(matches, func(i, j int) bool {
-		if matches[i].Score == matches[j].Score {
-			return matches[i].Definition.Function.Name < matches[j].Definition.Function.Name
+		left, right := &matches[i], &matches[j]
+		if left.exact != right.exact {
+			return left.exact
 		}
-		return matches[i].Score > matches[j].Score
+		if left.words != right.words {
+			return left.words > right.words
+		}
+		if left.nameMatches != right.nameMatches {
+			return left.nameMatches > right.nameMatches
+		}
+		return left.definition.Function.Name < right.definition.Function.Name
 	})
-	limit := args.Limit
-	if limit <= 0 || limit > 20 {
-		limit = 20
+
+	limit := min(args.Limit, 20)
+	if limit <= 0 {
+		limit = 5
+		if len(matches) > 0 && matches[0].exact {
+			limit = 1
+		}
 	}
-	definitions := make([]tool.Tool, 0, min(len(matches), limit))
-	for _, entry := range matches[:min(len(matches), limit)] {
-		t.agent.Registry.Expose(entry.Definition.Function.Name)
-		run.NoteDiscoveredTool(ctx.Context(), entry.Definition.Function.Name)
-		definitions = append(definitions, entry.Definition)
-	}
-	t.agent.markSystemPromptDirty()
-	if len(definitions) == 0 && len(deferred) > 0 {
+	if len(matches) == 0 && len(deferred) > 0 {
 		return fmt.Sprintf("no matching connected tools; deferred MCP servers: %s (connect explicitly with load_mcp)", strings.Join(deferred, ", ")), nil
 	}
-	if cfg := t.agent.Config; cfg != nil && cfg.CompactPrompt {
-		names := make([]string, 0, len(definitions))
-		for _, definition := range definitions {
-			names = append(names, definition.Function.Name)
+
+	matches = matches[:min(len(matches), limit)]
+	names := make([]string, len(matches))
+	changed := false
+	for i, entry := range matches {
+		name := entry.definition.Function.Name
+		names[i] = name
+		if a.Registry.Expose(name) {
+			changed = true
 		}
-		data, err := json.Marshal(map[string]any{"tools": names})
-		return string(data), err
+		run.NoteDiscoveredTool(runCtx, name)
 	}
-	data, err := json.Marshal(definitions)
+	if changed {
+		a.markSystemPromptDirty()
+	}
+	data, err := json.Marshal(map[string]any{"tools": names})
 	return string(data), err
 }

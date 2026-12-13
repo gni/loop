@@ -161,7 +161,7 @@ func applyModelSelection(
 
 	metaSuffix := ""
 	if fromSession {
-		if tags := modelMetaTags(discovered); len(tags) > 0 {
+		if tags := ui.ModelMetaTags(discovered); len(tags) > 0 {
 			metaSuffix = " (" + strings.Join(tags, ", ") + ")"
 		}
 	}
@@ -271,7 +271,7 @@ func printSessionModelList(w io.Writer, cfg *config.Config, models []model.Model
 		if strings.EqualFold(m.ID, cfg.Model) {
 			marker = "➔ "
 		}
-		tags := modelMetaTags(m)
+		tags := ui.ModelMetaTags(m)
 		if len(tags) > 0 {
 			fmt.Fprintf(w, "  %s%s (%s)\n", marker, m.ID, strings.Join(tags, ", "))
 		} else {
@@ -300,48 +300,10 @@ func formatModelPickerLabel(m model.Model, current bool) string {
 	if current {
 		parts = append(parts, "(current)")
 	}
-	if tags := modelMetaTags(m); len(tags) > 0 {
+	if tags := ui.ModelMetaTags(m); len(tags) > 0 {
 		parts = append(parts, strings.Join(tags, " · "))
 	}
 	return strings.Join(parts, " · ")
-}
-
-func modelMetaTags(m model.Model) []string {
-	var tags []string
-	if m.ContextWindow > 0 {
-		tags = append(tags, formatCompactTokens(m.ContextWindow)+" ctx")
-	}
-	if m.MaxOutput > 0 {
-		tags = append(tags, formatCompactTokens(m.MaxOutput)+" out")
-	}
-	for _, modality := range m.Input {
-		switch strings.ToLower(strings.TrimSpace(modality)) {
-		case "image", "vision":
-			tags = append(tags, "vision")
-		case "audio":
-			tags = append(tags, "audio")
-		}
-	}
-	return tags
-}
-
-func formatCompactTokens(n int) string {
-	if n >= 1_000_000 {
-		if n%1_000_000 == 0 {
-			return fmt.Sprintf("%dM", n/1_000_000)
-		}
-		return fmt.Sprintf("%.1fM", float64(n)/1_000_000)
-	}
-	if n >= 1000 {
-		if n%1024 == 0 {
-			return fmt.Sprintf("%dk", n/1024)
-		}
-		if n%1000 == 0 {
-			return fmt.Sprintf("%dk", n/1000)
-		}
-		return fmt.Sprintf("%.1fk", float64(n)/1000)
-	}
-	return fmt.Sprintf("%d", n)
 }
 
 func displayProviderName(name string) string {

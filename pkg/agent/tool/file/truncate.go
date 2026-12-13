@@ -1,26 +1,12 @@
 package file
 
 import (
+	"fmt"
 	"strings"
 
 	"loop/pkg/domain/limits"
 	domaintool "loop/pkg/domain/tool"
 )
-
-// DefaultLimitTexts are the compiled fallbacks for the numeric-limit contract
-// each tool description embeds, so the model knows its truncation budget before
-// calling.
-var DefaultLimitTexts = map[string]string{
-	"read":              "Use the next offset in the continuation notice to read more. The page and its notice share the output budget.",
-	"grep":              "Returns up to 100 matches (max 500), caps each matched line at 500 characters and the total output at 64KB. Notices report the next unread offset and a lower bound on matching lines. Use offset to continue.",
-	"find_files":        "Returns up to 500 results (max 2000). Notices report the next unread offset and a lower bound on matching files. Use offset to continue.",
-	"list_directory":    "Lists up to 150 entries (max 1000) at up to depth 3 (max 8). Notices state the exact next offset and the total entry count, so use offset to continue.",
-	"bash":              "Long output is shortened. When a saved output path is shown, use read to retrieve it.",
-	"read_param_offset": "Line number to start reading from (1-indexed). Optional",
-	"find_param_offset": "Result number to start from (1-indexed). Optional; use the offset reported in the previous truncation notice to continue.",
-	"list_param_offset": "Entry number to start from (1-indexed). Optional; use the offset reported in the previous truncation notice to continue.",
-	"grep_param_offset": "Match number to start from (1-indexed). Optional; use the offset reported in the previous truncation notice to continue.",
-}
 
 // HeadTruncation is the outcome of applying the line limit and the byte limit to
 // a slice of complete lines.
@@ -143,48 +129,39 @@ func joinTextPreview(head, notice, tail string) string {
 	return notice
 }
 
-func LineTruncatedMarker() string {
-	return domaintool.RuntimeMessage("read_line_truncated_marker", " ... [truncated]")
-}
+func LineTruncatedMarker() string { return " ... [truncated]" }
 
 func ReadTruncationNotice(from, to, total, next int) string {
-	return domaintool.RuntimeMessagef("read_truncation_notice",
-		"\n\n[Showing lines %d to %d of %d total lines. Use read with offset=%d to continue.]", from, to, total, next)
+	return fmt.Sprintf("\n\n[Showing lines %d to %d of %d total lines. Use read with offset=%d to continue.]", from, to, total, next)
 }
 
 func SearchLimitNotice(toolName string, shown, total, next int) string {
 	toolName = domaintool.NormalizeName(toolName)
 	switch toolName {
 	case "find_files":
-		return domaintool.RuntimeMessagef("find_result_limit_notice",
-			"\n\n[Showing %d results of at least %d matches. Use find_files with offset=%d to continue.]", shown, total, next)
+		return fmt.Sprintf("\n\n[Showing %d results of at least %d matches. Use find_files with offset=%d to continue.]", shown, total, next)
 	case "list_directory":
-		return domaintool.RuntimeMessagef("list_entry_limit_notice",
-			"\n[Listing capped at %d entries of %d total. Use list_directory with offset=%d to continue.]", shown, total, next)
+		return fmt.Sprintf("\n[Listing capped at %d entries of %d total. Use list_directory with offset=%d to continue.]", shown, total, next)
 	default:
-		return domaintool.RuntimeMessagef("search_result_limit_notice",
-			"\n[Showing first %d results of %d total. Use %s with offset=%d to continue.]", shown, total, toolName, next)
+		return fmt.Sprintf("\n[Showing first %d results of %d total. Use %s with offset=%d to continue.]", shown, total, toolName, next)
 	}
 }
 
 func GrepLimitNotice(shown, total, next int) string {
-	return domaintool.RuntimeMessagef("grep_match_limit_notice",
-		"\n[match limit reached: showing %d matches of at least %d matching lines. Use grep with offset=%d to continue.]", shown, total, next)
+	return fmt.Sprintf("\n[match limit reached: showing %d matches of at least %d matching lines. Use grep with offset=%d to continue.]", shown, total, next)
 }
 
 func GrepOutputNotice(kb, shown, total, next int) string {
-	return domaintool.RuntimeMessagef("grep_output_limit_notice",
-		"\n[output size limit reached: %d KB from %d matches of at least %d matching lines. Use grep with offset=%d to continue.]", kb, shown, total, next)
+	return fmt.Sprintf("\n[output size limit reached: %d KB from %d matches of at least %d matching lines. Use grep with offset=%d to continue.]", kb, shown, total, next)
 }
 
 func OutputLimitNotice(toolName string, kb, shown, total, next int) string {
-	return domaintool.RuntimeMessagef("output_limit_notice",
-		"\n[output size limit reached: %d KB from %d results of %d total. Use %s with offset=%d to continue.]", kb, shown, total, toolName, next)
+	return fmt.Sprintf("\n[output size limit reached: %d KB from %d results of %d total. Use %s with offset=%d to continue.]", kb, shown, total, toolName, next)
 }
 
 func SpillFullOutputNotice(locator string) string {
 	if locator == "" {
 		return ""
 	}
-	return domaintool.RuntimeMessagef("spill_full_output_notice", "\n[Read saved output: %s]", locator)
+	return fmt.Sprintf("\n[Read saved output: %s]", locator)
 }

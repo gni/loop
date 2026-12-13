@@ -14,10 +14,28 @@ type Verification struct {
 	ChangedAt int64            `json:"changed_at,omitempty"`
 }
 
+// A failing check on changed code must be resolved or reported. A read-only
+// investigation can legitimately finish by reproducing a failing test.
+func (v Verification) FailedAfterChange() bool {
+	if v.Changed {
+		for _, check := range v.Checks {
+			if check.Status == evidence.Failed {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func (v *Verification) Invalidate(target string) {
 	v.noteMutation(0)
 	for i := range v.Checks {
-		if v.Checks[i].Kind != "syntax" || v.Checks[i].Target == target {
+		// An unknown shell effect can invalidate a pass, but cannot resolve
+		// a recorded failure by itself.
+		if target == "" && v.Checks[i].Status != evidence.Passed {
+			continue
+		}
+		if target == "" || v.Checks[i].Kind != "syntax" || v.Checks[i].Target == target {
 			v.Checks[i].Status = evidence.Stale
 		}
 	}

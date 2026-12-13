@@ -38,13 +38,13 @@ func (r *scrollRow) classifyMeta() {
 	plain := strings.TrimRight(style.StripAnsi(r.text), " \t\r\n")
 	trimmed := strings.TrimSpace(plain)
 	r.isPromptRule = !r.soft && strings.HasPrefix(trimmed, "───") && strings.Count(trimmed, "─") >= 3
-	if strings.HasPrefix(plain, "▹ ") {
-		q := strings.TrimSpace(strings.TrimPrefix(plain, "▹ "))
+	if after, ok := strings.CutPrefix(plain, "▹ "); ok {
+		q := strings.TrimSpace(after)
 		if q != "" {
 			r.question = q
 		}
-	} else if strings.HasPrefix(plain, "> ") {
-		q := strings.TrimSpace(strings.TrimPrefix(plain, "> "))
+	} else if after, ok := strings.CutPrefix(plain, "> "); ok {
+		q := strings.TrimSpace(after)
 		if q != "" {
 			r.question = q
 		}
@@ -68,7 +68,7 @@ func (b *Scrollback) FirstContentRow() int {
 		return 0
 	}
 	limit := min(b.base, len(b.rows))
-	for i := 0; i < limit; i++ {
+	for i := range limit {
 		r := b.rows[i]
 		if r.size > 0 {
 			return i

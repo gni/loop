@@ -12,6 +12,13 @@ import (
 	"loop/pkg/ui/style"
 )
 
+func (a *Agent) RunObserver(sessionID string) func(run.Event) error {
+	return func(event run.Event) error {
+		return a.sendEvent(Event{Type: event.Type, SessionID: sessionID,
+			Message: event.Message, Data: map[string]int{"step": event.Step}})
+	}
+}
+
 func formatTaskCompletionMessage(notices []string) string {
 	if len(notices) == 0 {
 		return ""
@@ -63,8 +70,6 @@ func (a *Agent) appendTurnInput(messages *[]db.Message, prompt, sessionID string
 }
 
 func (a *Agent) prepareAgentStep(ctx context.Context, messages *[]db.Message, allowlist []string, sessionID string, iter int, previousTrailingNewlines int, skipDivider bool, engine *TurnEngine, sink HistorySink, timer *TimingRecorder, w io.Writer, theme style.UITheme) (globalPromptTokensEst, effectiveLimit int, err error) {
-	engine.BeginTurn()
-
 	if iter > 1 {
 		if notices := a.TakePendingTaskCompletions(); len(notices) > 0 {
 			sink.Append(db.Message{
@@ -101,17 +106,6 @@ func (a *Agent) prepareAgentStep(ctx context.Context, messages *[]db.Message, al
 	}
 	timer.Time("compaction", "end")
 
-	if engine.ShouldRecap() {
-		a.MessagesMu.RLock()
-		recapSnapshot := append([]db.Message(nil), (*messages)...)
-		a.MessagesMu.RUnlock()
-		engine.MaybeRecap(sink, globalPromptTokensEst, a.GetSessionTotalCompletionTokens(recapSnapshot), effectiveLimit, w, theme)
-		a.MessagesMu.RLock()
-		postRecap := append([]db.Message(nil), (*messages)...)
-		a.MessagesMu.RUnlock()
-		globalPromptTokensEst, effectiveLimit = a.estimateTurnContext(postRecap, allowlist)
-	}
-
 	if iter > 1 && !skipDivider {
 		writeGap := func() {
 			for lines := previousTrailingNewlines; lines < style.ActivityGapLines+1; lines++ {
@@ -136,7 +130,6 @@ func (a *Agent) consumeTurnChunks(
 	chunks <-chan StreamChunk,
 	sessionID string,
 	loader *turnLoader,
-	echoFilter *PromptEchoFilter,
 	sr StreamRenderer,
 	toolStream *toolStreamSequencer,
 	onStatusProgress func(tokens int, tps float64),
@@ -197,9 +190,7 @@ func (a *Agent) consumeTurnChunks(
 				loader.PauseDots()
 				loader.Feed()
 			}
-			if cleaned := echoFilter.Write(chunk.Content); cleaned != "" {
-				sr.WriteReasoning(cleaned)
-			}
+			sr.WriteReasoning(chunk.Content)
 		case "text":
 			streamChars += len(chunk.Content)
 			streamTokens = DisplayTokensFromChars(streamChars)

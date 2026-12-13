@@ -4,10 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-
-	"loop/pkg/agent"
-	"loop/pkg/ui/interactive"
-	"loop/pkg/ui/style"
 )
 
 type ApprovalByteReader struct {
@@ -125,45 +121,4 @@ func (ki *KeyInterceptorReader) PrintCancelMessage() {
 	if output != nil {
 		fmt.Fprintln(output, "\n[operation cancelled by user]")
 	}
-}
-
-func (ki *KeyInterceptorReader) HandleSubagentCancellation(rawInput <-chan byte, cancelParent context.CancelFunc, agentName string) {
-	output := ki.W
-	if ki.Agent != nil && ki.Agent.CurrentWriter() != nil {
-		output = ki.Agent.CurrentWriter()
-	}
-	var theme style.UITheme
-	if ki.Agent != nil {
-		live := ki.Agent.LiveSettings()
-		theme = style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
-	}
-	decision := interactive.AskForSubagentCancellationWithReader(
-		output,
-		&ApprovalByteReader{Input: rawInput, Context: ki.InputContext},
-		theme,
-		agentName,
-	)
-
-	switch decision {
-	case agent.SubagentCancellationContinue:
-		fmt.Fprintln(output, "\n[subagent cancellation dismissed]")
-	case agent.SubagentCancellationSkipCurrent:
-		if ki.MAM != nil && ki.MAM.CancelSubagentTurn(agentName) {
-			fmt.Fprintf(output, "\n[skipped subagent: %s]\n", agentName)
-		} else {
-			fmt.Fprintf(output, "\n[subagent already finished: %s]\n", agentName)
-		}
-	case agent.SubagentCancellationStopAll:
-		if ki.MAM != nil {
-			ki.MAM.CancelAllActiveSubagents()
-		}
-		if cancelParent != nil {
-			cancelParent()
-		}
-		if ki.OnClearCancelFunc != nil {
-			ki.OnClearCancelFunc()
-		}
-	}
-
-	ki.ResetTypeAhead()
 }

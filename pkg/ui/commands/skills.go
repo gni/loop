@@ -1,20 +1,14 @@
 package commands
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"os"
 	"strings"
 
-	"golang.org/x/term"
-
 	"loop/pkg/agent"
 	"loop/pkg/agent/tool"
 	"loop/pkg/db"
-	"loop/pkg/ui"
-	"loop/pkg/ui/interactive"
-	iskills "loop/pkg/ui/interactive/skills"
 	"loop/pkg/ui/interceptor"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/style"
@@ -53,51 +47,10 @@ func handleSkillsCommand(
 		printSkillWarnings()
 	}
 
-	openSkillPicker := func() {
-		input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
-		defer cleanup()
-
-		ui.ShutdownStatusBar(os.Stderr)
-		selected, err := iskills.RunSkillPickerContext(
-			commandContext(a, kiReader),
-			a.GetActiveSkills,
-			a.ReloadSkillsChecked,
-			func(active []tool.Skill) map[string]bool {
-				return loadedSkillNames(a, messages, active)
-			},
-			*theme,
-			input,
-			output,
-		)
-		ui.InitStatusBar(os.Stderr)
-		ui.RestoreAfterModal(w, a, kiReader)
-
-		if err != nil {
-			if !errors.Is(err, interactive.ErrSelectionCancelled) {
-				fmt.Fprintf(w, "cannot open skill picker: %v\n", err)
-			}
-			return
-		}
-		if selected == "" {
-			return
-		}
-		if loadSkillIntoConversation(a, selected, messages, currentSessionID, w) {
-			syncCommandStatus(a, messages, *theme, os.Stderr, kiReader, calcHistoryTokens, false)
-		}
-	}
-
 	if len(parts) > 1 {
 		switch strings.ToLower(parts[1]) {
 		case "load":
 			if len(parts) < 3 {
-				if kiReader != nil || term.IsTerminal(int(os.Stdin.Fd())) {
-					if len(a.GetActiveSkills()) == 0 {
-						printSkillsList()
-						return
-					}
-					openSkillPicker()
-					return
-				}
 				fmt.Fprintln(w, "usage: /skills load <skill-name>")
 				return
 			}
@@ -116,13 +69,6 @@ func handleSkillsCommand(
 		case "list", "show":
 			printSkillsList()
 			return
-		case "select", "pick", "menu":
-			if kiReader != nil || term.IsTerminal(int(os.Stdin.Fd())) {
-				openSkillPicker()
-				return
-			}
-			printSkillsList()
-			return
 		default:
 			if hasActiveSkill(a.GetActiveSkills(), parts[1]) {
 				if loadSkillIntoConversation(a, parts[1], messages, currentSessionID, w) {
@@ -130,20 +76,11 @@ func handleSkillsCommand(
 				}
 				return
 			}
-			fmt.Fprintf(w, "error: skill or subcommand '%s' not found. usage: /skills [list | load [name] | reload]\n", parts[1])
+			fmt.Fprintf(w, "error: skill or subcommand '%s' not found. usage: /skills [list | load <name> | reload]\n", parts[1])
 			return
 		}
 	}
 
-	activeSkills := a.GetActiveSkills()
-	if len(activeSkills) == 0 {
-		printSkillsList()
-		return
-	}
-	if kiReader != nil || term.IsTerminal(int(os.Stdin.Fd())) {
-		openSkillPicker()
-		return
-	}
 	printSkillsList()
 }
 
@@ -154,35 +91,6 @@ func hasActiveSkill(skills []tool.Skill, name string) bool {
 		}
 	}
 	return false
-}
-
-func loadedSkillNames(a *agent.Agent, messages *[]db.Message, active []tool.Skill) map[string]bool {
-	loaded := make(map[string]bool)
-	if a == nil || messages == nil || len(active) == 0 {
-		return loaded
-	}
-	byName := make(map[string]string, len(active))
-	for _, s := range active {
-		byName[strings.ToLower(s.Name)] = tool.FormatSkillInstructions(s)
-	}
-	seen := make(map[string]bool, len(active))
-	a.MessagesMu.RLock()
-	for index := len(*messages) - 1; index >= 0; index-- {
-		previous := (*messages)[index]
-		if previous.SkillName == "" || previous.IsError {
-			continue
-		}
-		key := strings.ToLower(previous.SkillName)
-		if seen[key] {
-			continue
-		}
-		seen[key] = true
-		if expected, ok := byName[key]; ok && previous.Content == expected {
-			loaded[key] = true
-		}
-	}
-	a.MessagesMu.RUnlock()
-	return loaded
 }
 
 func loadSkillIntoConversation(

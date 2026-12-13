@@ -1,20 +1,51 @@
 package message
 
+import "slices"
+
 // EnforceToolPairingInvariance keeps exactly one response for each tool call in
 // the immediately preceding assistant message. Missing responses are marked as
 // interrupted before the next conversation message or the end of history.
 func EnforceToolPairingInvariance(messages []Message) []Message {
-	if len(messages) == 0 {
-		return messages
+	repaired, _ := RecoverToolHistory(messages)
+	return repaired
+}
+
+// RecoverToolHistory returns a detached message slice for session recovery and
+// reports whether the caller needs to persist any repairs.
+func RecoverToolHistory(messages []Message) ([]Message, bool) {
+	if repaired := repairToolHistory(messages); repaired != nil {
+		return repaired, true
 	}
-	result := make([]Message, 0, len(messages))
+	return slices.Clone(messages), false
+}
+
+// PairedToolHistory reuses the input when all calls have results. Callers must
+// treat the returned history as read-only unless they own the input.
+func PairedToolHistory(messages []Message) []Message {
+	if repaired := repairToolHistory(messages); repaired != nil {
+		return repaired
+	}
+	return messages
+}
+
+// repairToolHistory returns nil when no repair was needed. Even a repair that
+// drops every message returns a non-nil slice.
+func repairToolHistory(messages []Message) []Message {
+	var result []Message
 	var pending []ToolCall
-	unanswered := make(map[string]ToolCall)
-	closePending := func() {
+	unanswered := make(map[string]struct{})
+	copyPrefix := func(end int) {
+		if result == nil {
+			result = make([]Message, end, len(messages)+len(unanswered))
+			copy(result, messages[:end])
+		}
+	}
+	closePending := func(end int) {
 		for _, call := range pending {
 			if _, ok := unanswered[call.ID]; !ok {
 				continue
 			}
+			copyPrefix(end)
 			result = append(result, Message{
 				Role: RoleTool, ToolCallID: call.ID, Name: call.Function.Name,
 				Content:     "[tool result unavailable after interruption; execution may have changed files or started processes. Inspect current state before retrying this operation.]",
@@ -25,39 +56,27 @@ func EnforceToolPairingInvariance(messages []Message) []Message {
 		}
 		pending = nil
 	}
-	for _, msg := range messages {
+	for i := range messages {
+		msg := &messages[i]
 		if msg.Role == RoleTool {
-			if _, ok := unanswered[msg.ToolCallID]; ok {
-				result = append(result, msg)
-				delete(unanswered, msg.ToolCallID)
+			if _, ok := unanswered[msg.ToolCallID]; !ok {
+				copyPrefix(i)
+				continue
 			}
-			continue
+			delete(unanswered, msg.ToolCallID)
+		} else {
+			closePending(i)
+			if msg.Role == RoleAssistant {
+				pending = msg.ToolCalls
+				for _, call := range pending {
+					unanswered[call.ID] = struct{}{}
+				}
+			}
 		}
-		closePending()
-		result = append(result, msg)
-		if msg.Role == RoleAssistant {
-			pending = msg.ToolCalls
-			for _, call := range pending {
-				unanswered[call.ID] = call
-			}
+		if result != nil {
+			result = append(result, *msg)
 		}
 	}
-	closePending()
+	closePending(len(messages))
 	return result
-}
-
-// RecoverToolHistory makes interrupted saved calls explicit without replaying
-// them. Callers can persist the repaired context while retaining source records.
-func RecoverToolHistory(messages []Message) ([]Message, bool) {
-	repaired := EnforceToolPairingInvariance(messages)
-	if len(repaired) != len(messages) {
-		return repaired, true
-	}
-	for index, msg := range repaired {
-		original := messages[index]
-		if msg.Role != original.Role || msg.ToolCallID != original.ToolCallID || msg.ToolOutcome != original.ToolOutcome {
-			return repaired, true
-		}
-	}
-	return repaired, false
 }

@@ -94,14 +94,13 @@ func (a *Agent) compatibleProvider(cfg *config.Config, previous *OpenAICompatibl
 		client = previous.HTTPClient
 	}
 	next := &OpenAICompatibleProvider{
-		Config:             cfg,
-		HTTPClient:         client,
-		ChunkDropObserver:  a.recordDroppedChunk,
-		ResolveCredential:  func(ctx context.Context) (string, error) { return a.resolveCredentialForConfig(ctx, cfg) },
-		SessionModels:      a.SessionModelsFor,
-		OnWireRequest:      a.BeginWireExchange,
-		OnWireRawToolCalls: a.RecordWireRawToolCalls,
-		OnWireResponse:     a.FinishWireExchange,
+		Config:            cfg,
+		HTTPClient:        client,
+		ChunkDropObserver: a.recordDroppedChunk,
+		ResolveCredential: func(ctx context.Context) (string, error) { return a.resolveCredentialForConfig(ctx, cfg) },
+		SessionModels:     a.SessionModelsFor,
+		OnWireRequest:     a.BeginWireExchange,
+		OnWireResponse:    a.FinishWireExchange,
 	}
 	if sameInferenceTarget(previous, next) {
 		copyProviderCapabilities(next, previous)
@@ -264,13 +263,6 @@ func (a *Agent) StreamChatCompletions(ctx context.Context, messages []db.Message
 // agents and compaction. Only local generation is serialized; tools stay free
 // to execute while another agent uses the model.
 func (a *Agent) StreamChatCompletionsIsolated(ctx context.Context, messages []db.Message, allowlist []string, chunks chan<- StreamChunk) (*db.Message, time.Duration, int64, error) {
-	if a.TransformContext != nil {
-		transformed, err := a.TransformContext(ctx, message.CloneAll(messages))
-		if err != nil {
-			return nil, 0, 0, err
-		}
-		messages = transformed
-	}
 	messages = inferenceMessages(ctx, messages)
 	ctx, budgetErr := run.EnsureRequestBudget(ctx)
 	if budgetErr != nil {
@@ -307,15 +299,11 @@ func (a *Agent) StreamChatCompletionsIsolated(ctx context.Context, messages []db
 
 // Use the same tool selection for generation and context estimates.
 func (a *Agent) inferenceTools(ctx context.Context, allowlist []string) []tool.Tool {
-	if a == nil || a.Registry == nil || (allowlist != nil && len(allowlist) == 0) {
-		return nil
-	}
-	tools := a.Registry.GetAvailableTools(allowlist)
-	return a.selectInferenceTools(ctx, tools, allowlist)
+	return tool.Definitions(a.inferenceExecutors(ctx, allowlist))
 }
 
-func prepareToolDefinitions(tools []tool.Tool, compact bool) []tool.Tool {
-	return tool.PrepareToolDefinitions(tools, compact)
+func prepareToolDefinitions(tools []tool.Tool) []tool.Tool {
+	return tool.PrepareToolDefinitions(tools)
 }
 
 func EnforceToolPairingInvariance(messages []db.Message) []db.Message {

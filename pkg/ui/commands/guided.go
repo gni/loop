@@ -55,8 +55,8 @@ func handleGuidedCommand(
 		fmt.Fprintf(w, "approved plan (%d step(s)).\n", len(todos))
 		return
 	case "plan", "status":
-		fmt.Fprintf(w, "guided mode: %v (phase: %s, approved: %v, snapshots: %d)\n",
-			a.IsGuidedMode(), a.Guided.Phase(), a.Guided.IsPlanApproved(), a.Guided.SnapshotCount())
+		fmt.Fprintf(w, "guided mode: %v (phase: %s, approved: %v)\n",
+			a.IsGuidedMode(), a.Guided.Phase(), a.Guided.IsPlanApproved())
 		for i, item := range a.GetTodos() {
 			fmt.Fprintf(w, "  %d. [%s] %s\n", i+1, item.Status, item.Task)
 		}
@@ -79,20 +79,6 @@ func handleGuidedCommand(
 	ui.DrawStatusBar(os.Stderr, *theme)
 	if kiReader != nil {
 		ui.RefreshConsoleAfterTurn(os.Stderr, a, kiReader)
-	}
-}
-
-func handleRollbackCommand(a *agent.Agent, theme *style.UITheme, w io.Writer) {
-	if a == nil || a.Guided.SnapshotCount() == 0 {
-		fmt.Fprintln(w, "no modified files to roll back.")
-		return
-	}
-	restored, err := a.RollbackChanges()
-	if err != nil {
-		fmt.Fprintf(w, "rollback error: %v\n", err)
-	}
-	for _, line := range restored {
-		fmt.Fprintf(w, "  %s\n", line)
 	}
 }
 
@@ -144,18 +130,6 @@ func handleUndoCommand(
 	a.MessagesMu.Lock()
 	*messages = remaining
 	a.MessagesMu.Unlock()
-
-	if a.Guided != nil && a.Guided.SnapshotCount() > 0 {
-		restored, err := a.RollbackChanges()
-		if err != nil {
-			fmt.Fprintf(w, "warning: file rollback encountered error: %v\n", err)
-		} else if len(restored) > 0 {
-			fmt.Fprintf(w, "rolled back %d file(s):\n", len(restored))
-			for _, line := range restored {
-				fmt.Fprintf(w, "  %s\n", line)
-			}
-		}
-	}
 
 	a.SyncSessionSystemPrompt(messages, "")
 	if a.SyncSessionState != nil {

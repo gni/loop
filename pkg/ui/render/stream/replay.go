@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/task"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/render/syntax"
@@ -146,12 +145,6 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 		case "tool":
 			call, ok := calls[ev.index]
 			if !ok {
-				continue
-			}
-			if call.name == "task_state" {
-				if call.resultRecorded && (call.failed || task.ShowProgressNotice(call.output, call.arguments)) {
-					render.RenderToolOutputWithOptions(w, call.output, call.failed, collapsed, theme, call.name, call.arguments, false, bashSyntaxColor)
-				}
 				continue
 			}
 			if i > 0 && events[i-1].kind != "reasoning" {

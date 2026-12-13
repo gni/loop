@@ -45,13 +45,8 @@ func resetConversationState(a *agent.Agent, reader *interceptor.KeyInterceptorRe
 	a.CurrentStreamMu.Unlock()
 }
 
-func clearSessionWork(a *agent.Agent, w io.Writer) {
+func clearSessionWork(a *agent.Agent, _ io.Writer) {
 	_ = a.SetTodos(nil)
-	if a.ClearAgentsFunc != nil {
-		if err := a.ClearAgentsFunc(); err != nil {
-			fmt.Fprintf(w, "could not clear saved subagents: %v\n", err)
-		}
-	}
 }
 
 func handleClearCommand(
@@ -150,15 +145,11 @@ func handleSessionCommand(
 
 	if len(parts) <= 1 {
 		fmt.Fprintf(w, "active session: %s\n", *currentSessionID)
-		fmt.Fprintln(w, "usage: /session [list | new | load [id] | tree | branch <id> | rename <name> | clear]")
+		fmt.Fprintln(w, "usage: /session [list | new | load [id] | branch <id> | rename <name> | clear]")
 		return
 	}
 
 	switch parts[1] {
-	case "tree":
-		handleTreeCommand(a, parts, currentSessionID, theme, w)
-		return
-
 	case "list":
 		sessions, err := db.GetSessionsContext(a.Context())
 		if err != nil {
@@ -175,7 +166,7 @@ func handleSessionCommand(
 			if s.SessionID == *currentSessionID {
 				activeMarker = " (active)"
 			}
-			previewText := truncateString(s.Preview, 40)
+			previewText := style.TruncateRunes(strings.TrimSpace(s.Preview), 40)
 			timestamp := s.Timestamp
 			if len(timestamp) > 16 {
 				timestamp = timestamp[:16]
@@ -438,7 +429,7 @@ func handleCompressCommand(
 	}
 	pTok, cTok, estimated := calcHistoryTokens()
 	statusLimit := a.GetStatusContextLimit(pTok)
-	ui.UpdateStatus(live.Model, pTok, cTok, 0, statusLimit, false, 0, getActiveTasks(a), live.ShowTokens, estimated)
+	ui.UpdateStatus(live.Model, pTok, cTok, 0, statusLimit, false, 0, ui.GetActiveTasks(a), live.ShowTokens, estimated)
 	ui.DrawStatusBar(os.Stderr, *theme)
 }
 

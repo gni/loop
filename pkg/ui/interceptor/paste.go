@@ -120,9 +120,9 @@ func (ki *KeyInterceptorReader) handlePasteData(p []byte, n int) (int, bool) {
 		combined := make([]byte, 0, len(ki.bracketedTail)+len(data))
 		combined = append(combined, ki.bracketedTail...)
 		combined = append(combined, data...)
-		if end := bytes.Index(combined, bracketedPasteEnd); end >= 0 {
+		if _, after, ok := bytes.Cut(combined, bracketedPasteEnd); ok {
 			payload = ki.BracketedBuffer
-			remaining = combined[end+len(bracketedPasteEnd):]
+			remaining = after
 			foundEnd = true
 		} else {
 			tailLen := min(len(combined), len(bracketedPasteEnd)-1)

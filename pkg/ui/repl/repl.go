@@ -14,7 +14,6 @@ import (
 	"golang.org/x/term"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/swarm"
 	"loop/pkg/db"
 	"loop/pkg/terminal"
 	"loop/pkg/ui"
@@ -103,17 +102,6 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 
 	hist := ui.NewCustomHistory()
 
-	mam, hadMAM := a.MultiAgentManager.(*swarm.MultiAgentManager)
-	if mam == nil {
-		mam = swarm.NewMultiAgentManager(a, ppWriter, theme)
-	}
-	mam.SetOutput(ppWriter, theme)
-	a.MultiAgentManager = mam
-	a.ClearAgentsFunc = mam.ClearAllAgents
-	if !hadMAM {
-		_ = mam.LoadSavedAgents()
-	}
-
 	kiReader := &interceptor.KeyInterceptorReader{
 		InputContext: ctx,
 		R:            os.Stdin,
@@ -121,7 +109,6 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 		Theme:        theme,
 		W:            os.Stderr,
 		Messages:     &messages,
-		MAM:          mam,
 		AllowedTools: allowedTools,
 		InputChan:    make(chan byte, 16384),
 		ApprovalChan: make(chan byte, 4096),
@@ -154,7 +141,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 
 	editor := NewPromptEditor(a, hist, kiReader, chatHistory)
 
-	initialPromptTokens, initialCompletionTokens, initialTokensEstimated := interceptor.CalculateActiveTokenUsage(a, messages, allowedTools, mam)
+	initialPromptTokens, initialCompletionTokens, initialTokensEstimated := interceptor.CalculateActiveTokenUsage(a, messages, allowedTools)
 	latestTurnTokens := a.GetLatestAssistantCompletionTokens(messages)
 
 	render.RenderMCPStartupErrors(ppWriter, a.MCPStartupErrors(), theme)
@@ -178,7 +165,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 	ui.GetUI().StateMu.Unlock()
 	ui.DrawStaticStatsLine(os.Stderr, theme, "", savedStats)
 	ui.DrawStatusBar(os.Stderr, theme)
-	ui.SetIdleTabTitle(os.Stderr, a, currentSessionID, mam.ActiveAgentName())
+	ui.SetIdleTabTitle(os.Stderr, a, currentSessionID, "")
 
 	defer watchREPLResizes(a, kiReader)()
 
@@ -186,11 +173,8 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 		if ctx.Err() != nil {
 			break
 		}
-		ui.SetIdleTabTitle(os.Stderr, a, currentSessionID, mam.ActiveAgentName())
+		ui.SetIdleTabTitle(os.Stderr, a, currentSessionID, "")
 		promptPrefix := ui.GetPromptSymbol(nil)
-		if name := mam.ActiveAgentName(); name != "" {
-			promptPrefix = fmt.Sprintf("[%s]%s", name, promptPrefix)
-		}
 
 		var line string
 		var err error
@@ -280,13 +264,12 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 				ui.GetUI().State.QueuedPromptsCount = 0
 				ui.GetUI().StateMu.Unlock()
 				kiReader.Drain()
-				refreshREPLStatus(a, messages, allowedTools, mam, kiReader, true)
+				refreshREPLStatus(a, messages, allowedTools, kiReader, true)
 				continue
 			}
 
 			if err != nil {
-				isEOF := err == io.EOF || errors.Is(err, io.EOF) || strings.Contains(err.Error(), "EOF")
-				if isEOF && term.IsTerminal(fd) {
+				if errors.Is(err, io.EOF) && term.IsTerminal(fd) {
 					if ui.GetUI().CheckCtrlDConfirmation(3 * time.Second) {
 						break
 					}
@@ -353,7 +336,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 					chatHistory.RepaintTurns()
 				}
 			}
-			refreshREPLStatus(a, messages, allowedTools, mam, kiReader, false)
+			refreshREPLStatus(a, messages, allowedTools, kiReader, false)
 			continue
 		}
 
@@ -361,7 +344,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 		prevSessionID := currentSessionID
 		_ = ui.ConsumeSessionReloaded()
 		if attachmentSource == nil || strings.HasPrefix(strings.TrimSpace(commandLine), "/") || commands.IsHelpCommand(commandLine) || commands.IsBuiltinSlashCommand(trimmedLine) {
-			line, preExpanded, handled, quit = dispatchREPLSlashCommand(a, line, &messages, allowedTools, &theme, ppWriter, &currentSessionID, hist, mam, kiReader)
+			line, preExpanded, handled, quit = dispatchREPLSlashCommand(a, line, &messages, allowedTools, &theme, ppWriter, &currentSessionID, hist, kiReader)
 		}
 		if handled {
 			if quit {
@@ -382,8 +365,8 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 					fmt.Fprintf(ppWriter, "Could not load older display history: %v\n", err)
 				}
 				ui.ResetTabTitleTopic()
-				refreshREPLStatus(a, messages, allowedTools, mam, kiReader, false)
-				ui.SetIdleTabTitle(os.Stderr, a, currentSessionID, mam.ActiveAgentName())
+				refreshREPLStatus(a, messages, allowedTools, kiReader, false)
+				ui.SetIdleTabTitle(os.Stderr, a, currentSessionID, "")
 			} else if currentSessionID != prevSessionID {
 				if a.SyncSessionState != nil {
 					if err := a.SyncSessionState(messages, allowedTools, currentSessionID, true); err != nil {
@@ -395,7 +378,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 				}
 				chatHistory.SetSessionID(currentSessionID)
 				ui.ResetTabTitleTopic()
-				ui.SetIdleTabTitle(os.Stderr, a, currentSessionID, mam.ActiveAgentName())
+				ui.SetIdleTabTitle(os.Stderr, a, currentSessionID, "")
 			}
 			continue
 		}
@@ -452,7 +435,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 		}
 		chatHistory.BeginTurn()
 		renderTurnPromptHeader(ppWriter, a, theme, promptPrefix, line, fromQueue, kiReader)
-		executeREPLTurn(a, mam, ppWriter, &messages, line, allowedTools, theme, currentSessionID, fd, kiReader, attachmentSource, preExpanded, fromQueue)
+		executeREPLTurn(a, ppWriter, &messages, line, allowedTools, theme, currentSessionID, fd, kiReader, attachmentSource, preExpanded, fromQueue)
 		turnRedrawn = chatHistory.RepaintPendingTurn() || turnRedrawn
 		a.OnStreamProgress = nil
 		a.OnRepaintActiveTurn = nil
@@ -474,7 +457,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 		} else if turnRedrawn || redrawCollapse || redrawTheme || redrawSyntax {
 			chatHistory.RepaintTurns()
 		}
-		refreshREPLStatus(a, messages, allowedTools, mam, kiReader, false)
+		refreshREPLStatus(a, messages, allowedTools, kiReader, false)
 		kiReader.ActiveTurn.Store(false)
 	}
 

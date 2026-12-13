@@ -612,10 +612,6 @@ func (ui *AgentUIImpl) AskUserQuestion(w io.Writer, theme style.UITheme, questio
 	return AskUserQuestion(w, theme, question, options, recommended)
 }
 
-func (ui *AgentUIImpl) AskForSubagentCancellation(w io.Writer, theme style.UITheme, agentName string) agent.SubagentCancellationDecision {
-	return AskForSubagentCancellation(w, theme, agentName)
-}
-
 func (ui *AgentUIImpl) RenderToolHeader(w io.Writer, theme style.UITheme, toolName string, toolArgs string) {
 	ui.StateMu.Lock()
 	collapse := ui.CollapseResults

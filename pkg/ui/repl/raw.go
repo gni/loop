@@ -283,7 +283,10 @@ func handleActiveTurnEscape(rawChan <-chan byte, kiReader *interceptor.KeyInterc
 		ui.GetUI().StateMu.Unlock()
 		if active {
 			kiReader.AppendTypeAheadPaste(text)
-			syncAndRedraw(true)
+			if history := ui.GetUI().GetChatHistory(); history != nil {
+				history.CloseSlashMenu()
+			}
+			syncAndRedraw(false)
 		} else {
 			// The model may finish before a slow paste completes.
 			if forwardToInputChan(kiReader, sequence...) {
@@ -475,13 +478,6 @@ func startREPLRawInputDispatcher(rawChan <-chan byte, kiReader *interceptor.KeyI
 			}
 			forwardApprovalBytes(kiReader, b)
 			continue
-		}
-
-		if (b == 3 || b == 4) && !inModal && kiReader.MAM != nil {
-			if activeName, active := kiReader.MAM.ActiveSubagentName(); active {
-				kiReader.HandleSubagentCancellation(rawChan, cancelFunc, activeName)
-				continue
-			}
 		}
 
 		if (cancelFunc != nil || kiReader.ActiveTurn.Load()) && !inModal {

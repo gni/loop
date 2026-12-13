@@ -1,0 +1,177 @@
+package repl
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"loop/pkg/agent"
+	"loop/pkg/config"
+	"loop/pkg/domain/model"
+	"loop/pkg/resources"
+	"loop/pkg/ui"
+	"loop/pkg/ui/commands"
+	"loop/pkg/ui/interceptor"
+	"loop/pkg/ui/render"
+	"loop/pkg/ui/slash"
+	"loop/pkg/ui/style"
+)
+
+func completionAgent(t *testing.T) *agent.Agent {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfg := config.DefaultConfig()
+	cfg.ContextFiles = false
+	a := agent.NewAgentAt(cfg, filepath.Join(home, ".loop", "config.json"), nil, t.TempDir())
+	t.Cleanup(a.CancelLifetime)
+	return a
+}
+
+func TestCommandAndArgumentCompletion(t *testing.T) {
+	a := completionAgent(t)
+	a.Config.ActiveProvider = "local"
+	a.Config.Providers = map[string]config.ProviderConfig{"local": {Models: []model.Model{{ID: "Coder/Small"}}}}
+	a.Config.MCPServers = map[string]config.MCPServerConfig{"workspace": {}}
+	a.Tasks["job42"] = &agent.Task{ID: "job42", Stdout: &bytes.Buffer{}, Stderr: &bytes.Buffer{}}
+	if err := os.WriteFile(filepath.Join(a.WorkspaceRoot, "notes.md"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	for input, want := range map[string]string{
+		"/qui":                  "/quit",
+		"/guide sta":            "/guide status",
+		"/loop ec":              "/loop eco ",
+		"/p sel":                "/p select ",
+		"/p select lo":          "/p select local",
+		"/model set coder":      "/model set Coder/Small",
+		"/model find not":       "/model find not",
+		"/config set native_sc": "/config set native_scroll ",
+		"/set native_sc":        "/set native_scroll ",
+		"/tool enable sea":      "/tool enable search_tools",
+		"/mcps enable wo":       "/mcps enable workspace",
+		"/tasks stream j":       "/tasks stream job42",
+		"/task_view j":          "/task_view job42",
+		"/ps j":                 "/ps job42",
+		"/debug payloads of":    "/debug payloads off",
+		"/attach not":           "/attach notes.md",
+		"see @not":              "see @notes.md ",
+	} {
+		got, pos, ok := CompletePromptLine(input, len(input), a)
+		if got != want || pos != len(want) || ok != (input != want) {
+			t.Errorf("Tab after %q = (%q, %d, %t), want %q", input, got, pos, ok, want)
+		}
+	}
+}
+
+func TestInteractiveCommandPriority(t *testing.T) {
+	a := completionAgent(t)
+	global := filepath.Join(filepath.Dir(a.ConfigPath), "prompts")
+	project := filepath.Join(a.WorkspaceRoot, ".loop", "prompts")
+	extensions := filepath.Join(a.WorkspaceRoot, ".loop", "extensions")
+	write := func(dir, file, content string) {
+		t.Helper()
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, file), []byte(content), 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(global, "review.md", "global $1")
+	write(project, "review.md", "---\ndescription: Check this project\n---\nproject $1")
+	write(project, "quit.md", "shadow alias")
+	write(project, "config.md", "shadow built-in")
+	for _, name := range []string{"review", "quit", "help", "export"} {
+		write(extensions, name, "#!/bin/sh\n")
+	}
+	a.Config.ProjectResources = false
+	a.Config.PromptDirectories = []string{project}
+	if got, _ := resources.ExpandPrompt("/review main", a.PromptDirectories()); got != "global main" {
+		t.Fatalf("untrusted template expanded: %q", got)
+	}
+	a.Config.ProjectResources = true
+	a.Config.PromptDirectories = nil
+	if got, ok := commands.ExpandPromptTemplate(a, "/review", `"two files"`); !ok || got != "project two files" {
+		t.Fatalf("trusted template expanded to %q, %t", got, ok)
+	}
+	if got := ui.ListAgentExtensions(a); len(got) != 0 {
+		t.Fatalf("executables enabled while local plugins disabled: %v", got)
+	}
+	a.Config.LocalPlugins = true
+	for _, name := range []string{"/config", "/quit"} {
+		if _, ok := commands.ExpandPromptTemplate(a, name, ""); ok {
+			t.Errorf("template took precedence over %s", name)
+		}
+	}
+	if got := ui.ListAgentExtensions(a); len(got) != 1 || got[0].Name != "/export" {
+		t.Fatalf("visible extensions = %v", got)
+	}
+	items := ui.ExtraSlashItems(a)
+	if len(items) != 2 || items[0].Name != "/export" || items[1].Name != "/review" || items[1].Description != "Check this project" {
+		t.Fatalf("wrong add-ons or metadata: %v", items)
+	}
+	if got, _, _ := CompletePromptLine("/expo", 5, a); got != "/export" {
+		t.Errorf("extension completion = %q", got)
+	}
+}
+
+func TestCommandHelpAndPaste(t *testing.T) {
+	var out bytes.Buffer
+	theme := style.GetTheme("plain")
+	render.RenderHelp(&out, theme)
+	help := style.StripAnsi(out.String())
+	for _, builtin := range slash.Builtins() {
+		if !strings.Contains(help, "  "+builtin.Name+" ") || !commands.IsBuiltinSlashCommand(builtin.Name) {
+			t.Errorf("missing help or paste recognition for %s", builtin.Name)
+		}
+	}
+	for _, input := range []string{"/export log.md", "/review files", "/tmp/file", "/quit\n/config", "/task/notes"} {
+		if commands.IsBuiltinSlashCommand(input) {
+			t.Errorf("paste should be literal: %q", input)
+		}
+	}
+	for _, input := range []string{" /config native_scroll true ", "/queue clear", "/taskstatus id", "/quit"} {
+		if !commands.IsBuiltinSlashCommand(input) {
+			t.Errorf("missing pasted command %q", input)
+		}
+	}
+	if handled, quit := commands.HandleSlashCommand(nil, "/quit", nil, nil, &theme, &out, nil, nil, nil); !handled || !quit {
+		t.Error("quit alias did not exit")
+	}
+}
+
+func TestActiveCommands(t *testing.T) {
+	reader := &interceptor.KeyInterceptorReader{Agent: completionAgent(t)}
+	for _, input := range []string{"/cancel", "/stop", "/stop job42", "/queues", "/kill", "/taskstop", "/guide plan", "/thinking high", "/themes list"} {
+		aborted := false
+		var notice string
+		handled := handleActiveTurnSlashCommand(reader, strings.Fields(input), nil, func(_ func(), clear bool) { aborted = clear }, func(msg string) { notice = msg })
+		wantAbort := input == "/cancel" || input == "/stop"
+		if aborted != wantAbort || handled != (wantAbort || input == "/queues") || (input == "/queues" && !strings.Contains(notice, "empty")) {
+			t.Errorf("%s: handled=%t, aborted=%t, notice=%q", input, handled, aborted, notice)
+		}
+	}
+}
+
+type pasteTestMenu struct{ open bool }
+
+func (m *pasteTestMenu) SlashMenuActive() bool                            { return m.open }
+func (m *pasteTestMenu) SyncSlashMenu(string)                             { m.open = true }
+func (m *pasteTestMenu) CloseSlashMenu()                                  { m.open = false }
+func (m *pasteTestMenu) SlashMenuTabComplete() (string, bool)             { return "/quit", true }
+func (m *pasteTestMenu) AcceptSlashMenuEnter(string) (string, bool, bool) { return "/quit", true, true }
+
+func TestPasteCannotSelectSuggestedCommand(t *testing.T) {
+	for _, input := range []string{"/qui", "/guide status", "/export log.md", "/quit\n/config"} {
+		reader := &interceptor.KeyInterceptorReader{}
+		menu := &pasteTestMenu{open: true}
+		editor := NewPromptEditor(nil, nil, reader, menu)
+		editor.pending = append(reader.QueuePromptPaste(input), '\r')
+		line, err := editor.ReadLine()
+		if err != nil || line != input {
+			t.Errorf("pasting %q submitted %q, err=%v", input, line, err)
+		}
+	}
+}

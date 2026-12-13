@@ -15,54 +15,31 @@ import (
 	domaintool "loop/pkg/domain/tool"
 )
 
-type listTool struct{}
+type listArgs struct {
+	Path    string  `json:"path"`
+	Dir     string  `json:"dir"`
+	DirPath string  `json:"dir_path"`
+	Depth   float64 `json:"depth"`
+	Offset  float64 `json:"offset"`
+}
 
 func NewListTool() domaintool.ToolExecutor {
-	return &listTool{}
-}
-
-func (t *listTool) Name() string { return "list_directory" }
-
-func (t *listTool) PromptSnippet() string {
-	return domaintool.FormatToolSnippet(t.Name(), "List directory contents")
-}
-
-func (t *listTool) PromptGuidelines() []string {
-	return domaintool.FormatToolGuidelines(t.Name(), []string{
-		"Use 'list_directory' to inspect directories. Use 'find_files' or 'grep' to search recursively across subdirectories.",
-	})
-}
-
-func (t *listTool) Definition() domaintool.Tool {
-	return domaintool.NewFunctionTool(
-		"list_directory",
-		domaintool.FormatToolDescription("list_directory", "List directory contents. Lists up to 150 entries (max 1000) at up to depth 3 (max 8). Notices state the exact next offset and the total entry count, so use offset to continue."),
-		map[string]domaintool.SchemaProp{
-			"path":   domaintool.StringProp(domaintool.FormatParamDescription("list_directory", "path", "Directory to list (default: current directory)")),
-			"depth":  domaintool.NumberProp(domaintool.FormatParamDescription("list_directory", "depth", "Depth to list (1 for flat, 2+ for recursive, default: 1)")),
-			"offset": domaintool.NumberProp(domaintool.FormatParamDescription("list_directory", "offset", file.DefaultLimitTexts["list_param_offset"])),
-		},
-	)
-}
-
-func (t *listTool) Execute(ctx domaintool.AgentContext, arguments string) (string, error) {
-	if err := ctx.Context().Err(); err != nil {
-		return "", err
+	return domaintool.FuncTool[listArgs]{
+		Def: domaintool.NewFunctionTool(
+			"list_directory",
+			"List directory entries.",
+			map[string]domaintool.SchemaProp{
+				"path":   domaintool.StringProp("Directory to list (default: current directory)"),
+				"depth":  domaintool.NumberProp("Depth to list (1 for flat, 2+ for recursive, default: 1)"),
+				"offset": domaintool.NumberProp("Entry offset (1-indexed)."),
+			},
+		),
+		Fallback: func(a *listArgs, s string) { a.Path = s },
+		Run:      runListDirectory,
 	}
-	var args struct {
-		Path    string  `json:"path"`
-		Dir     string  `json:"dir"`
-		DirPath string  `json:"dir_path"`
-		Depth   float64 `json:"depth"`
-		Offset  float64 `json:"offset"`
-	}
+}
 
-	if trimmed := strings.TrimSpace(arguments); trimmed != "" && trimmed != "{}" {
-		if err := domaintool.ParseToolArguments(arguments, &args, func(s string) { args.Path = s }); err != nil {
-			return "", err
-		}
-	}
-
+func runListDirectory(ctx domaintool.AgentContext, args listArgs) (string, error) {
 	targetPath := domaintool.FirstNonEmpty(args.Path, args.Dir, args.DirPath, ".")
 	if cleaned, leaked := file.SanitizeLeakedToolPath(targetPath); leaked {
 		if cleaned == "" {

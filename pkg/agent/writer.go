@@ -370,7 +370,6 @@ func (f *FallbackStreamRenderer) GetToolTitleLineNumber(int) int             { r
 func (f *FallbackStreamRenderer) DidStreamToolBody(int) bool                 { return false }
 func (f *FallbackStreamRenderer) CompleteToolCall(int, string, string, bool) {}
 func (f *FallbackStreamRenderer) GetReasoningDuration() float64              { return 0 }
-func (f *FallbackStreamRenderer) SetPrompt(string)                           {}
 
 type CustomTeeWriter struct {
 	mu     sync.Mutex

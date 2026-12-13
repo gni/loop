@@ -1,17 +1,9 @@
 package history
 
 import (
-	"fmt"
-	"os"
-	"path/filepath"
-	"sort"
 	"strings"
 	"time"
 
-	"loop/pkg/config"
-	"loop/pkg/domain/model"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/resources"
 	"loop/pkg/ui"
 	"loop/pkg/ui/interceptor"
 	"loop/pkg/ui/render"
@@ -85,45 +77,7 @@ func (h *ChatHistory) loadExtraTopSlashItems() []render.SlashCommandItem {
 	}
 	ui.TerminalMu.Unlock()
 
-	var extras []render.SlashCommandItem
-	seen := make(map[string]bool)
-
-	for _, dir := range h.promptTemplateDirs() {
-		for _, tpl := range domaintool.LoadPromptTemplates(dir) {
-			name := "/" + tpl.Name
-			key := strings.ToLower(name)
-			if tpl.Name == "" || seen[key] {
-				continue
-			}
-			seen[key] = true
-			desc := strings.TrimSpace(tpl.Description)
-			if desc == "" {
-				desc = "prompt template"
-			}
-			extras = append(extras, render.SlashCommandItem{
-				Name:        name,
-				Description: desc,
-			})
-		}
-	}
-	for _, ext := range ui.ListAgentExtensions(h.a) {
-		key := strings.ToLower(ext.Name)
-		if ext.Name == "" || seen[key] {
-			continue
-		}
-		seen[key] = true
-		desc := "custom extension"
-		if ext.Location != "" {
-			desc = ext.Location + " extension"
-		}
-		extras = append(extras, render.SlashCommandItem{
-			Name:        ext.Name,
-			Description: desc,
-		})
-	}
-	sort.Slice(extras, func(i, j int) bool {
-		return extras[i].Name < extras[j].Name
-	})
+	extras := ui.ExtraSlashItems(h.a)
 
 	ui.TerminalMu.Lock()
 	h.slashExtraCache = extras
@@ -131,233 +85,6 @@ func (h *ChatHistory) loadExtraTopSlashItems() []render.SlashCommandItem {
 	h.slashExtraLoaded = true
 	ui.TerminalMu.Unlock()
 	return extras
-}
-
-func (h *ChatHistory) promptTemplateDirs() []string {
-	defaultDir := func() []string {
-		if home, err := os.UserHomeDir(); err == nil && home != "" {
-			return []string{filepath.Join(home, ".loop", "prompts")}
-		}
-		return nil
-	}
-	if h.a == nil {
-		return defaultDir()
-	}
-	h.a.LLMProviderMu.RLock()
-	cfg := h.a.Config
-	configPath := h.a.ConfigPath
-	h.a.LLMProviderMu.RUnlock()
-
-	includeProject := cfg == nil || (cfg.ProjectResources && cfg.LocalPlugins)
-	var extra []string
-	if cfg != nil {
-		for _, dir := range cfg.PromptDirectories {
-			if h.a.ProjectResourceAllowed(dir) {
-				extra = append(extra, dir)
-			}
-		}
-	}
-	dirs := resources.PromptDirectories(resources.AgentDirectory(configPath), h.a.GetWorkspaceRoot(), includeProject, extra)
-	if len(dirs) == 0 {
-		return defaultDir()
-	}
-	return dirs
-}
-
-func (h *ChatHistory) dynamicSubcommands(query string) []render.SlashCommandItem {
-	lower := strings.ToLower(query)
-	switch {
-	case strings.HasPrefix(lower, "/config set "):
-		keys := config.EditableSettingKeys()
-		items := make([]render.SlashCommandItem, 0, len(keys))
-		for _, k := range keys {
-			items = append(items, render.SlashCommandItem{
-				Name:        "/config set " + k,
-				Args:        "<val>",
-				Description: "set " + k,
-				TakesArgs:   true,
-			})
-		}
-		return items
-	case strings.HasPrefix(lower, "/config "):
-		keys := config.EditableSettingKeys()
-		items := make([]render.SlashCommandItem, 0, len(keys))
-		for _, k := range keys {
-			items = append(items, render.SlashCommandItem{
-				Name:        "/config " + k,
-				Args:        "<val>",
-				Description: "set " + k,
-				TakesArgs:   true,
-			})
-		}
-		return items
-	case (strings.HasPrefix(lower, "/skills load ") || strings.HasPrefix(lower, "/skill load ")) && h.a != nil:
-		prefix := "/skills load "
-		if strings.HasPrefix(lower, "/skill load ") {
-			prefix = "/skill load "
-		}
-		skills := h.a.GetActiveSkills()
-		items := make([]render.SlashCommandItem, 0, len(skills))
-		for _, s := range skills {
-			desc := strings.TrimSpace(s.Description)
-			if desc == "" {
-				desc = "load skill"
-			}
-			items = append(items, render.SlashCommandItem{
-				Name:        prefix + s.Name,
-				Description: desc,
-			})
-		}
-		return items
-	case strings.HasPrefix(lower, "/model ") && h.a != nil:
-		// Strictly opt-in: SessionModels only returns entries after /model find.
-		sessionModels := h.a.SessionModels()
-		if len(sessionModels) == 0 {
-			return nil
-		}
-		spaceIdx := strings.IndexByte(query, ' ')
-		cmdPrefix := query[:spaceIdx+1]
-		rest := strings.ToLower(query[spaceIdx+1:])
-		activeModel := h.a.LiveSettings().Model
-		itemPrefix := cmdPrefix
-		if strings.HasPrefix(rest, "set ") {
-			itemPrefix = cmdPrefix + "set "
-		}
-		items := make([]render.SlashCommandItem, 0, len(sessionModels))
-		for _, m := range sessionModels {
-			items = append(items, render.SlashCommandItem{
-				Name:        itemPrefix + m.ID,
-				Description: describeSessionModelItem(m, strings.EqualFold(m.ID, activeModel)),
-			})
-		}
-		return items
-	case (strings.HasPrefix(lower, "/provider ") || strings.HasPrefix(lower, "/providers ") || strings.HasPrefix(lower, "/p ")) && h.a != nil:
-		spaceIdx := strings.IndexByte(query, ' ')
-		cmdPrefix := query[:spaceIdx+1]
-		rest := strings.ToLower(query[spaceIdx+1:])
-		var providerKeys []string
-		h.a.LLMProviderMu.RLock()
-		if h.a.Config != nil {
-			for k := range h.a.Config.Providers {
-				providerKeys = append(providerKeys, k)
-			}
-		}
-		h.a.LLMProviderMu.RUnlock()
-		sort.Strings(providerKeys)
-		providerKeys = append([]string{"default"}, providerKeys...)
-		for _, sub := range []string{"select ", "use ", "remove ", "delete "} {
-			if strings.HasPrefix(rest, sub) {
-				items := make([]render.SlashCommandItem, 0, len(providerKeys))
-				for _, pk := range providerKeys {
-					items = append(items, render.SlashCommandItem{
-						Name:        cmdPrefix + sub + pk,
-						Description: "provider profile",
-					})
-				}
-				return items
-			}
-		}
-		items := make([]render.SlashCommandItem, 0, len(providerKeys))
-		for _, pk := range providerKeys {
-			items = append(items, render.SlashCommandItem{
-				Name:        cmdPrefix + pk,
-				Description: "switch to provider profile",
-			})
-		}
-		return items
-	case (strings.HasPrefix(lower, "/tools ") || strings.HasPrefix(lower, "/tool ")) && h.a != nil && h.a.Registry != nil:
-		spaceIdx := strings.IndexByte(query, ' ')
-		cmdPrefix := query[:spaceIdx+1]
-		rest := strings.ToLower(query[spaceIdx+1:])
-		for _, sub := range []string{"disable ", "enable ", "toggle "} {
-			if !strings.HasPrefix(rest, sub) {
-				continue
-			}
-			var names []string
-			for name := range h.a.Registry.GetAllExecutors() {
-				names = append(names, name)
-			}
-			sort.Strings(names)
-			items := make([]render.SlashCommandItem, 0, len(names)+1)
-			if sub == "enable " {
-				items = append(items, render.SlashCommandItem{
-					Name:        cmdPrefix + sub + "all",
-					Description: "enable all tools",
-				})
-			}
-			for _, name := range names {
-				items = append(items, render.SlashCommandItem{
-					Name:        cmdPrefix + sub + name,
-					Description: strings.TrimSpace(sub) + " tool",
-				})
-			}
-			return items
-		}
-	case (strings.HasPrefix(lower, "/task ") || strings.HasPrefix(lower, "/tasks ")) && h.a != nil:
-		spaceIdx := strings.IndexByte(query, ' ')
-		cmdPrefix := query[:spaceIdx+1]
-		rest := strings.ToLower(query[spaceIdx+1:])
-		tasks := h.a.ListTasks()
-		if len(tasks) == 0 {
-			return nil
-		}
-		for _, sub := range []string{"view ", "stream ", "kill ", "remove "} {
-			if strings.HasPrefix(rest, sub) {
-				items := make([]render.SlashCommandItem, 0, len(tasks))
-				for _, t := range tasks {
-					desc := strings.TrimSpace(t.Command)
-					if desc == "" {
-						desc = t.Status
-					}
-					items = append(items, render.SlashCommandItem{
-						Name:        cmdPrefix + sub + t.ID,
-						Description: desc,
-					})
-				}
-				return items
-			}
-		}
-	}
-	return nil
-}
-
-func describeSessionModelItem(m model.Model, isActive bool) string {
-	var parts []string
-	if isActive {
-		parts = append(parts, "active")
-	}
-	if m.ContextWindow > 0 {
-		if m.ContextWindow >= 1_000_000 {
-			parts = append(parts, fmt.Sprintf("%.1fM ctx", float64(m.ContextWindow)/1_000_000))
-		} else if m.ContextWindow >= 1024 && m.ContextWindow%1024 == 0 {
-			parts = append(parts, fmt.Sprintf("%dk ctx", m.ContextWindow/1024))
-		} else if m.ContextWindow >= 1000 {
-			parts = append(parts, fmt.Sprintf("%dk ctx", m.ContextWindow/1000))
-		} else {
-			parts = append(parts, fmt.Sprintf("%d ctx", m.ContextWindow))
-		}
-	}
-	if m.MaxOutput > 0 {
-		if m.MaxOutput >= 1024 && m.MaxOutput%1024 == 0 {
-			parts = append(parts, fmt.Sprintf("%dk out", m.MaxOutput/1024))
-		} else if m.MaxOutput >= 1000 {
-			parts = append(parts, fmt.Sprintf("%dk out", m.MaxOutput/1000))
-		} else {
-			parts = append(parts, fmt.Sprintf("%d out", m.MaxOutput))
-		}
-	}
-	for _, modality := range m.Input {
-		switch strings.ToLower(strings.TrimSpace(modality)) {
-		case "image", "vision":
-			parts = append(parts, "vision")
-		case "audio":
-			parts = append(parts, "audio")
-		}
-	}
-	if len(parts) == 0 {
-		return "session model"
-	}
-	return strings.Join(parts, " · ")
 }
 
 // SlashMenuActive reports whether the inline slash-command menu is currently open and interactive.
@@ -395,7 +122,7 @@ func (h *ChatHistory) SyncSlashMenu(draft string) {
 	var items []render.SlashCommandItem
 	var title string
 	if isSlashDraft {
-		items, title = render.FilterSlashCommands(draft, extras, h.dynamicSubcommands)
+		items, title = ui.SlashCommands(h.a, draft, extras)
 	}
 
 	ui.TerminalMu.Lock()
@@ -625,10 +352,7 @@ func (h *ChatHistory) AcceptSlashMenuEnter(draft string) (replacement string, su
 		h.redrawPromptSeparatorLocked()
 		return "", false, false
 	}
-	replacement = item.Name
-	if item.TakesArgs && !strings.HasSuffix(replacement, " ") {
-		replacement += " "
-	}
+	replacement = item.AcceptText()
 	h.slashForced = false
 	if item.TakesArgs {
 		h.slashDismissedQuery = ""
@@ -850,10 +574,7 @@ func (h *ChatHistory) handleSlashMenuWheel(delta int, x, y int) bool {
 	visCount := max(1, h.slashMenuEndRow-h.slashMenuStartRow+1)
 	maxStart := max(0, len(h.slashItems)-visCount)
 	nextScroll := min(maxStart, max(0, h.slashScroll+delta))
-	nextSel := min(len(h.slashItems)-1, max(0, h.slashSelected+delta))
-	if nextSel < nextScroll {
-		nextSel = nextScroll
-	}
+	nextSel := max(min(len(h.slashItems)-1, max(0, h.slashSelected+delta)), nextScroll)
 	if nextSel >= nextScroll+visCount {
 		nextSel = nextScroll + visCount - 1
 	}
@@ -913,7 +634,7 @@ func (h *ChatHistory) toggleCommandsButton() []byte {
 			return []byte("/")
 		}
 		extras := h.loadExtraTopSlashItems()
-		items, title := render.FilterSlashCommands("/", extras, h.dynamicSubcommands)
+		items, title := ui.SlashCommands(h.a, "/", extras)
 		h.reader.SetTypeAhead("/")
 		ui.TerminalMu.Lock()
 		h.prepareSlashMenuOpenLocked()
@@ -935,9 +656,9 @@ func (h *ChatHistory) toggleCommandsButton() []byte {
 	}
 	if strings.HasPrefix(draft, "/") && !strings.ContainsAny(draft, "\r\n") {
 		extras := h.loadExtraTopSlashItems()
-		items, title := render.FilterSlashCommands(draft, extras, h.dynamicSubcommands)
+		items, title := ui.SlashCommands(h.a, draft, extras)
 		if len(items) == 0 {
-			items, title = render.FilterSlashCommands("/", extras, h.dynamicSubcommands)
+			items, title = ui.SlashCommands(h.a, "/", extras)
 		}
 		ui.TerminalMu.Lock()
 		h.prepareSlashMenuOpenLocked()
@@ -959,7 +680,7 @@ func (h *ChatHistory) toggleCommandsButton() []byte {
 
 	// Non-empty non-slash draft: open the full command picker without erasing the draft.
 	extras := h.loadExtraTopSlashItems()
-	items, title := render.FilterSlashCommands("/", extras, nil)
+	items, title := ui.SlashCommands(h.a, "/", extras)
 	ui.TerminalMu.Lock()
 	h.prepareSlashMenuOpenLocked()
 	h.slashDismissedQuery = ""

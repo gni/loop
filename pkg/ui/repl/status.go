@@ -4,7 +4,6 @@ import (
 	"os"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/swarm"
 	"loop/pkg/db"
 	"loop/pkg/ui"
 	"loop/pkg/ui/interceptor"
@@ -14,12 +13,11 @@ func refreshREPLStatus(
 	a *agent.Agent,
 	messages []db.Message,
 	allowedTools []string,
-	mam *swarm.MultiAgentManager,
 	kiReader *interceptor.KeyInterceptorReader,
 	isCancellation bool,
 ) {
 	activeTasks := a.CountActiveTasks()
-	pTok, cTok, estimated := interceptor.CalculateActiveTokenUsage(a, messages, allowedTools, mam)
+	pTok, cTok, estimated := interceptor.CalculateActiveTokenUsage(a, messages, allowedTools)
 	latestTurnTokens := 0
 	var tps float64
 	if !isCancellation {

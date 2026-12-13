@@ -5,7 +5,6 @@ import (
 
 	"loop/pkg/agent"
 	"loop/pkg/ui/interactive"
-	imcp "loop/pkg/ui/interactive/mcp"
 	isettings "loop/pkg/ui/interactive/settings"
 )
 
@@ -59,12 +58,7 @@ func AskUserQuestion(w io.Writer, theme UITheme, question string, options []stri
 	return interactive.AskUserQuestion(w, theme, question, options, recommended)
 }
 
-func AskForSubagentCancellation(w io.Writer, theme UITheme, agentName string) agent.SubagentCancellationDecision {
-	return interactive.AskForSubagentCancellation(w, theme, agentName)
-}
-
 var RunInteractiveConfig = isettings.RunInteractiveConfig
 var RunInteractiveLimitsConfig = isettings.RunInteractiveLimitsConfig
 var RunInteractiveCryptConfig = isettings.RunInteractiveCryptConfig
 var RunInteractiveProviderConfig = interactive.RunInteractiveProviderConfig
-var RunInteractiveMCPConfig = imcp.RunInteractiveMCPConfig

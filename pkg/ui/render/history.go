@@ -11,7 +11,6 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/message"
-	"loop/pkg/domain/task"
 	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/render/syntax"
@@ -73,12 +72,10 @@ func RunningToolStatusLabel(toolName string) string {
 		return "↳ editing…"
 	case "write":
 		return "↳ writing…"
-	case "grep", "find_files", "search_symbols", "search_tools":
+	case "grep", "find_files", "search_tools":
 		return "↳ searching…"
-	case "list_directory", "list_subagents", "list_mcp_resources", "list_mcp_resource_templates":
+	case "list_directory", "list_mcp_resources", "list_mcp_resource_templates":
 		return "↳ listing…"
-	case "web_fetch":
-		return "↳ fetching…"
 	case "todo":
 		return "↳ updating plan…"
 	default:
@@ -166,7 +163,7 @@ func PrintSessionHistory(
 	collapse := collapseResults || (cfg != nil && cfg.CollapseResults)
 	bashSyntaxColor := cfg == nil || cfg.BashSyntaxColor
 
-	var lastRole, lastUserPrompt string
+	var lastRole string
 	matches := message.MatchToolResults(messages)
 	responseMsgIndex := make(map[[2]int]int, len(matches))
 	renderedToolMsgs := make(map[int]bool, len(matches))
@@ -193,7 +190,6 @@ func PrintSessionHistory(
 
 		switch msg.Role {
 		case "user":
-			lastUserPrompt = msg.Content
 			if cmdStr, output, ok := extractBacktickCommandAndOutput(msg.Content, "[user manually executed slash command: `"); ok {
 				if lastRole != "" && lastRole != "tool" {
 					fmt.Fprintln(w)
@@ -265,15 +261,6 @@ func PrintSessionHistory(
 				effort := strings.ToLower(strings.TrimSpace(cfg.ReasoningEffort))
 				reasoningVisible = reasoningVisible && effort != "off" && effort != "none"
 			}
-			onlyProgress := len(msg.ToolCalls) > 0 && strings.TrimSpace(msg.Content) == "" && !reasoningVisible
-			for _, tc := range msg.ToolCalls {
-				if tc.Function.Name != "task_state" {
-					onlyProgress = false
-				}
-			}
-			if onlyProgress {
-				continue
-			}
 			if lastRole == "tool" {
 				for range style.ActivityGapLines {
 					fmt.Fprintln(w)
@@ -283,7 +270,7 @@ func PrintSessionHistory(
 
 			hasPrintedAnything := false
 			if reasoningVisible {
-				cleanReasoning := agent.StripEchoedPrompt(msg.ReasoningContent, lastUserPrompt)
+				cleanReasoning := msg.ReasoningContent
 				if strings.TrimSpace(cleanReasoning) != "" {
 					effort := strings.ToLower(strings.TrimSpace(cfg.ReasoningEffort))
 					if cfg.ShowThinking && effort != "off" && effort != "none" {
@@ -354,9 +341,6 @@ func PrintSessionHistory(
 					isError := toolMsg.IsError ||
 						(toolName == "bash" && strings.HasPrefix(toolMsg.Content, "[Command Failed: ")) ||
 						(toolName != "read" && toolName != "grep" && strings.HasPrefix(lowerContent, "error:"))
-					if toolName == "task_state" && !isError && !task.ShowProgressNotice(toolMsg.Content, argsJSON) {
-						continue
-					}
 					if renderedToolBlockCount > 0 || (hasPrintedAnything && strings.TrimSpace(assistantContent) != "") {
 						for range style.ActivityGapLines {
 							fmt.Fprintln(w)
@@ -373,9 +357,7 @@ func PrintSessionHistory(
 						itemCollapse = effectiveCollapse(collapse, toolID, hooks.CollapseOverrides)
 						notifyCollapsible(hooks, toolID, itemCollapse, CollapsibleStart)
 					}
-					if toolName != "task_state" {
-						renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor, itemCollapse)
-					}
+					renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor, itemCollapse)
 					if collapsible {
 						notifyCollapsible(hooks, toolID, itemCollapse, CollapsibleHeaderEnd)
 					}
@@ -387,9 +369,6 @@ func PrintSessionHistory(
 					continue
 				}
 
-				if tc.Function.Name == "task_state" {
-					continue
-				}
 				if isActiveTail && len(hooks.ActiveToolCallIDs) > 0 && !hooks.ActiveToolCallIDs[tc.ID] {
 					continue
 				}
@@ -441,9 +420,6 @@ func PrintSessionHistory(
 			isError := msg.IsError ||
 				(toolName == "bash" && strings.HasPrefix(msg.Content, "[Command Failed: ")) ||
 				(toolName != "read" && toolName != "grep" && strings.HasPrefix(lowerContent, "error:"))
-			if toolName == "task_state" && !isError && !task.ShowProgressNotice(msg.Content, argsJSON) {
-				continue
-			}
 			status := ToolStatusSuccess
 			if isError {
 				status = ToolStatusError
@@ -461,9 +437,7 @@ func PrintSessionHistory(
 				itemCollapse = effectiveCollapse(collapse, toolID, hooks.CollapseOverrides)
 				notifyCollapsible(hooks, toolID, itemCollapse, CollapsibleStart)
 			}
-			if toolName != "task_state" {
-				renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor, itemCollapse)
-			}
+			renderToolTitleLine(w, toolName, argsJSON, status, theme, bashSyntaxColor, itemCollapse)
 			if collapsible {
 				notifyCollapsible(hooks, toolID, itemCollapse, CollapsibleHeaderEnd)
 			}
@@ -511,7 +485,7 @@ func ManualShellOutputLineCount(output string) int {
 		return 0
 	}
 	count := 0
-	for _, line := range strings.Split(trimmed, "\n") {
+	for line := range strings.SplitSeq(trimmed, "\n") {
 		switch strings.TrimSpace(line) {
 		case "stdout:", "stderr:", "error:":
 			continue

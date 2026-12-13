@@ -61,11 +61,6 @@ func isReadLike(lower string) bool {
 	return lower == "read" || strings.Contains(lower, "read") || strings.Contains(lower, "view")
 }
 
-func isSubagentLike(lower string) bool {
-	return lower == "create_subagent" || lower == "remove_subagent" || lower == "list_subagents" || lower == "inspect_subagent" || lower == "spawn_subagent" ||
-		strings.HasPrefix(lower, "subagent__") || strings.HasPrefix(lower, "swarm_") || lower == "delegate"
-}
-
 func isTodoLike(lower string) bool {
 	return lower == "todo" || strings.Contains(lower, "todo") || lower == "plan"
 }
@@ -120,8 +115,6 @@ func GetToolGlyph(toolName string) string {
 		return "$"
 	case isSkillLike(lower):
 		return "✦"
-	case isSubagentLike(lower):
-		return "❖"
 	case isTaskKillLike(lower):
 		return "✖"
 	case isTaskStatusLike(lower):
@@ -271,9 +264,6 @@ func GetActionStyle(toolName string, theme style.UITheme) style.Style {
 
 func FormatToolTitleForWidth(symbol string, toolName string, path string, theme style.UITheme, width int) string {
 	toolName = domaintool.NormalizeName(toolName)
-	if toolName == "task_state" {
-		return symbol + " " + GetActionStyle(toolName, theme).Render("Task progress")
-	}
 	toolStyle := GetActionStyle(toolName, theme)
 	pathStyle := style.NewStyle().Foreground(theme.Text)
 
@@ -295,8 +285,7 @@ func FormatToolTitleForWidth(symbol string, toolName string, path string, theme 
 
 	if path != "" {
 		relPath := path
-		isNonFilePathTool := toolName == "create_subagent" || toolName == "spawn_subagent" ||
-			strings.HasPrefix(toolName, "subagent__") || toolName == "get_task_status" ||
+		isNonFilePathTool := toolName == "get_task_status" ||
 			toolName == "stop_task" || toolName == "load_skill" || toolName == "bash"
 		if toolName != "ls" && !isNonFilePathTool {
 			if wd, err := os.Getwd(); err == nil {

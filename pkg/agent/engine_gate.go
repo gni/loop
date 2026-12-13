@@ -67,7 +67,7 @@ func (e *TurnEngine) verifyGuidedGate(ctx context.Context, sr StreamRenderer, lo
 
 func (e *TurnEngine) promptRejectionFeedback(toolName string) (steeringMessage string, abortTurn bool) {
 	if e.agent == nil || e.agent.UI == nil {
-		return RuntimeMessage("tool_rejected_by_user", "error: tool execution rejected by user."), true
+		return "error: tool execution rejected by user.", true
 	}
 
 	options := []tool.AskUserOption{
@@ -85,7 +85,7 @@ func (e *TurnEngine) promptRejectionFeedback(toolName string) (steeringMessage s
 	)
 	trimmed := strings.TrimSpace(resp)
 	if err != nil || strings.EqualFold(trimmed, "Abort turn") || strings.EqualFold(trimmed, "operation cancelled by user") {
-		return RuntimeMessage("tool_rejected_by_user", "error: tool execution rejected by user."), true
+		return "error: tool execution rejected by user.", true
 	}
 	if strings.EqualFold(trimmed, "Skip this tool and continue") || strings.EqualFold(trimmed, "other: wrote nothing") {
 		return fmt.Sprintf("User skipped tool '%s'. Proceed with an alternative approach or ask for clarification.", toolName), false
@@ -196,16 +196,6 @@ func (e *TurnEngine) requestApproval(ctx context.Context, sr StreamRenderer, loa
 		}
 	}
 	return true, nil
-}
-
-func (e *TurnEngine) renderSubagentToolPrefix(w io.Writer, theme style.UITheme) {
-	if e.policy.AgentName == "" {
-		return
-	}
-	prefixStyle := style.NewStyle().Foreground(theme.Highlight).Bold(true)
-	fmt.Fprintf(w, "%s [%s] calling tool:\n",
-		style.NewStyle().Foreground(theme.Secondary).Bold(true).Render("❖"),
-		prefixStyle.Render(e.policy.AgentName))
 }
 
 func (e *TurnEngine) checkGuardPreExecution(ctx context.Context, tc db.ToolCall) error {

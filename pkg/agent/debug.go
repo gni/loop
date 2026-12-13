@@ -1,9 +1,9 @@
 package agent
 
 import (
+	"context"
 	"time"
 
-	"loop/pkg/agent/tool"
 	"loop/pkg/db"
 )
 
@@ -54,9 +54,9 @@ func (a *Agent) DebugLogUserCommand(sessionID, prompt string) {
 }
 
 // DebugLogLLMRequest records outgoing messages and tools payload metadata to the debug log.
-func (a *Agent) DebugLogLLMRequest(sessionID string, iter int, model, endpoint string, messages []db.Message, tools []tool.Tool) {
+func (a *Agent) DebugLogLLMRequest(ctx context.Context, sessionID string, iter int, model, endpoint string, messages []db.Message, allowlist []string) {
 	if dl := a.debugLogger(); dl != nil {
-		dl.LogLLMRequest(sessionID, iter, model, endpoint, messages, tools)
+		dl.LogLLMRequest(sessionID, iter, model, endpoint, messages, a.inferenceTools(ctx, allowlist))
 	}
 }
 

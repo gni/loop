@@ -55,15 +55,6 @@ type containerFrame struct {
 	key  string
 }
 
-func (d *streamedDraft) inArrayKey(target string) bool {
-	for i := len(d.containerStack) - 1; i >= 0; i-- {
-		if d.containerStack[i].kind == '[' {
-			return strings.EqualFold(d.containerStack[i].key, target)
-		}
-	}
-	return false
-}
-
 func (d *streamedDraft) currentArrayKey() string {
 	for i := len(d.containerStack) - 1; i >= 0; i-- {
 		if d.containerStack[i].kind == '[' {
@@ -246,51 +237,13 @@ func (d *streamedDraft) appendJSON(fragment string) {
 					d.writeLiteral("  • ")
 					d.bodyNeedsNewline = true
 				}
-			} else if normTool == "create_subagent" {
-				d.readingBody = false
-				if isArrayElem && key == "skill_names" || (isArrayElem && key == "skills") {
-					d.readingBody = true
-					d.writeLiteral("  skill: ")
-					d.bodyNeedsNewline = true
-				} else if d.valueNext {
-					inInlineSkills := d.inArrayKey("inline_skills")
-					switch key {
-					case "system_prompt", "instructions", "instruction", "prompt", "role":
-						d.readingBody = true
-						d.bodyNeedsNewline = true
-						if inInlineSkills {
-							d.writeLiteral("    ")
-						}
-					case "description":
-						d.readingBody = true
-						d.bodyNeedsNewline = true
-						if inInlineSkills {
-							d.writeLiteral("    ")
-						}
-					case "name":
-						if inInlineSkills {
-							d.readingBody = true
-							d.writeLiteral("  • skill: ")
-							d.bodyNeedsNewline = true
-						}
-					}
-				}
-			} else if strings.HasPrefix(normTool, "subagent__") {
-				d.readingBody = false
-				if isArrayElem && (key == "constraints" || key == "relevant_paths") {
-					d.readingBody = true
-					d.writeLiteral("  - ")
-					d.bodyNeedsNewline = true
-				} else if d.valueNext {
-					switch key {
-					case "prompt", "output_contract":
-						d.readingBody = true
-						d.bodyNeedsNewline = true
-					}
-				}
 			} else if normTool == "ask_user" {
 				d.readingBody = false
-				if d.valueNext {
+				if isArrayElem && key == "options" {
+					d.readingBody = true
+					d.writeLiteral("  • ")
+					d.bodyNeedsNewline = true
+				} else if d.valueNext {
 					switch key {
 					case "question":
 						d.readingBody = true
@@ -335,7 +288,7 @@ func (d *streamedDraft) appendJSON(fragment string) {
 					d.todoFieldBuf.Reset()
 				}
 			}
-			d.readingPath = d.valueNext && allowPathUpdate && normTool != "todo" && (key == "path" || key == "file_path" || key == "filename" || key == "pattern" || key == "query" || key == "url" || key == "name" || key == "task_id" || key == "agent_name" || key == "subagent_name")
+			d.readingPath = d.valueNext && allowPathUpdate && normTool != "todo" && (key == "path" || key == "file_path" || key == "filename" || key == "pattern" || key == "query" || key == "url" || key == "name" || key == "task_id")
 			if normTool == "write" || normTool == "edit" {
 				d.readingPath = d.valueNext && allowPathUpdate && filetool.IsFilePathKey(key)
 			}

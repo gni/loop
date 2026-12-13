@@ -10,7 +10,6 @@ import (
 	"golang.org/x/term"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/swarm"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 	"loop/pkg/terminal"
@@ -146,11 +145,6 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 	if historySnapshot != nil {
 		activeMessages = historySnapshot()
 	}
-	if kiReader != nil && kiReader.MAM != nil {
-		if activeHistory, active := kiReader.MAM.ActiveHistorySnapshot(); active {
-			activeMessages = activeHistory
-		}
-	}
 
 	if notice != "" {
 		noticeStyle := NoticeStyle(activeTheme, notice)
@@ -197,12 +191,7 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 		buf.Truncate(len(bytes.TrimRight(buf.Bytes(), "\r\n")))
 	}
 
-	var mam *swarm.MultiAgentManager
-	if kiReader != nil {
-		mam = kiReader.MAM
-	}
-
-	pTok, cTok, estimated := calculateActiveTokenUsage(a, activeMessages, activeToolAllowlist(kiReader), mam)
+	pTok, cTok, estimated := calculateActiveTokenUsage(a, activeMessages, activeToolAllowlist(kiReader))
 	latestTurnTokens := a.GetLatestAssistantCompletionTokens(activeMessages)
 	statusLimit := a.GetStatusContextLimit(pTok)
 

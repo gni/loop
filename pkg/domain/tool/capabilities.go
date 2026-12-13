@@ -10,7 +10,6 @@ import (
 
 type ExecutionEnvironment interface{ GetExecutionEnv() map[string]string }
 type ShellExecutionGate interface{ IsShellExecutionAllowed() bool }
-type ShellScanSettings interface{ IsShellScanDefaultsEnabled() bool }
 type PersistentShellSettings interface{ IsPersistentBashEnabled() bool }
 type ShellTimeoutSettings interface{ GetShellTimeout() time.Duration }
 type SyntaxValidationSettings interface{ IsStrictSyntaxEnabled() bool }
@@ -36,11 +35,6 @@ type BackgroundTaskSnapshot struct {
 // A nil snapshot without an error means this optional capability is unavailable.
 type TaskOutputSnapshotProvider interface {
 	GetTaskOutputSnapshot(id string, full bool) (*BackgroundTaskSnapshot, error)
-}
-
-type SnapshotGuard interface {
-	HasSnapshot(string) bool
-	DiscardSnapshot(string)
 }
 type BackgroundTaskSpawner interface {
 	SpawnTaskWithOptions(context.Context, string, io.Writer, BackgroundTaskOptions) (string, error)

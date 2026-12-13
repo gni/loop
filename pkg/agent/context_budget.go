@@ -48,11 +48,11 @@ func isInterruptedToolMessage(msg db.Message) bool {
 
 func contextUnitsFor(messages []db.Message, includeReasoning bool) []contextUnit {
 	latestInput, latestAssistant, latestStep := -1, -1, -1
-	matches := message.MatchToolResults(messages)
+	var matcher message.ToolResultMatcher
 	latestFiles := make(map[string]int)
 	for index, msg := range messages {
-		if msg.Role == "tool" {
-			call := matches[index].Call
+		if match, ok := matcher.Next(msg); ok {
+			call := match.Call
 			name := tool.NormalizeName(call.Function.Name)
 			if name == "read" || name == "edit" || name == "write" {
 				if path := filetool.ExtractFilePath(call.Function.Arguments); path != "" {
@@ -74,7 +74,13 @@ func contextUnitsFor(messages []db.Message, includeReasoning bool) []contextUnit
 	if latestAssistant > 0 && messages[latestAssistant-1].IsUserInput() {
 		latestAssistantInput = latestAssistant - 1
 	}
-	var units []contextUnit
+	// Each file's latest call gets higher priority. Retain the indices so
+	// the second pass never has to decode the same tool arguments again.
+	latestFileResult := make([]bool, len(messages))
+	for _, index := range latestFiles {
+		latestFileResult[index] = true
+	}
+	units := make([]contextUnit, 0, len(messages))
 	for start := 0; start < len(messages); {
 		end := start + 1
 		if messages[start].Role == "assistant" && len(messages[start].ToolCalls) > 0 {
@@ -95,7 +101,7 @@ func contextUnitsFor(messages []db.Message, includeReasoning bool) []contextUnit
 					if msg.ContextKind != "superseded" && !strings.HasPrefix(msg.Content, "[Historical read") {
 						allSuperseded = false
 					}
-					if path := filetool.ExtractFilePath(matches[index].Call.Function.Arguments); path != "" && latestFiles[path] == index {
+					if latestFileResult[index] {
 						unit.priority = max(unit.priority, 2)
 					}
 				}

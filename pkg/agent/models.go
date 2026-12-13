@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -139,19 +140,6 @@ func (a *Agent) SessionModelsFor(activeProvider, endpoint string) []model.Model 
 		out[i] = m
 	}
 	return out
-}
-
-// SessionModelIDs returns the IDs of discovered session models for autocomplete and selection.
-func (a *Agent) SessionModelIDs() []string {
-	models := a.SessionModels()
-	if len(models) == 0 {
-		return nil
-	}
-	ids := make([]string, len(models))
-	for i, m := range models {
-		ids[i] = m.ID
-	}
-	return ids
 }
 
 // FindSessionModel looks up a discovered session model by exact or case-insensitive ID.
@@ -484,10 +472,8 @@ func (m modelMetadata) visionSupport() (supported bool, known bool) {
 	if len(modalities) == 0 {
 		return false, false
 	}
-	for _, mod := range modalities {
-		if mod == "image" {
-			return true, true
-		}
+	if slices.Contains(modalities, "image") {
+		return true, true
 	}
 	return false, true
 }

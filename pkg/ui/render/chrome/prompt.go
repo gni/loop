@@ -162,10 +162,7 @@ func PromptRuneIndexAt(text string, currentPos int, metrics PromptLayoutMetrics,
 	if len(layout.Rows) == 0 {
 		return 0, true
 	}
-	rowIdx := metrics.StartRowIndex + (y - metrics.TopRow)
-	if rowIdx < 0 {
-		rowIdx = 0
-	}
+	rowIdx := max(metrics.StartRowIndex+(y-metrics.TopRow), 0)
 	if rowIdx >= len(layout.Rows) {
 		return utf8.RuneCountInString(text), true
 	}

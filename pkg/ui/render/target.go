@@ -25,7 +25,7 @@ var (
 		"filename", "fileName", "file_name", "filepath", "destination",
 		"dest", "output_file", "outfile",
 	}
-	subagentKeys = []string{
+	taskTargetKeys = []string{
 		"question", "Question", "prompt", "Prompt", "name",
 		"id", "task_id", "taskId", "task", "command", "cmd", "CommandLine",
 	}
@@ -235,8 +235,8 @@ func ExtractToolTarget(toolName string, argsJSON string) string {
 		}
 	}
 
-	if strings.Contains(toolName, "subagent") || strings.Contains(toolName, "spawn") || strings.Contains(toolName, "task") || strings.Contains(toolName, "ask") || strings.Contains(toolName, "permission") {
-		if p := getString(subagentKeys...); p != "" {
+	if strings.Contains(toolName, "task") || strings.Contains(toolName, "ask") || strings.Contains(toolName, "permission") {
+		if p := getString(taskTargetKeys...); p != "" {
 			return p
 		}
 		if toolName == "get_task_status" {

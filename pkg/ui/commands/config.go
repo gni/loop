@@ -150,9 +150,6 @@ func syncConfigTheme(a *agent.Agent, theme *style.UITheme, w io.Writer, kiReader
 	*theme = style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 	if kiReader != nil {
 		kiReader.SetTheme(*theme)
-		if kiReader.MAM != nil {
-			kiReader.MAM.SetOutput(w, *theme)
-		}
 	}
 }
 
@@ -168,7 +165,7 @@ func redrawConfigIfNeeded(previous config.Config, a *agent.Agent, theme *style.U
 }
 
 func configAppearanceChanged(before, after config.Config) bool {
-	return before.Logo != after.Logo || before.ReducedMotion != after.ReducedMotion || before.LogoBrightness != after.LogoBrightness || before.MarkdownRender != after.MarkdownRender ||
+	return before.MarkdownRender != after.MarkdownRender ||
 		before.BashSyntaxColor != after.BashSyntaxColor ||
 		before.Theme != after.Theme ||
 		before.SyntaxTheme != after.SyntaxTheme ||

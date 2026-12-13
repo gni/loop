@@ -40,13 +40,6 @@ func (sr *StreamRenderer) WriteReasoning(chunk string) {
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
 
-	if sr.echoFilter != nil {
-		chunk = sr.echoFilter.Write(chunk)
-		if chunk == "" {
-			return
-		}
-	}
-
 	if !sr.reasoningHasText {
 		if strings.TrimSpace(chunk) == "" {
 			return
@@ -129,19 +122,6 @@ func (sr *StreamRenderer) EndThinking() {
 }
 
 func (sr *StreamRenderer) endThinking() {
-	if sr.echoFilter != nil {
-		rem := sr.echoFilter.Flush()
-		sr.echoFilter = nil
-		if rem != "" && strings.TrimSpace(rem) != "" {
-			if !sr.reasoningHasText {
-				rem = strings.TrimLeft(rem, "\r\n")
-			}
-			if rem != "" {
-				sr.writeReasoningChunk(rem)
-			}
-		}
-	}
-
 	if !sr.inThinking {
 		return
 	}

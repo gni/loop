@@ -16,6 +16,7 @@ import (
 	"loop/pkg/ui/interactive"
 	isettings "loop/pkg/ui/interactive/settings"
 	"loop/pkg/ui/interceptor"
+	"loop/pkg/ui/slash"
 	"loop/pkg/ui/style"
 )
 
@@ -35,9 +36,18 @@ func handleActiveTurnSlashCommand(
 	}
 	a := kiReader.Agent
 	cmd := strings.ToLower(parts[0])
+	// While generating, /stop cancels the foreground operation. Other task
+	// shortcuts still go through the normal background-task dispatcher.
+	if cmd == "/cancel" || (cmd == "/stop" && len(parts) == 1) {
+		abortOperation(cancelFunc, true)
+		return true
+	}
+	if canonical := slash.Builtin(cmd); canonical != "" {
+		cmd = canonical
+	}
 
 	switch cmd {
-	case "/queue", "/queues":
+	case "/queue":
 		if len(parts) == 1 {
 			if kiReader.QueueLen() == 0 {
 				showNotice("prompt queue is empty.")
@@ -60,44 +70,13 @@ func handleActiveTurnSlashCommand(
 		}
 		return false
 
-	case "/cancel", "/stop":
-		abortOperation(cancelFunc, true)
-		return true
-
 	case "/toggle":
 		kiReader.HandleCtrlO()
 		kiReader.RedrawTypeAhead()
 		return true
 
-	case "/thinking":
-		return handleActiveTurnBoolToggle(kiReader, parts[1:], "thinking", func(next *agent.LiveSettings, set *bool) bool {
-			if set != nil {
-				next.ShowThinking = *set
-			} else {
-				next.ShowThinking = !next.ShowThinking
-			}
-			return next.ShowThinking
-		}, showNotice)
-
-	case "/guided":
-		return handleActiveTurnBoolToggle(kiReader, parts[1:], "guided mode", func(next *agent.LiveSettings, set *bool) bool {
-			if set != nil {
-				next.GuidedMode = *set
-			} else {
-				next.GuidedMode = !next.GuidedMode
-			}
-			return next.GuidedMode
-		}, showNotice)
-
-	case "/auto":
-		return handleActiveTurnBoolToggle(kiReader, parts[1:], "auto approve", func(next *agent.LiveSettings, set *bool) bool {
-			if set != nil {
-				next.AutoApprove = *set
-			} else {
-				next.AutoApprove = !next.AutoApprove
-			}
-			return next.AutoApprove
-		}, showNotice)
+	case "/thinking", "/guided", "/auto":
+		return handleActiveTurnBoolToggle(kiReader, cmd, parts[1:], showNotice)
 
 	case "/effort":
 		if len(parts) < 2 {
@@ -125,7 +104,7 @@ func handleActiveTurnSlashCommand(
 		showNotice("reasoning effort: " + effort)
 		return true
 
-	case "/theme", "/themes":
+	case "/theme":
 		if len(parts) == 1 {
 			kiReader.HandleCtrlY()
 			showNotice("theme: " + a.LiveSettings().Theme)
@@ -133,8 +112,8 @@ func handleActiveTurnSlashCommand(
 		}
 		canon := style.CanonicalThemeName(parts[1])
 		if canon == "" {
-			showNotice(fmt.Sprintf("unknown theme: %s", parts[1]))
-			return true
+			// Theme management commands need the full terminal after this turn.
+			return false
 		}
 		if err := a.UpdateLiveSettings(func(next *agent.LiveSettings) {
 			next.Theme = canon
@@ -203,30 +182,36 @@ func handleActiveTurnSlashCommand(
 	return false
 }
 
-func handleActiveTurnBoolToggle(
-	kiReader *interceptor.KeyInterceptorReader,
-	args []string,
-	label string,
-	apply func(next *agent.LiveSettings, set *bool) bool,
-	showNotice func(string),
-) bool {
-	var parsed *bool
+func handleActiveTurnBoolToggle(kiReader *interceptor.KeyInterceptorReader, cmd string, args []string, showNotice func(string)) bool {
+	var enabled bool
 	if len(args) > 0 {
-		switch strings.ToLower(strings.TrimSpace(args[0])) {
-		case "on", "true", "1", "yes":
-			v := true
-			parsed = &v
-		case "off", "false", "0", "no":
-			v := false
-			parsed = &v
-		default:
-			showNotice(fmt.Sprintf("usage: /%s [on|off]", strings.Fields(label)[0]))
+		var err error
+		enabled, err = config.ParseBoolValue(args[0])
+		if err != nil {
+			// Queue /guided plan and /thinking high for the idle dispatcher.
+			// Only /auto is exclusive to active turns.
+			if cmd != "/auto" {
+				return false
+			}
+			showNotice("usage: /auto [on|off]")
 			return true
 		}
 	}
-	var enabled bool
+	var label string
 	if err := kiReader.Agent.UpdateLiveSettings(func(next *agent.LiveSettings) {
-		enabled = apply(next, parsed)
+		var target *bool
+		switch cmd {
+		case "/thinking":
+			label, target = "thinking", &next.ShowThinking
+		case "/guided":
+			label, target = "guided mode", &next.GuidedMode
+		case "/auto":
+			label, target = "auto approve", &next.AutoApprove
+		}
+		if len(args) == 0 {
+			enabled = !*target
+		}
+		*target = enabled
 	}); err != nil {
 		showNotice(err.Error())
 		return true

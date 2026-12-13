@@ -6,14 +6,11 @@ import (
 	"io"
 	"maps"
 	"os"
-	"path/filepath"
 	"strings"
 	"time"
 
-	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
-	"loop/pkg/resources"
 	"loop/pkg/ui/style"
 )
 
@@ -30,15 +27,7 @@ func (a *Agent) SetActiveSessionID(sessionID string) {
 	a.activeSessionID = sessionID
 	a.stateMu.Unlock()
 	if changed {
-		guided := a.ensureGuided()
-		guided.resetPlanApproval()
-		path := ""
-		if !a.Ephemeral && sessionID != "" {
-			path = filepath.Join(resources.AgentDirectory(a.ConfigPath), "recovery", config.WorkspaceKey(a.WorkspaceRoot), config.WorkspaceKey(sessionID)+".json")
-		}
-		if err := guided.bindRecovery(a.Context(), path, a.WorkspaceRoot); err != nil {
-			a.recordPersistenceError(err)
-		}
+		a.ensureGuided().resetPlanApproval()
 	}
 }
 

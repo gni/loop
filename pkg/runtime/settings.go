@@ -159,19 +159,7 @@ func (s *Session) Configuration() (*config.Config, error) {
 	return s.Agent.Configuration()
 }
 
-// BaseConfiguration returns a configuration snapshot without package-injected
-// providers so replacement sessions can re-apply package resources without
-// triggering duplicate provider conflicts.
+// BaseConfiguration returns a configuration snapshot for replacement sessions.
 func (s *Session) BaseConfiguration() (*config.Config, error) {
-	cfg, err := s.Configuration()
-	if err != nil || cfg == nil {
-		return cfg, err
-	}
-	s.mu.Lock()
-	loaded := s.loaded
-	s.mu.Unlock()
-	for name := range loaded.Providers {
-		delete(cfg.Providers, name)
-	}
-	return cfg, nil
+	return s.Configuration()
 }

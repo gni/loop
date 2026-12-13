@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/swarm"
 	"loop/pkg/db"
 	"loop/pkg/diagnostics"
 	domaintool "loop/pkg/domain/tool"
@@ -17,42 +16,14 @@ import (
 	"loop/pkg/ui/interactive"
 	"loop/pkg/ui/interceptor"
 	"loop/pkg/ui/render"
+	"loop/pkg/ui/slash"
 	"loop/pkg/ui/style"
 )
 
 // IsHelpCommand reports whether a trimmed user input line invokes the help reference.
 func IsHelpCommand(trimmed string) bool {
 	lower := strings.ToLower(strings.TrimSpace(trimmed))
-	switch lower {
-	case "help", "?", "/help", "/commands", "/h", "/?":
-		return true
-	default:
-		return strings.HasPrefix(lower, "/help ")
-	}
-}
-
-var builtinSlashCommandNames = map[string]struct{}{
-	"/doctor": {}, "/changes": {}, "/find": {}, "/latest": {}, "/attach": {},
-	"/exit": {}, "/quit": {}, "/nostop": {}, "/loop": {},
-	"/guided": {}, "/guide": {}, "/plan": {}, "/rollback": {}, "/undo": {},
-	"/tree": {}, "/branch": {}, "/fork": {}, "/clone": {}, "/rename": {}, "/name": {},
-	"/copy": {}, "/clip": {}, "/export": {}, "/thinking": {}, "/reasoning": {},
-	"/model": {}, "/new": {}, "/resume": {}, "/hotkeys": {}, "/keys": {},
-	"/toggle": {}, "/collapse": {}, "/expand": {}, "/queue": {}, "/queues": {},
-	"/task": {}, "/tasks": {}, "/stop_task": {}, "/task_kill": {}, "/taskkill": {},
-	"/kill": {}, "/stop": {}, "/task_stop": {}, "/taskstop": {},
-	"/get_task_status": {}, "/task_status": {}, "/taskstatus": {},
-	"/task_view": {}, "/taskview": {}, "/status": {}, "/ps": {},
-	"/task_list": {}, "/tasklist": {}, "/task_clear": {}, "/taskclear": {},
-	"/help": {}, "/h": {}, "/commands": {}, "/?": {},
-	"/config": {}, "/set": {}, "/theme": {}, "/themes": {},
-	"/provider": {}, "/providers": {}, "/p": {},
-	"/skills": {}, "/skill": {}, "/rewind": {}, "/clear": {}, "/clean": {}, "/reset": {},
-	"/stats": {}, "/tokens": {}, "/token": {}, "/usage": {},
-	"/session": {}, "/sessions": {}, "/compress": {}, "/compact": {},
-	"/context": {}, "/ctx": {}, "/debug": {}, "/crypt": {}, "/mcp": {}, "/mcps": {},
-	"/agent": {}, "/agents": {}, "/reload": {}, "/plugins": {}, "/plugin": {},
-	"/tools": {}, "/tool": {}, "/extensions": {}, "/extension": {},
+	return lower == "help" || lower == "?" || slash.Builtin(lower) == "/help" || strings.HasPrefix(lower, "/help ")
 }
 
 // IsBuiltinSlashCommand reports whether trimmed is a single-line invocation of
@@ -64,12 +35,7 @@ func IsBuiltinSlashCommand(trimmed string) bool {
 	if trimmed == "" || !strings.HasPrefix(trimmed, "/") || strings.ContainsAny(trimmed, "\r\n") {
 		return false
 	}
-	parts := strings.Fields(trimmed)
-	if len(parts) == 0 {
-		return false
-	}
-	_, ok := builtinSlashCommandNames[parts[0]]
-	return ok
+	return slash.Builtin(strings.Fields(trimmed)[0]) != ""
 }
 
 func runWithCommandSpinner(a *agent.Agent, fallbackTheme style.UITheme, label string, fn func()) {
@@ -141,7 +107,7 @@ func syncCommandStatus(
 	ui.GetUI().StateMu.Unlock()
 
 	live := a.LiveSettings()
-	ui.UpdateStatus(live.Model, pTok, cTok, latestTurnTokens, statusLimit, false, 0, getActiveTasks(a), live.ShowTokens, estimated)
+	ui.UpdateStatus(live.Model, pTok, cTok, latestTurnTokens, statusLimit, false, 0, ui.GetActiveTasks(a), live.ShowTokens, estimated)
 	if refreshConsole {
 		ui.RefreshConsoleAfterTurn(os.Stderr, a, kiReader)
 	}
@@ -157,28 +123,24 @@ func HandleSlashCommand(
 	w io.Writer,
 	currentSessionID *string,
 	rlHistory interceptor.PromptHistory,
-	mam *swarm.MultiAgentManager,
 	kiReader *interceptor.KeyInterceptorReader,
 ) (bool, bool) {
 	trimmed := strings.TrimSpace(line)
-	isHelp := IsHelpCommand(trimmed)
-	if !strings.HasPrefix(trimmed, "/") && !isHelp {
-		return false, false
+	if !strings.HasPrefix(trimmed, "/") {
+		if !IsHelpCommand(trimmed) {
+			return false, false
+		}
+		trimmed = "/help"
 	}
-	if isHelp {
-		render.RenderHelp(w, *theme)
-		return true, false
-	}
-
-	parts := strings.Fields(line)
-	cmdName := parts[0]
+	parts := strings.Fields(trimmed)
+	cmdName := slash.Builtin(strings.ToLower(parts[0]))
 
 	calcHistoryTokens := func() (int, int, bool) {
 		var msgs []db.Message
 		if messages != nil {
 			msgs = *messages
 		}
-		return interceptor.CalculateActiveTokenUsage(a, msgs, allowedTools, mam)
+		return interceptor.CalculateActiveTokenUsage(a, msgs, allowedTools)
 	}
 
 	switch cmdName {
@@ -195,7 +157,7 @@ func HandleSlashCommand(
 		handleChangesCommand(commandContext(a, kiReader), a, len(parts) > 1 && parts[1] == "diff", w, *theme)
 		return true, false
 	case "/attach":
-		handleAttachCommand(a, line, *theme, w, kiReader)
+		handleAttachCommand(a, trimmed[len(parts[0]):], *theme, w, kiReader)
 		return true, false
 
 	case "/find", "/latest":
@@ -237,49 +199,37 @@ func HandleSlashCommand(
 			fmt.Fprintln(w, err)
 		}
 		return true, false
-	case "/exit", "/quit":
+	case "/exit":
 		if a != nil {
 			a.KillAllTasks()
 		}
 		return true, true
-	case "/nostop", "/loop":
+	case "/nostop":
 		handleNostopCommand(a, parts, theme, w, kiReader)
 		return true, false
-	case "/guided", "/guide":
+	case "/guided":
 		handleGuidedCommand(a, parts, theme, w, kiReader)
 		return true, false
 	case "/plan":
 		handleGuidedCommand(a, []string{"/guided", "plan"}, theme, w, kiReader)
 		return true, false
-	case "/rollback":
-		handleRollbackCommand(a, theme, w)
-		return true, false
 	case "/undo":
 		handleUndoCommand(a, messages, currentSessionID, theme, w, kiReader)
-		return true, false
-	case "/tree":
-		handleTreeCommand(a, parts, currentSessionID, theme, w)
 		return true, false
 	case "/branch":
 		handleBranchCommand(a, parts, messages, currentSessionID, theme, w, kiReader)
 		return true, false
-	case "/fork", "/clone":
+	case "/fork":
 		handleForkCommand(a, parts, messages, currentSessionID, theme, w)
 		return true, false
-	case "/rename", "/name":
+	case "/rename":
 		if len(parts) < 2 {
 			fmt.Fprintln(w, "usage: /rename <new_name>")
 			return true, false
 		}
 		handleSessionCommand(a, append([]string{"/session", "rename"}, parts[1:]...), messages, currentSessionID, theme, w, kiReader, calcHistoryTokens)
 		return true, false
-	case "/copy", "/clip":
-		handleCopyCommand(parts, messages, w)
-		return true, false
-	case "/export":
-		handleExportCommand(a, parts, messages, currentSessionID, w)
-		return true, false
-	case "/thinking", "/reasoning":
+	case "/thinking":
 		handleThinkingCommand(a, parts, w)
 		return true, false
 	case "/model":
@@ -291,7 +241,7 @@ func HandleSlashCommand(
 	case "/resume":
 		handleSessionCommand(a, append([]string{"/session", "load"}, parts[1:]...), messages, currentSessionID, theme, w, kiReader, calcHistoryTokens)
 		return true, false
-	case "/hotkeys", "/keys":
+	case "/hotkeys":
 		render.RenderHotkeys(w, *theme)
 		return true, false
 	case "/toggle", "/collapse", "/expand":
@@ -316,7 +266,7 @@ func HandleSlashCommand(
 			ui.RedrawScreen(w, a, kiReader)
 		}
 		return true, false
-	case "/queue", "/queues":
+	case "/queue":
 		if kiReader == nil {
 			fmt.Fprintln(w, "queue is not available.")
 			return true, false
@@ -380,60 +330,47 @@ func HandleSlashCommand(
 			fmt.Fprintf(w, "  %d. %s\n", i+1, p.Text)
 		}
 		return true, false
-	case "/task", "/tasks":
-		if cmdName == "/tasks" && len(parts) == 1 {
-			handleTaskCommand(a, []string{"/task", "list"}, theme, w, kiReader)
-		} else {
-			handleTaskCommand(a, parts, theme, w, kiReader)
+	case "/task":
+		handleTaskCommand(a, parts, theme, w, kiReader)
+		return true, false
+	case "/kill", "/status", "/ps", "/task_list", "/task_clear":
+		sub := strings.TrimPrefix(cmdName[1:], "task_")
+		if cmdName == "/ps" {
+			sub = "list"
+			if len(parts) > 1 {
+				sub = "status"
+			}
 		}
+		handleTaskCommand(a, append([]string{"/task", sub}, parts[1:]...), theme, w, kiReader)
 		return true, false
-	case "/stop_task", "/task_kill", "/taskkill", "/kill", "/stop", "/task_stop", "/taskstop":
-		handleTaskCommand(a, append([]string{"/task", "kill"}, parts[1:]...), theme, w, kiReader)
-		return true, false
-	case "/get_task_status", "/task_status", "/taskstatus", "/task_view", "/taskview", "/status":
-		handleTaskCommand(a, append([]string{"/task", "status"}, parts[1:]...), theme, w, kiReader)
-		return true, false
-	case "/ps":
-		if len(parts) > 1 {
-			handleTaskCommand(a, append([]string{"/task", "status"}, parts[1:]...), theme, w, kiReader)
-		} else {
-			handleTaskCommand(a, []string{"/task", "list"}, theme, w, kiReader)
-		}
-		return true, false
-	case "/task_list", "/tasklist":
-		handleTaskCommand(a, []string{"/task", "list"}, theme, w, kiReader)
-		return true, false
-	case "/task_clear", "/taskclear":
-		handleTaskCommand(a, []string{"/task", "clear"}, theme, w, kiReader)
-		return true, false
-	case "/help", "/h", "/commands", "?", "/?", "help":
+	case "/help":
 		render.RenderHelp(w, *theme)
 		return true, false
 	case "/config", "/set":
 		handleConfigCommand(a, cmdName, parts, messages, theme, w, kiReader, calcHistoryTokens)
 		return true, false
-	case "/theme", "/themes":
+	case "/theme":
 		handleThemeCommand(a, parts, messages, theme, w, kiReader, calcHistoryTokens)
 		return true, false
-	case "/provider", "/providers", "/p":
+	case "/provider":
 		ui.HandleProviderCommand(a, parts, messages, *theme, w, kiReader)
 		return true, false
-	case "/skills", "/skill":
+	case "/skills":
 		handleSkillsCommand(a, parts, messages, currentSessionID, theme, w, kiReader, calcHistoryTokens)
 		return true, false
-	case "/rewind", "/clear", "/clean", "/reset":
+	case "/clear":
 		handleClearCommand(a, messages, currentSessionID, rlHistory, kiReader, w)
 		return true, false
-	case "/stats", "/tokens", "/token", "/usage":
+	case "/tokens":
 		handleStatsCommand(a, messages, theme, w)
 		return true, false
-	case "/session", "/sessions":
+	case "/session":
 		handleSessionCommand(a, parts, messages, currentSessionID, theme, w, kiReader, calcHistoryTokens)
 		return true, false
-	case "/compress", "/compact":
+	case "/compact":
 		handleCompressCommand(a, parts, messages, currentSessionID, theme, w, kiReader, calcHistoryTokens)
 		return true, false
-	case "/context", "/ctx":
+	case "/context":
 		handleContextCommand(a, parts, messages, theme, w, kiReader, calcHistoryTokens)
 		return true, false
 	case "/debug":
@@ -442,28 +379,23 @@ func HandleSlashCommand(
 	case "/crypt":
 		handleCryptCommand(a, parts, w)
 		return true, false
-	case "/mcp", "/mcps":
+	case "/mcp":
 		ui.HandleMCPCommand(a, parts, messages, *theme, w, kiReader)
-		return true, false
-	case "/agent", "/agents":
-		handleAgentCommand(a, line, parts, mam, theme, w, kiReader)
 		return true, false
 	case "/reload":
 		handleReloadCommand(a, theme, w, kiReader)
 		return true, false
-	case "/plugins", "/plugin":
+	case "/plugins":
 		handlePluginsCommand(a, theme, w)
 		return true, false
-	case "/tools", "/tool":
+	case "/tools":
 		handleToolsCommand(a, parts, messages, theme, w, kiReader, calcHistoryTokens)
 		return true, false
-	case "/extensions", "/extension":
+	case "/extensions":
 		handleExtensionsCommand(a, theme, w)
 		return true, false
 	default:
-		if HandlePromptTemplate(a, cmdName, strings.TrimSpace(strings.TrimPrefix(trimmed, cmdName)), messages, w) {
-			return true, false
-		}
+		cmdName = parts[0]
 		args, err := domaintool.SplitCommandArgs(strings.TrimSpace(strings.TrimPrefix(trimmed, cmdName)))
 		if err != nil {
 			fmt.Fprintln(w, err)
@@ -479,8 +411,4 @@ func HandleSlashCommand(
 		fmt.Fprintf(w, "unknown slash command: %s. type /help or ? for commands list.\n", cmdName)
 		return true, false
 	}
-}
-
-func getActiveTasks(a *agent.Agent) int {
-	return ui.GetActiveTasks(a)
 }

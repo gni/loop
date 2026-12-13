@@ -268,7 +268,7 @@ func inferHeredocLanguage(before, after, delimiter string) string {
 	redirectTarget := ""
 	expectRedirect := false
 	skipNextArg := false
-	for i := 0; i < len(seg); i++ {
+	for i := range seg {
 		w := seg[i]
 		if w == ">" {
 			expectRedirect = true

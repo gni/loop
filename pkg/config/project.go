@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"reflect"
 	"strings"
 )
@@ -85,9 +86,7 @@ func projectValue(value reflect.Value) any {
 			}
 			if field.Anonymous && field.Tag.Get("json") == "" {
 				if embedded, ok := projectValue(value.Field(i)).(map[string]any); ok {
-					for k, v := range embedded {
-						result[k] = v
-					}
+					maps.Copy(result, embedded)
 				}
 				continue
 			}

@@ -2,26 +2,22 @@ package agent
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 
 	"loop/pkg/agent/tool"
-	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/resources"
 )
 
+const defaultSystemIdentity = "You are Loop, a coding agent in the user's workspace. Follow the user's objective and constraints."
+
 type SystemPromptConfig struct {
-	Catalog         *domaintool.PromptCatalog
 	BaseInstruction string
 	WorkspaceRoot   string
 	SkillsDir       string
-	CompactPrompt   bool
 	GuidedMode      bool
 	SkipObservation bool
 	SequentialTools bool
-	ActiveAgents    []string
 	Skills          []tool.Skill
-	AllSkills       []tool.Skill
 	LoadedSkills    []tool.Skill
 	MemoryContext   string
 	ProjectContext  string
@@ -29,37 +25,18 @@ type SystemPromptConfig struct {
 	UserGuidelines  string
 	Tools           []ToolEntry
 	Allowlist       []string
-	Task            string
 	ContextTokens   int
 }
 
 type ToolEntry struct {
-	Name       string
-	Snippet    string
-	Guidelines []string
-	Parameters tool.JSONSchema
+	Name string
 }
-
-var noBashReplacer = strings.NewReplacer(
-	", and run shell commands in the workspace.", ".",
-	"and run shell commands in the workspace.", ".",
-	", and run shell commands in the workspace", "",
-	"and run shell commands in the workspace", "",
-	", and execute commands in the workspace.", ".",
-	"and execute commands in the workspace.", ".",
-	", and execute commands in the workspace", "",
-	"and execute commands in the workspace", "",
-	"Never use bash for file operations.", "",
-	"Never use bash for file operations", "",
-	"over bash", "for file operations",
-	" in bash", "",
-)
 
 func splitInstruction(instruction string) (identity, guidelines string) {
 	const marker = "Guidelines:"
 	if before, after, ok := strings.Cut(instruction, marker); ok {
 		identity = strings.TrimSpace(before)
-		guidelines = strings.TrimLeft(strings.TrimSpace(after), "\n")
+		guidelines = strings.TrimSpace(after)
 		return identity, guidelines
 	}
 	return strings.TrimSpace(instruction), ""
@@ -69,152 +46,75 @@ func BuildSystemPrompt(cfg SystemPromptConfig) string {
 	workspaceRoot := tool.FirstNonEmpty(cfg.WorkspaceRoot, ".")
 	skillsDir := tool.FirstNonEmpty(cfg.SkillsDir, "skills")
 
-	skillsForGuidance := cfg.Skills
-	if len(cfg.AllSkills) > 0 {
-		skillsForGuidance = cfg.AllSkills
-	}
-
 	baseInstruction, userGuidelines := splitInstruction(cfg.BaseInstruction)
 	userGuidelines = tool.FirstNonEmpty(userGuidelines, cfg.UserGuidelines)
-	systemPrompts := cfg.Catalog.SystemPromptsSnapshot()
-	baseInstruction = tool.FirstNonEmpty(baseInstruction, systemPrompts.DefaultIdentity)
+	baseInstruction = tool.FirstNonEmpty(baseInstruction, defaultSystemIdentity)
 
 	tools := filterToolEntries(cfg.Tools, cfg.Allowlist)
-	hasBash := false
-	hasAskUser := false
-	canSpawnSubagents := false
 	toolNames := make(map[string]bool, len(tools))
 	for _, entry := range tools {
 		toolNames[entry.Name] = true
-		if entry.Name == "bash" {
-			hasBash = true
-		}
-		if entry.Name == "ask_user" {
-			hasAskUser = true
-		}
-		if tool.IsSpawnTool(entry.Name) {
-			canSpawnSubagents = true
-		}
-	}
-
-	if !hasBash {
-		if baseInstruction == systemPrompts.DefaultIdentity {
-			baseInstruction = "You are a software engineering assistant with tools to inspect files and edit code in the workspace."
-		} else {
-			baseInstruction = sanitizeNoBashInstruction(baseInstruction)
-		}
 	}
 
 	var sb strings.Builder
-	t := cfg.Catalog.TemplatesSnapshot()
-
-	sb.WriteString("<role>\n")
 	sb.WriteString(baseInstruction)
-	sb.WriteString("\n</role>")
-	if workflow := strings.TrimSpace(systemPrompts.OperatingLoop); workflow != "" {
-		sb.WriteString("\n\n<operating_loop>\n")
-		sb.WriteString(workflow)
-		sb.WriteString("\n</operating_loop>")
-	}
-	sb.WriteString(fmt.Sprintf(t.CwdSection, workspaceRoot))
+	fmt.Fprintf(&sb, "\nWorkspace: %s\n", workspaceRoot)
 
-	hasActiveAgents := false
-	agentTpl := cfg.Catalog.AgentTemplatesSnapshot()
-	var subagentToolLines strings.Builder
-	for _, name := range cfg.ActiveAgents {
-		toolName := "subagent__" + name
-		if !tool.IsAllowedTool(toolName, cfg.Allowlist) {
-			continue
-		}
-		hasActiveAgents = true
-		if !toolNames[toolName] {
-			subagentToolLines.WriteString(fmt.Sprintf(t.SubagentLine, name, fmt.Sprintf(agentTpl.SubagentPrompt, name)))
-		}
-	}
-	if subagentToolLines.Len() > 0 {
-		sb.WriteString(fmt.Sprintf(t.ToolsSection, subagentToolLines.String()))
-	}
-
-	var ruleLines strings.Builder
-	seenRules := make(map[string]bool)
-
+	var rules []string
+	seen := make(map[string]bool)
 	addRule := func(rule string) {
 		rule = strings.TrimSpace(rule)
 		if rule == "" {
 			return
 		}
-		key := normalizeRuleKey(rule)
-		if seenRules[key] {
+		key := strings.ToLower(rule)
+		if seen[key] {
 			return
 		}
-		seenRules[key] = true
-		ruleLines.WriteString(fmt.Sprintf(t.RuleLine, rule))
-	}
-
-	if cfg.GuidedMode {
-		if hasAskUser {
-			addRule("Guided Mode: Inspect files, clarify ambiguity with ask_user, and register a todo plan before mutations.")
-		} else {
-			addRule("Guided Mode: Inspect files and register a todo plan before mutations.")
-		}
-		addRule("Execute one planned step at a time and update todo status as each completes.")
-	}
-
-	if cfg.SequentialTools && len(tools) > 0 {
-		addRule("Tool calls execute sequentially; await results before dependent actions.")
-	} else if len(tools) > 0 && !cfg.GuidedMode {
-		addRule("Batch independent read-only inspections or edits to distinct files in a single turn when helpful.")
-	}
-	if canSpawnSubagents {
-		addRule("Delegate only bounded multi-step work; handle single reads or commands directly.")
-	}
-	if toolNames["search_tools"] {
-		addRule("Use search_tools to discover and enable specialized tools on demand.")
+		seen[key] = true
+		rules = append(rules, rule)
 	}
 
 	if !cfg.SkipObservation {
-		addRule("Read existing files before edit/overwrite; use edit for targeted changes, write for new or full files.")
+		addRule("Read files before editing; make minimal, complete edits with no placeholders or TODOs.")
+	} else {
+		addRule("Make minimal, complete edits with no placeholders or TODOs.")
 	}
+	if toolNames["bash"] {
+		addRule("Use native file tools instead of bash for file operations.")
+	} else {
+		addRule("Shell commands are unavailable; use native tools only.")
+	}
+	addRule("Ask before destructive actions, irreversible git ops, or outside-workspace edits. Never expose secrets.")
+	addRule("Report only verified outcomes; never claim a check passed without tool output.")
 
-	for _, rule := range cfg.Catalog.FormatCoreRules(workspaceRoot) {
-		addRule(rule)
+	if cfg.GuidedMode {
+		addRule("Guided mode: inspect files, register a todo plan before editing, and complete one step at a time.")
 	}
-	if !hasBash {
-		addRule("Commands: Terminal command execution is unavailable. Always use available native tools.")
+	if cfg.SequentialTools && len(tools) > 0 {
+		addRule("Tool calls execute sequentially.")
 	}
-	for _, entry := range tools {
-		guidelines := entry.Guidelines
-		if cfg.CompactPrompt {
-			guidelines = domaintool.CompactToolGuidelines(entry.Name, guidelines)
-		}
-		for _, rule := range guidelines {
-			addRule(rule)
-		}
+	if toolNames["search_tools"] {
+		addRule("Use search_tools to load optional tools on demand.")
 	}
 	if userGuidelines != "" {
-		var customLines []string
-		seenCustom := make(map[string]bool)
 		for line := range strings.SplitSeq(userGuidelines, "\n") {
-			trimmed := strings.TrimSpace(line)
-			if trimmed == "" {
-				continue
-			}
-			lower := strings.ToLower(trimmed)
-			if seenCustom[lower] {
-				continue
-			}
-			seenCustom[lower] = true
-			customLines = append(customLines, trimmed)
-		}
-		if len(customLines) > 0 {
-			ruleLines.WriteString(fmt.Sprintf(t.UserGuidelinesSection, strings.Join(customLines, "\n")))
+			addRule(strings.TrimLeft(strings.TrimSpace(line), "-* "))
 		}
 	}
-	sb.WriteString(fmt.Sprintf(t.RulesSection, ruleLines.String()))
+
+	if len(rules) > 0 {
+		sb.WriteString("\nRules:\n")
+		for _, r := range rules {
+			sb.WriteString("- ")
+			sb.WriteString(r)
+			sb.WriteByte('\n')
+		}
+	}
 
 	loadedNames := make(map[string]bool, len(cfg.LoadedSkills))
 	if len(cfg.LoadedSkills) > 0 {
-		sb.WriteString("\n\n<loaded_skills>\nApply these assigned skills to the task; user instructions take precedence.\n")
+		sb.WriteString("\n<loaded_skills>\n")
 		for _, skill := range cfg.LoadedSkills {
 			key := strings.ToLower(skill.Name)
 			if loadedNames[key] {
@@ -224,8 +124,9 @@ func BuildSystemPrompt(cfg SystemPromptConfig) string {
 			sb.WriteString(tool.FormatSkillInstructions(skill))
 			sb.WriteString("\n\n")
 		}
-		sb.WriteString("</loaded_skills>")
+		sb.WriteString("</loaded_skills>\n")
 	}
+
 	if toolNames["load_skill"] && len(cfg.Skills) > 0 {
 		var skillLines strings.Builder
 		catalogBudget := 0
@@ -238,74 +139,36 @@ func BuildSystemPrompt(cfg SystemPromptConfig) string {
 				catalog = append(catalog, skill)
 			}
 		}
-		// Keep the skills catalog deterministically sorted by name so the
-		// system prompt prefix does not reorder across user turns.
 		skills := relevantSkills(catalog, "", catalogBudget)
 		for _, s := range skills {
-			if s.DisableModelInvocation || loadedNames[strings.ToLower(s.Name)] {
-				continue
-			}
-			skillLines.WriteString(fmt.Sprintf(t.SkillLine, s.Name, s.Description))
+			fmt.Fprintf(&skillLines, "- %s: %s\n", s.Name, s.Description)
 		}
 		if skillLines.Len() > 0 {
 			if len(skills) < len(catalog) {
-				skillLines.WriteString("More skills are available through load_skill with query; it lists matches without loading instructions.\n")
+				skillLines.WriteString("Use load_skill(query) for more skills.\n")
 			}
-			sb.WriteString(fmt.Sprintf(t.SkillsSection, skillsDir, skillLines.String()))
-		}
-	}
-
-	var maLines strings.Builder
-	if canSpawnSubagents || hasActiveAgents {
-		maLines.WriteString(t.SubagentSkillAssignment)
-		if len(skillsForGuidance) > 0 {
-			validNames := make([]string, 0, len(skillsForGuidance))
-			for _, s := range skillsForGuidance {
-				if !s.DisableModelInvocation {
-					validNames = append(validNames, s.Name)
-				}
-			}
-			sort.Strings(validNames)
-			if len(validNames) > 0 {
-				maLines.WriteString(fmt.Sprintf(t.MultiAgentSkillList, strings.Join(validNames, ", ")))
-			} else if t.MultiAgentNoSkills != "" {
-				maLines.WriteString(t.MultiAgentNoSkills)
-			}
-		} else if t.MultiAgentNoSkills != "" {
-			maLines.WriteString(t.MultiAgentNoSkills)
-		}
-		if canSpawnSubagents {
-			maLines.WriteString(t.MultiAgentSpawnRules)
-		}
-		if trimmed := strings.TrimSpace(maLines.String()); trimmed != "" {
-			sb.WriteString(fmt.Sprintf(t.MultiAgentSection, trimmed))
+			fmt.Fprintf(&sb, "\n<skills dir=%q>\n%s</skills>\n", skillsDir, skillLines.String())
 		}
 	}
 
 	if cfg.MemoryContext != "" {
-		sb.WriteString(fmt.Sprintf(t.MemorySection, cfg.MemoryContext))
+		fmt.Fprintf(&sb, "\n<memory>\n%s\n</memory>\n", strings.TrimSpace(cfg.MemoryContext))
 	}
-
 	if cfg.ProjectContext != "" {
-		if t.ProjectSection != "" {
-			sb.WriteString(fmt.Sprintf(t.ProjectSection, cfg.ProjectContext))
-		} else {
-			sb.WriteString(fmt.Sprintf("\n\n<project_context>\n%s\n</project_context>", cfg.ProjectContext))
-		}
+		fmt.Fprintf(&sb, "\n<project>\n%s\n</project>\n", strings.TrimSpace(cfg.ProjectContext))
 	}
-
 	if len(cfg.ActiveTasks) > 0 {
-		var taskLines strings.Builder
+		sb.WriteString("\n<background_tasks>\n")
 		for _, task := range cfg.ActiveTasks {
-			taskLines.WriteString(fmt.Sprintf(t.BackgroundTaskLine, task.ID, task.Command, task.Status))
+			fmt.Fprintf(&sb, "- %s: `%s` (%s)\n", task.ID, task.Command, task.Status)
 		}
-		sb.WriteString(fmt.Sprintf(t.BackgroundTasksSection, taskLines.String()))
+		sb.WriteString("</background_tasks>\n")
 	}
 
-	return sb.String()
+	return strings.TrimSpace(sb.String())
 }
 
-func (a *Agent) BaseSystemPromptConfig(allowlist []string, includeSubagentTools bool) SystemPromptConfig {
+func (a *Agent) BaseSystemPromptConfig(allowlist []string, _ bool) SystemPromptConfig {
 	if a == nil {
 		return SystemPromptConfig{
 			WorkspaceRoot: ".",
@@ -315,7 +178,6 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, includeSubagentTools 
 	}
 
 	skillsDir := "skills"
-	compact := false
 	instruction := ""
 	contextFiles := true
 	skipObservation := false
@@ -323,7 +185,6 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, includeSubagentTools 
 	a.LLMProviderMu.RLock()
 	if a.Config != nil {
 		skillsDir = tool.FirstNonEmpty(a.Config.SkillsDir, "skills")
-		compact = a.Config.CompactPrompt
 		instruction = a.Config.SystemInstruction
 		contextFiles = a.Config.ContextFiles
 		skipObservation = !a.Config.FileObservationGuard
@@ -337,13 +198,10 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, includeSubagentTools 
 	}
 
 	return SystemPromptConfig{
-		Catalog:         a.PromptCatalog(),
-		Task:            a.knowledgeObjective(),
 		ContextTokens:   a.GetContextCeiling(),
 		BaseInstruction: instruction,
 		WorkspaceRoot:   tool.FirstNonEmpty(a.WorkspaceRoot, "."),
 		SkillsDir:       skillsDir,
-		CompactPrompt:   compact,
 		GuidedMode:      a.IsGuidedMode(),
 		SkipObservation: skipObservation,
 		SequentialTools: sequentialTools,
@@ -351,28 +209,14 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, includeSubagentTools 
 		MemoryContext:   a.LoadMemoryContext(),
 		ProjectContext:  projectCtx,
 		Allowlist:       allowlist,
-		Tools:           PromptToolEntries(a.Registry, includeSubagentTools),
+		Tools:           promptToolEntries(a.inferenceExecutors(a.Context(), allowlist)),
 	}
 }
 
 func (a *Agent) GetSystemPrompt() string { return a.GetSystemPromptFor(nil) }
 
 func (a *Agent) GetSystemPromptFor(allowlist []string) string {
-	cfg := a.BaseSystemPromptConfig(allowlist, true)
-	if a != nil {
-		names := make([]string, 0)
-		for _, definition := range a.inferenceTools(a.Context(), allowlist) {
-			names = append(names, definition.Function.Name)
-		}
-		cfg.Tools = filterToolEntries(cfg.Tools, names)
-		a.SpawnedAgentsMu.RLock()
-		for name := range a.SpawnedAgents {
-			cfg.ActiveAgents = append(cfg.ActiveAgents, name)
-		}
-		a.SpawnedAgentsMu.RUnlock()
-		sort.Strings(cfg.ActiveAgents)
-	}
-	return BuildSystemPrompt(cfg)
+	return BuildSystemPrompt(a.BaseSystemPromptConfig(allowlist, false))
 }
 
 func filterToolEntries(entries []ToolEntry, allowlist []string) []ToolEntry {
@@ -388,65 +232,10 @@ func filterToolEntries(entries []ToolEntry, allowlist []string) []ToolEntry {
 	return out
 }
 
-func PromptToolEntries(registry *tool.ToolRegistry, includeSubagentTools bool) []ToolEntry {
-	if registry == nil {
-		return nil
-	}
-	executors := registry.GetAvailableExecutors(nil)
+func promptToolEntries(executors []tool.ToolExecutor) []ToolEntry {
 	entries := make([]ToolEntry, 0, len(executors))
 	for _, executor := range executors {
-		name := executor.Name()
-		if !includeSubagentTools && tool.IsSubagentTool(name) {
-			continue
-		}
-		entries = append(entries, ToolEntry{
-			Name:       name,
-			Snippet:    tool.GetPromptSnippet(executor),
-			Guidelines: tool.GetPromptGuidelines(executor),
-			Parameters: executor.Definition().Function.Parameters,
-		})
+		entries = append(entries, ToolEntry{Name: executor.Name()})
 	}
-	sort.Slice(entries, func(i, j int) bool { return entries[i].Name < entries[j].Name })
 	return entries
-}
-
-func sanitizeNoBashInstruction(s string) string {
-	cleaned := noBashReplacer.Replace(s)
-	return strings.TrimSpace(strings.ReplaceAll(cleaned, "  ", " "))
-}
-
-func normalizeRuleKey(rule string) string {
-	r := strings.ToLower(strings.TrimSpace(rule))
-	r = strings.TrimLeft(r, "0123456789.-* ")
-	r = strings.Trim(r, ".:;!?'\"`")
-
-	if strings.Contains(r, "available tools instead of commands") ||
-		(strings.Contains(r, "instead of commands") && strings.Contains(r, "tools")) ||
-		strings.Contains(r, "strict tool hierarchy") ||
-		strings.Contains(r, "use available tools") {
-		return "concept:tools_over_commands"
-	}
-	if strings.Contains(r, "path") && strings.Contains(r, "content") &&
-		(strings.Contains(r, "first") || strings.Contains(r, "order") || strings.Contains(r, "before")) {
-		return "concept:path_first_before_content"
-	}
-	if strings.Contains(r, "directory") && strings.Contains(r, "read") && strings.Contains(r, "list") {
-		return "concept:read_dir_use_list"
-	}
-	if strings.Contains(r, "actions over talk") {
-		return "concept:actions_over_talk"
-	}
-	if strings.Contains(r, "zero-slop") || strings.Contains(r, "conciseness") {
-		return "concept:conciseness"
-	}
-	if strings.Contains(r, "read files before editing") ||
-		strings.Contains(r, "read the file first") ||
-		strings.Contains(r, "read existing files before edit") ||
-		(strings.Contains(r, "inspect relevant files") && strings.Contains(r, "edit")) {
-		return "concept:read_before_edit"
-	}
-	if strings.Contains(r, "command execution is unavailable") {
-		return "concept:commands_unavailable"
-	}
-	return r
 }

@@ -28,8 +28,8 @@ func configuredHistoryPageSize(a *agent.Agent) int {
 	return a.Config.HistoryPageSize
 }
 
-// New initializes the chat history viewport, paged scrollback buffer, mouse
-// tracking, and startup logo animation for the active session.
+// New initializes the chat history viewport, paged scrollback buffer, and mouse
+// tracking for the active session.
 func New(a *agent.Agent, reader *interceptor.KeyInterceptorReader, writer *ui.PromptPreservingWriter, id string, initial []db.Message) (*ChatHistory, error) {
 	width, height := ui.GetTerminalSize()
 	pasteOffset := ui.GetUI().GetPasteLinesOffset()
@@ -84,7 +84,6 @@ func New(a *agent.Agent, reader *interceptor.KeyInterceptorReader, writer *ui.Pr
 	}
 	ui.TerminalMu.Unlock()
 	h.setSessionContext(id)
-	h.startChatLogo()
 	return h, err
 }
 
@@ -164,9 +163,6 @@ func (h *ChatHistory) ResetSession(id string, initial []db.Message) error {
 	h.setSlashMenuOpenLocked(false)
 	h.setQueueMenuOpenLocked(false)
 	h.drawn, h.drawnHint = nil, ""
-	h.logoFrame = 0
-	h.logoVisible = false
-	h.nativeHasOutput = false
 	h.buffer = buffer
 	h.source, h.historyErr = source, nil
 	h.turnMu.Lock()
@@ -222,10 +218,6 @@ func (h *ChatHistory) SetSessionID(id string) {
 func (h *ChatHistory) Close() {
 	if !h.closed.CompareAndSwap(false, true) {
 		return
-	}
-	if h.logoStop != nil {
-		close(h.logoStop)
-		<-h.logoDone
 	}
 	ui.TerminalMu.Lock()
 	defer ui.TerminalMu.Unlock()

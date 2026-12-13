@@ -59,7 +59,7 @@ func HighlightGrepBody(body string, theme style.UITheme) string {
 // whose file paths map to a recognized syntax language.
 func LooksLikeBashGrepOutput(body string) bool {
 	checked := 0
-	for _, raw := range strings.Split(body, "\n") {
+	for raw := range strings.SplitSeq(body, "\n") {
 		line := strings.TrimSuffix(raw, "\r")
 		if strings.TrimSpace(line) == "" {
 			continue
@@ -114,8 +114,8 @@ func HighlightBashGrepBody(body string, theme style.UITheme) string {
 		}
 		line := strings.TrimSuffix(raw, "\n")
 		cr := ""
-		if strings.HasSuffix(line, "\r") {
-			line = strings.TrimSuffix(line, "\r")
+		if before, ok := strings.CutSuffix(line, "\r"); ok {
+			line = before
 			cr = "\r"
 		}
 		nl := raw[len(line)+len(cr):]

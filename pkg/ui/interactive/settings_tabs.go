@@ -526,11 +526,12 @@ func renderCategorizedSettingsRows(
 	if len(items) == 0 {
 		rows = append(rows, muted.Render("  No matching settings"))
 	} else {
+		labelCol, leaderGap := settingLabelColumn(items, searching, max(1, availW-3))
 		start := min(max(0, selected-visible+1), max(0, len(items)-visible))
 		end := min(len(items), start+visible)
 		for i := start; i < end; i++ {
 			termRow := len(rows) + 1 // 1-based
-			line, valStartCol := formatCategorizedSettingRow(items[i], i == selected, searching, availW, theme)
+			line, valStartCol := formatCategorizedSettingRow(items[i], i == selected, searching, availW, labelCol, leaderGap, theme)
 			layout.rowHits = append(layout.rowHits, settingRowHit{
 				termRow:     termRow,
 				startCol:    1,
@@ -695,7 +696,42 @@ func renderCategoryTabBar(categories []SettingCategory, activeCat int, searching
 	return sb.String(), hits
 }
 
-func formatCategorizedSettingRow(item *SettingItem, selected, showCategory bool, width int, theme style.UITheme) (string, int) {
+// settingLabelColumn sizes the left label column from the longest setting name
+// in the current list so values sit neatly beside labels instead of stretching
+// across wide terminals.
+func settingLabelColumn(items []*SettingItem, showCategory bool, usable int) (labelCol, leaderGap int) {
+	maxLabel := 0
+	for _, it := range items {
+		if it == nil {
+			continue
+		}
+		w := style.CellWidth(MenuDisplayText(it.Name))
+		if showCategory && it.Category != "" {
+			w += style.CellWidth(" [" + it.Category + "]")
+		}
+		if w > maxLabel {
+			maxLabel = w
+		}
+	}
+	if maxLabel == 0 {
+		return 0, 0
+	}
+	minVal := min(24, max(12, usable/3))
+	leaderGap = 3
+	maxAllowed := usable - minVal - leaderGap - 2
+	if maxAllowed < 8 {
+		leaderGap = 1
+		maxAllowed = usable - minVal - leaderGap - 2
+	}
+	if maxAllowed < 8 {
+		leaderGap = 0
+		maxAllowed = max(6, usable-minVal-1)
+	}
+	labelCol = min(maxLabel, maxAllowed)
+	return labelCol, leaderGap
+}
+
+func formatCategorizedSettingRow(item *SettingItem, selected, showCategory bool, width, labelCol, leaderGap int, theme style.UITheme) (string, int) {
 	if item == nil {
 		return "", width
 	}
@@ -716,41 +752,40 @@ func formatCategorizedSettingRow(item *SettingItem, selected, showCategory bool,
 		catTagW = style.CellWidth(catTag)
 	}
 
-	valMax := min(max(14, width/3), 42)
-	valFormatted := FormatSettingValueControl(item, selected, valMax, theme)
-	valW := style.CellWidth(valFormatted)
-
-	// Target comfortable alignment: left name + dotted leader + right value control.
-	usable := max(1, width-2) // after 2-cell marker
-	nameMax := max(8, usable-valW-catTagW-4)
+	nameMax := max(4, labelCol-catTagW)
 	if style.CellWidth(label) > nameMax {
 		label = style.TruncateCells(label, nameMax)
 	}
 	labelW := style.CellWidth(label)
-	leaderLen := usable - labelW - catTagW - valW - 2
-	if valFormatted == "" {
-		leaderLen = 0
-	}
-	if leaderLen < 1 && valFormatted != "" {
-		leaderLen = 1
+	usedLabel := labelW + catTagW
+
+	sepCells := max(1, labelCol-usedLabel+1)
+	leaderLen := 0
+	if leaderGap > 0 {
+		leaderLen = max(1, (labelCol-usedLabel)+leaderGap)
+		sepCells = 1 + leaderLen + 1
 	}
 
+	// Prefix is 1 leading space + 2-cell marker = 3 cells.
+	valOffset := 3 + usedLabel + sepCells
+	valMax := min(max(4, width-valOffset), 60)
+	valFormatted := FormatSettingValueControl(item, selected, valMax, theme)
+
 	var sb strings.Builder
-	sb.WriteString(" ")
+	sb.WriteByte(' ')
 	sb.WriteString(marker)
 	sb.WriteString(nameStyle.Render(label))
 	if catTag != "" {
 		sb.WriteString(muted.Render(catTag))
 	}
-	valStartCol := 1 + 2 + labelW + catTagW + 1
+	valStartCol := valOffset + 1 // 1-based terminal column
 	if valFormatted != "" {
-		sb.WriteByte(' ')
-		if leaderLen > 1 {
+		if leaderLen > 0 {
+			sb.WriteByte(' ')
 			sb.WriteString(leaderStyle.Render(strings.Repeat("·", leaderLen)))
 			sb.WriteByte(' ')
-			valStartCol += 1 + leaderLen + 1
 		} else {
-			valStartCol += 1
+			sb.WriteString(strings.Repeat(" ", sepCells))
 		}
 		sb.WriteString(valFormatted)
 	}

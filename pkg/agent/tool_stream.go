@@ -318,7 +318,7 @@ func (s *toolStreamSequencer) presentLive(force bool) {
 		}
 		nextIsFilePreview := next != nil && (tool.NormalizeName(next.name) == "write" || tool.NormalizeName(next.name) == "edit")
 		readOnlyCanAdvance := s.previewReadOnlyMany && (isReadOnlyParallelPreviewTool(normName) || normName == "todo" || nextIsFilePreview)
-		if s.deferFollowing && normName != "write" && normName != "task_state" && (normName != "edit" || !editCanAdvance) && !readOnlyCanAdvance {
+		if s.deferFollowing && normName != "write" && (normName != "edit" || !editCanAdvance) && !readOnlyCanAdvance {
 			return
 		}
 		if next == nil || next.name == "" {
@@ -330,8 +330,8 @@ func (s *toolStreamSequencer) presentLive(force bool) {
 
 func isReadOnlyParallelPreviewTool(name string) bool {
 	switch tool.NormalizeName(name) {
-	case "read", "grep", "find_files", "list_directory", "search_symbols", "web_fetch",
-		"get_task_status", "list_subagents", "inspect_subagent", "search_tools",
+	case "read", "grep", "find_files", "list_directory",
+		"get_task_status", "search_tools",
 		"list_mcp_resources", "list_mcp_resource_templates":
 		return true
 	default:

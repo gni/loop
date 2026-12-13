@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/tool"
 	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/style"
@@ -101,9 +100,6 @@ func RenderToolsList(w io.Writer, a *agent.Agent, theme style.UITheme) {
 func classifyTool(name string) string {
 	if strings.HasPrefix(name, "mcp__") {
 		return "mcp"
-	}
-	if tool.IsSubagentTool(name) {
-		return "subagent"
 	}
 	if domaintool.IsBuiltinName(name) {
 		return "built-in"

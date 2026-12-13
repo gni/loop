@@ -78,7 +78,7 @@ func (e *TurnEngine) observeTaskTool(tc db.ToolCall, observed *evidence.Record, 
 	execCtx := executionContext(e, e.agent)
 	ctx := execCtx.Context()
 	plan := run.Plan(ctx, e.agent.GetTodos)
-	readOnly := e.agent.Registry.Policy(tc.Function.Name, tc.Function.Arguments).ReadOnly
+	readOnly := e.isBatchReadOnlyCall(tc)
 	run.ObserveTool(ctx, tc, observed, failed, readOnly, plan)
 	if observed != nil && observed.Changed != nil && *observed.Changed {
 		run.SuggestVerification(ctx, resources.VerificationChecks(e.agent.GetWorkspaceRoot()))
