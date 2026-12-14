@@ -8,7 +8,6 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
-	"unicode/utf8"
 
 	"github.com/alecthomas/chroma/v3"
 	"github.com/alecthomas/chroma/v3/formatters"
@@ -22,7 +21,8 @@ const (
 	highlightCacheMaxEntries   = 256
 	highlightCacheMaxBytes     = 16 << 20 // 16 MiB total cached highlighted output
 	highlightCacheMaxItemBytes = 2 << 20  // skip caching single outputs > 2 MiB
-	analyseSampleMaxBytes      = 4096
+	maxHighlightBytes          = 24 << 10 // avoid synchronous Chroma stalls on huge reads
+	maxHighlightLines          = 400
 )
 
 type highlightCacheKey struct {
@@ -111,14 +111,16 @@ func cachedFormatterByName(name string) chroma.Formatter {
 func cachedLexerByName(lang string) chroma.Lexer {
 	key := strings.ToLower(strings.TrimSpace(lang))
 	switch key {
-	case "md":
+	case "md", "mdx":
 		key = "markdown"
 	case "yml":
 		key = "yaml"
-	case "js":
+	case "js", "mjs", "cjs":
 		key = "javascript"
-	case "ts":
+	case "ts", "mts", "cts":
 		key = "typescript"
+	case "astro", "svelte":
+		key = "html"
 	case "py":
 		key = "python"
 	case "sh":
@@ -155,50 +157,48 @@ func cachedChromaStyle(name string) *chroma.Style {
 }
 
 // ResolveSyntaxLanguage selects the Chroma lexer used by both live tool previews
-// and completed tool output. The filename takes precedence over content guesses.
-func ResolveSyntaxLanguage(name, source string) string {
+// and completed tool output using filename/extension lookup only (no slow
+// full-registry content scanning).
+func ResolveSyntaxLanguage(name, _ string) string {
 	name = strings.TrimSpace(name)
-	if name != "" && !strings.EqualFold(name, "plaintext") {
-		base := filepath.Base(name)
-		cacheKey := strings.ToLower(base)
-		if ext := filepath.Ext(base); ext != "" && !strings.EqualFold(base, "makefile") && !strings.EqualFold(base, "dockerfile") {
-			cacheKey = "ext:" + strings.ToLower(ext)
+	if name == "" || strings.EqualFold(name, "plaintext") {
+		return "plaintext"
+	}
+	base := filepath.Base(name)
+	ext := strings.ToLower(filepath.Ext(base))
+	switch ext {
+	case ".astro", ".svelte":
+		return "html"
+	case ".mdx":
+		return "markdown"
+	case ".mjs", ".cjs":
+		return "javascript"
+	case ".mts", ".cts":
+		return "typescript"
+	}
+	cacheKey := strings.ToLower(base)
+	if ext != "" && !strings.EqualFold(base, "makefile") && !strings.EqualFold(base, "dockerfile") {
+		cacheKey = "ext:" + ext
+	}
+	if v, ok := lexerNameCache.Load(cacheKey); ok {
+		if resolved := v.(string); resolved != "" {
+			return resolved
 		}
-		if v, ok := lexerNameCache.Load(cacheKey); ok {
-			if resolved := v.(string); resolved != "" {
-				return resolved
-			}
-		} else {
-			resolved := ""
-			if lexer := lexers.Match(base); lexer != nil && lexer != lexers.Fallback {
-				resolved = lexer.Config().Name
-			} else if lexer := lexers.Get(name); lexer != nil && lexer != lexers.Fallback {
-				resolved = lexer.Config().Name
-			} else if filepath.Ext(base) == "" {
-				if lexer := lexers.Match("file." + strings.TrimPrefix(base, ".")); lexer != nil && lexer != lexers.Fallback {
-					resolved = lexer.Config().Name
-				}
-			}
-			lexerNameCache.Store(cacheKey, resolved)
-			if resolved != "" {
-				return resolved
-			}
+		return "plaintext"
+	}
+	resolved := ""
+	if lexer := lexers.Match(base); lexer != nil && lexer != lexers.Fallback {
+		resolved = lexer.Config().Name
+	} else if lexer := lexers.Get(name); lexer != nil && lexer != lexers.Fallback {
+		resolved = lexer.Config().Name
+	} else if ext == "" {
+		if lexer := lexers.Match("file." + strings.TrimPrefix(base, ".")); lexer != nil && lexer != lexers.Fallback {
+			resolved = lexer.Config().Name
 		}
 	}
-	// Source-only detection is a fallback for filenames unknown to Chroma.
-	// Small fragments are often ambiguous, especially during streaming.
-	if len(source) >= 80 {
-		sample := source
-		if len(sample) > analyseSampleMaxBytes {
-			cut := analyseSampleMaxBytes
-			for cut > 0 && !utf8.RuneStart(sample[cut]) {
-				cut--
-			}
-			sample = sample[:cut]
-		}
-		if lexer := lexers.Analyse(sample); lexer != nil && lexer != lexers.Fallback {
-			return lexer.Config().Name
-		}
+	lexerNameCache.Store(cacheKey, resolved)
+	if resolved != "" {
+		return resolved
 	}
 	return "plaintext"
 }
@@ -206,6 +206,14 @@ func ResolveSyntaxLanguage(name, source string) string {
 // Highlight renders syntax-highlighted text using memoized Chroma lexers and
 // styles instead of scanning the global lexer registry on every call.
 func Highlight(w io.Writer, source, lang, chromaStyle string) error {
+	if source == "" || style.IsSyntaxDisabled(chromaStyle) || lang == "" || strings.EqualFold(lang, "plaintext") {
+		_, err := io.WriteString(w, source)
+		return err
+	}
+	if len(source) > maxHighlightBytes || strings.Count(source, "\n") > maxHighlightLines {
+		_, err := io.WriteString(w, source)
+		return err
+	}
 	formatterName := style.ChromaFormatterName()
 	if formatterName == "" {
 		_, err := io.WriteString(w, source)
@@ -275,6 +283,10 @@ func Highlight(w io.Writer, source, lang, chromaStyle string) error {
 func HighlightWithoutTrailingNewline(w io.Writer, source, lang, chromaStyle string) error {
 	if strings.Contains(source, "\x1b") {
 		source = style.StripAnsi(source)
+	}
+	if source == "" || style.IsSyntaxDisabled(chromaStyle) || lang == "" || strings.EqualFold(lang, "plaintext") {
+		_, err := io.WriteString(w, source)
+		return err
 	}
 	var buf bytes.Buffer
 	if err := Highlight(&buf, source, lang, chromaStyle); err != nil {

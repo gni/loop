@@ -3,7 +3,6 @@ package search
 import (
 	"bufio"
 	"bytes"
-	"fmt"
 	"io/fs"
 	"path/filepath"
 	"strings"
@@ -38,15 +37,6 @@ func ShouldSkipWalkEntry(path string, d fs.DirEntry, workspaceRoot string, gitIg
 		return true, nil
 	}
 	return false, nil
-}
-
-// validateSearchPath also checks explicitly supplied roots and files. A caller
-// must not bypass pruning by starting a search inside a dependency directory.
-func validateSearchPath(path, root string) error {
-	if ignore.HasComponent(path, root, false) {
-		return fmt.Errorf("cannot search dependency or generated directory: %s; inspect project source instead", RelSlashPath(root, path))
-	}
-	return nil
 }
 
 // IsIgnoredDirName checks if directory name belongs to common build, cache, or VCS
@@ -376,21 +366,48 @@ func (g *compiledGitIgnore) isIgnored(path string, isDir bool) bool {
 	return ignored
 }
 
-func (g *compiledGitIgnore) shouldSkipWalkEntry(path string, d fs.DirEntry) (bool, error) {
+// isNestedSkippedDir lists VCS and nested dependency directories that should
+// still be pruned when explicitly inspecting a dependency or generated folder.
+func isNestedSkippedDir(name string) bool {
+	switch strings.ToLower(name) {
+	case ".git", ".hg", ".svn", "node_modules", "__pycache__":
+		return true
+	}
+	return false
+}
+
+// isExplicitIgnoredRoot reports whether the caller intentionally targeted a
+// path inside an ignored or gitignored directory.
+func (g *compiledGitIgnore) isExplicitIgnoredRoot(searchRoot string, isDir bool) bool {
+	return HasIgnoredComponentIn(searchRoot, g.workspaceRoot) || g.isIgnored(searchRoot, isDir)
+}
+
+func (g *compiledGitIgnore) shouldHideEntry(searchRoot string, explicitIgnored bool, path string, isDir bool, name string) bool {
+	if isDir {
+		if explicitIgnored {
+			return isNestedSkippedDir(name)
+		}
+		return IsIgnoredDirName(name) || HasIgnoredComponentIn(path, searchRoot) || g.isIgnored(path, true)
+	}
+	if IsIgnoredFileName(name) {
+		return true
+	}
+	return !explicitIgnored && g.isIgnored(path, false)
+}
+
+func (g *compiledGitIgnore) shouldSkipWalkEntry(searchRoot string, explicitIgnored bool, path string, d fs.DirEntry) (bool, error) {
 	name := d.Name()
 	if d.IsDir() {
-		if filepath.Clean(path) == g.cleanRoot {
+		cleanPath := filepath.Clean(path)
+		if cleanPath == filepath.Clean(searchRoot) || cleanPath == g.cleanRoot {
 			return true, nil
 		}
-		if IsIgnoredDirName(name) || HasIgnoredComponentIn(path, g.workspaceRoot) || g.isIgnored(path, true) {
+		if g.shouldHideEntry(searchRoot, explicitIgnored, path, true, name) {
 			return true, filepath.SkipDir
 		}
 		return true, nil
 	}
-	if IsIgnoredFileName(name) || g.isIgnored(path, false) {
-		return true, nil
-	}
-	return false, nil
+	return g.shouldHideEntry(searchRoot, explicitIgnored, path, false, name), nil
 }
 
 // IsIgnoredByGit checks if path matches any gitignore patterns, respecting negation rules.

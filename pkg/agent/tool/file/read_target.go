@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 
-	"loop/pkg/domain/ignore"
 	"loop/pkg/domain/limits"
 	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/storage"
@@ -34,9 +33,6 @@ func resolveReadTarget(ctx domaintool.AgentContext, target string) (string, os.F
 		return "", nil, err
 	}
 	root := ctx.GetWorkspaceRoot()
-	if ignore.HasComponent(path, root, false) {
-		return path, nil, fmt.Errorf("cannot read: path '%s' is inside a dependency or ignored folder (venv, node_modules, etc.)", target)
-	}
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {

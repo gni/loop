@@ -2,6 +2,7 @@ package agent
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -123,14 +124,28 @@ func (c *mcpClient) startStdio() error {
 
 func (c *mcpClient) drainStdioStderr(stderr io.ReadCloser) {
 	defer stderr.Close()
-	scanner := bufio.NewScanner(stderr)
-	scanner.Buffer(make([]byte, 0, 16*1024), 1024*1024)
-	for scanner.Scan() {
-		mcpLog("[MCP Stderr %s] bytes=%d [content omitted]\n", c.name, len(scanner.Bytes()))
-	}
-	if err := scanner.Err(); err != nil {
-		mcpLog("stdio stderr scan stopped for '%s': %v; draining remaining output\n", c.name, err)
-		_, _ = io.Copy(io.Discard, stderr)
+	reader := bufio.NewReaderSize(stderr, 16*1024)
+	lineBytes := 0
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		lineBytes += len(chunk)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if lineBytes > 0 {
+			n := lineBytes
+			if len(chunk) > 0 && chunk[len(chunk)-1] == '\n' {
+				n--
+			}
+			mcpLog("[MCP Stderr %s] bytes=%d [content omitted]\n", c.name, n)
+			lineBytes = 0
+		}
+		if err != nil {
+			if !errors.Is(err, io.EOF) {
+				mcpLog("stdio stderr drain stopped for '%s': %v\n", c.name, err)
+			}
+			return
+		}
 	}
 }
 

@@ -50,10 +50,6 @@ func runFindFiles(ctx domaintool.AgentContext, args findArgs) (string, error) {
 		return "", err
 	}
 
-	if err := validateSearchPath(safePath, ctx.GetWorkspaceRoot()); err != nil {
-		return "", err
-	}
-
 	info, err := os.Stat(safePath)
 	if err != nil {
 		return "", fmt.Errorf("cannot access path '%s': %w", searchPath, err)
@@ -77,6 +73,7 @@ func runFindFiles(ctx domaintool.AgentContext, args findArgs) (string, error) {
 
 	workspaceRoot := ctx.GetWorkspaceRoot()
 	gitIgnore := compileGitIgnore(workspaceRoot, LoadGitIgnore(workspaceRoot))
+	explicitIgnored := gitIgnore.isExplicitIgnoredRoot(safePath, info.IsDir())
 	globMatcher := compileGlob(pattern)
 
 	var matchedPaths []string
@@ -115,7 +112,7 @@ func runFindFiles(ctx domaintool.AgentContext, args findArgs) (string, error) {
 			if path == safePath {
 				return nil
 			}
-			if skip, skipErr := gitIgnore.shouldSkipWalkEntry(path, d); skip {
+			if skip, skipErr := gitIgnore.shouldSkipWalkEntry(safePath, explicitIgnored, path, d); skip {
 				return skipErr
 			}
 

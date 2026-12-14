@@ -121,7 +121,9 @@ func buildAppearancePreview(cloned *config.Config) func(*strings.Builder) {
 
 		var codeBuf bytes.Buffer
 		sampleCode := `func main() { fmt.Println("Hello, loop!") }`
-		if formatter := style.ChromaFormatterName(); formatter != "" {
+		if style.IsSyntaxDisabled(synTheme) {
+			codeBuf.WriteString(style.NewStyle().Foreground(previewTheme.Text).Render(sampleCode))
+		} else if formatter := style.ChromaFormatterName(); formatter != "" {
 			_ = quick.Highlight(&codeBuf, sampleCode, "go", formatter, synTheme)
 		} else {
 			codeBuf.WriteString(sampleCode)

@@ -86,6 +86,9 @@ func highlightToolBody(body, toolName, argsJSON string, isJSON, bodyWasStreamed 
 			}
 		}
 	}
+	if style.IsSyntaxDisabled(theme.ChromaStyle) {
+		return body
+	}
 
 	lang = syntax.ResolveSyntaxLanguage(lang, body)
 	var codeBuf bytes.Buffer
@@ -283,7 +286,7 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 		if toolName == "grep" && !strings.Contains(body, "\x1b[") {
 			body = syntax.HighlightGrepBody(body, theme)
 		} else if isBashTool {
-			if bashSyntaxColor && !strings.Contains(body, "\x1b[") {
+			if bashSyntaxColor && !style.IsSyntaxDisabled(theme.ChromaStyle) && !strings.Contains(body, "\x1b[") {
 				cmdTarget := ExtractToolTarget(toolName, argsJSON)
 				if isJSON {
 					body = highlightToolBody(body, toolName, argsJSON, true, bodyWasStreamed, theme)
@@ -299,34 +302,38 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 	}
 
 	body = strings.TrimRight(body, "\r\n")
-	var lines []string
-	if body != "" {
-		lines = strings.Split(body, "\n")
-	}
-	if exitFooter == "[Command exit code: 0]" && len(lines) > 0 {
+	hasLines := body != ""
+	if exitFooter == "[Command exit code: 0]" && hasLines {
 		// Match live streaming: streamed bash output omits the redundant zero
 		// exit footer so final redraw and history replay do not shift layout.
 		// Keep the footer for silent commands (no stdout) and non-zero exits.
 		exitFooter = ""
 	}
 
-	bodyStyle := style.NewStyle().Foreground(theme.Text)
-	isDiffTool := IsEditLikeTool(toolName)
-	for _, line := range lines {
-		if isDiffTool {
-			if styled, ok := styleDiffOutputLine(line, theme); ok {
-				fmt.Fprintln(w, styled)
-				continue
+	if hasLines {
+		bodyStyle := style.NewStyle().Foreground(theme.Text)
+		isDiffTool := IsEditLikeTool(toolName)
+		var out strings.Builder
+		out.Grow(len(body) + 64)
+		for line := range strings.SplitSeq(body, "\n") {
+			if isDiffTool {
+				if styled, ok := styleDiffOutputLine(line, theme); ok {
+					out.WriteString(styled)
+					out.WriteByte('\n')
+					continue
+				}
 			}
+			if strings.Contains(line, "\x1b[") {
+				out.WriteString(line)
+			} else {
+				out.WriteString(bodyStyle.Render(line))
+			}
+			out.WriteByte('\n')
 		}
-		if strings.Contains(line, "\x1b[") {
-			fmt.Fprintln(w, line)
-		} else {
-			fmt.Fprintln(w, bodyStyle.Render(line))
-		}
+		_, _ = io.WriteString(w, out.String())
 	}
 	if exitFooter != "" {
-		if len(lines) > 0 {
+		if hasLines {
 			fmt.Fprintln(w)
 		}
 		fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Render(exitFooter))

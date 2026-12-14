@@ -16,6 +16,9 @@ var grepSourceLine = regexp.MustCompile(`^(.+?):([0-9]+)([:-]) (.*)$`)
 var bashGrepSourceLine = regexp.MustCompile(`^([^:\s][^:]*):([0-9]+)([:-])(.*)$`)
 
 func HighlightGrepBody(body string, theme style.UITheme) string {
+	if style.IsSyntaxDisabled(theme.ChromaStyle) || style.ChromaFormatterName() == "" || len(body) > maxHighlightBytes {
+		return body
+	}
 	var result strings.Builder
 	var previousPath, prefix, language string
 	previousLine := 0
@@ -99,7 +102,7 @@ func parseBashGrepLine(line string) (path string, lineNo int, codeStart int, ok 
 // HighlightBashGrepBody highlights grep/rg/git-grep output from bash commands,
 // styling file:line: prefixes separately from syntax-highlighted code content.
 func HighlightBashGrepBody(body string, theme style.UITheme) string {
-	if style.ChromaFormatterName() == "" {
+	if style.IsSyntaxDisabled(theme.ChromaStyle) || style.ChromaFormatterName() == "" || len(body) > maxHighlightBytes {
 		return body
 	}
 	var result strings.Builder

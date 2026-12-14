@@ -82,9 +82,6 @@ func runListDirectory(ctx domaintool.AgentContext, args listArgs) (string, error
 		return "", err
 	}
 
-	if err := validateSearchPath(safePath, ctx.GetWorkspaceRoot()); err != nil {
-		return "", err
-	}
 	if strings.ContainsAny(targetPath, "*?") {
 		displayPath := file.SanitizeErrorPathSnippet(targetPath, 120)
 		return "", fmt.Errorf("path '%s' contains glob wildcards. The 'list_directory' tool only accepts directory paths; use the 'find_files' tool instead to search files by glob pattern (e.g. find_files(pattern: '%s'))", displayPath, displayPath)
@@ -110,9 +107,6 @@ func listDirectoryTreeWithLimits(ctx context.Context, dirPath, workspaceRoot str
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if err := validateSearchPath(dirPath, workspaceRoot); err != nil {
-		return "", err
-	}
 	if maxDepth <= 0 {
 		maxDepth = 2
 	}
@@ -127,6 +121,7 @@ func listDirectoryTreeWithLimits(ctx context.Context, dirPath, workspaceRoot str
 	}
 
 	gitIgnore := compileGitIgnore(workspaceRoot, LoadGitIgnore(workspaceRoot))
+	explicitIgnored := gitIgnore.isExplicitIgnoredRoot(dirPath, true)
 
 	relBase, err := filepath.Rel(workspaceRoot, dirPath)
 	var header string
@@ -171,14 +166,8 @@ func listDirectoryTreeWithLimits(ctx context.Context, dirPath, workspaceRoot str
 			name := entry.Name()
 			fullPath := filepath.Join(currentDir, name)
 
-			if entry.IsDir() {
-				if IsIgnoredDirName(name) || gitIgnore.isIgnored(fullPath, true) {
-					continue
-				}
-			} else {
-				if IsIgnoredFileName(name) || gitIgnore.isIgnored(fullPath, false) {
-					continue
-				}
+			if gitIgnore.shouldHideEntry(dirPath, explicitIgnored, fullPath, entry.IsDir(), name) {
+				continue
 			}
 			validEntries = append(validEntries, entry)
 		}

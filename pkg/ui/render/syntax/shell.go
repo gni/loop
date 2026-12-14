@@ -12,9 +12,6 @@ import (
 	"unicode/utf8"
 
 	"github.com/alecthomas/chroma/v3"
-	"github.com/alecthomas/chroma/v3/formatters"
-	"github.com/alecthomas/chroma/v3/lexers"
-	"github.com/alecthomas/chroma/v3/styles"
 
 	"loop/pkg/ui/style"
 )
@@ -356,10 +353,14 @@ func ShellOutputLanguage(command, source string) string {
 // highlightSyntaxFragment colors only the new bytes. A bounded prefix lets strings
 // and comments span pipe reads without delaying partial lines or adding text.
 func highlightSyntaxFragment(prefix, source, language, chromaStyle string) string {
-	if language == "plaintext" || language == "" {
+	if source == "" || language == "plaintext" || language == "" || style.IsSyntaxDisabled(chromaStyle) {
 		return source
 	}
-	lexer := lexers.Get(language)
+	formatterName := style.ChromaFormatterName()
+	if formatterName == "" {
+		return source
+	}
+	lexer := cachedLexerByName(language)
 	if lexer == nil {
 		return source
 	}
@@ -388,19 +389,15 @@ func highlightSyntaxFragment(prefix, source, language, chromaStyle string) strin
 			}
 		}
 	}
-	if chromaStyle == "" {
-		chromaStyle = "github-dark"
+	formatter := cachedFormatterByName(formatterName)
+	if formatter == nil {
+		formatter = cachedFormatterByName("terminal256")
 	}
-	formatterName := style.ChromaFormatterName()
-	if formatterName == "" {
+	if formatter == nil {
 		return source
 	}
-	formatter := formatters.Get(formatterName)
-	if formatter == nil {
-		formatter = formatters.Get("terminal256")
-	}
 	var colored bytes.Buffer
-	if err := formatter.Format(&colored, styles.Get(chromaStyle), clipped); err != nil {
+	if err := formatter.Format(&colored, cachedChromaStyle(chromaStyle), clipped); err != nil {
 		return source
 	}
 	// Lexers may normalize whitespace. Shell output must stay byte-for-byte
@@ -427,6 +424,9 @@ type shellSyntaxWriter struct {
 // shell commands while preserving partial lines, original program colors, and
 // concurrent stdout/stderr writes.
 func NewShellOutputWriter(w io.Writer, command string, theme style.UITheme) io.Writer {
+	if style.IsSyntaxDisabled(theme.ChromaStyle) {
+		return w
+	}
 	fileLang, mode := shellCommandSyntaxHint(command)
 	resolved := fileLang
 	if mode == shellModeGrep {
@@ -535,7 +535,7 @@ func (w *shellSyntaxWriter) writeFragment(p []byte) (int, error) {
 	if bytes.ContainsRune(p, '\x1b') {
 		w.nativeColor = true
 	}
-	if w.nativeColor || !utf8.Valid(p) {
+	if w.nativeColor || !utf8.Valid(p) || style.IsSyntaxDisabled(w.chromaStyle) {
 		w.prefix = ""
 		return w.writer.Write(p)
 	}

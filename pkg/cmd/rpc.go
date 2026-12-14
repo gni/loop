@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -43,14 +44,30 @@ func serveRPC(ctx context.Context, options runtime.Options, input io.Reader, wri
 	}()
 	input, stopInput := cancellableInput(ctx, input)
 	defer stopInput()
-	scanner := bufio.NewScanner(input)
-	scanner.Buffer(make([]byte, 64<<10), 8<<20)
-	for scanner.Scan() {
+	const maxRPCLineBytes = 16 << 20
+	reader := bufio.NewReaderSize(input, 64<<10)
+	for {
+		line, readErr := readBoundedRPCLine(reader, maxRPCLineBytes)
+		if readErr != nil {
+			if errors.Is(readErr, io.EOF) {
+				break
+			}
+			if errors.Is(readErr, errRPCLineTooLong) {
+				if err := write(map[string]any{"type": "response", "command": "parse", "success": false, "error": readErr.Error()}); err != nil {
+					return err
+				}
+				continue
+			}
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			return readErr
+		}
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		var command rpcCommand
-		if err := json.Unmarshal(scanner.Bytes(), &command); err != nil {
+		if err := json.Unmarshal(line, &command); err != nil {
 			if err := write(map[string]any{"type": "response", "command": "parse", "success": false, "error": err.Error()}); err != nil {
 				return err
 			}
@@ -218,5 +235,40 @@ func serveRPC(ctx context.Context, options runtime.Options, input io.Reader, wri
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	return scanner.Err()
+	return nil
+}
+
+var errRPCLineTooLong = errors.New("RPC command exceeds 16 MiB limit")
+
+// readBoundedRPCLine reads a single newline-delimited RPC frame without
+// bufio.Scanner's fixed token limit, draining any oversized frame so the
+// connection can report an error and stay alive.
+func readBoundedRPCLine(r *bufio.Reader, maxBytes int) ([]byte, error) {
+	var buf []byte
+	tooLong := false
+	for {
+		chunk, err := r.ReadSlice('\n')
+		if !tooLong {
+			if len(buf)+len(chunk) > maxBytes {
+				tooLong = true
+				buf = nil
+			} else if len(chunk) > 0 {
+				buf = append(buf, chunk...)
+			}
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) && (len(buf) > 0 || tooLong) {
+				break
+			}
+			return nil, err
+		}
+		break
+	}
+	if tooLong {
+		return nil, errRPCLineTooLong
+	}
+	return bytes.TrimRight(buf, "\r\n"), nil
 }

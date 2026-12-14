@@ -117,7 +117,9 @@ func handleActiveTurnSlashCommand(
 		}
 		if err := a.UpdateLiveSettings(func(next *agent.LiveSettings) {
 			next.Theme = canon
-			next.SyntaxTheme = "auto"
+			if !style.IsSyntaxDisabled(next.SyntaxTheme) {
+				next.SyntaxTheme = "auto"
+			}
 		}); err != nil {
 			showNotice(err.Error())
 			return true

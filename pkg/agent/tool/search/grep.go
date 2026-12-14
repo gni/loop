@@ -204,10 +204,6 @@ func runGrep(ctx domaintool.AgentContext, args grepArgs) (string, error) {
 		return "", err
 	}
 
-	if err := validateSearchPath(safePath, ctx.GetWorkspaceRoot()); err != nil {
-		return "", err
-	}
-
 	info, err := os.Stat(safePath)
 	if err != nil {
 		return "", fmt.Errorf("cannot access path '%s': %w", searchPath, err)
@@ -215,6 +211,7 @@ func runGrep(ctx domaintool.AgentContext, args grepArgs) (string, error) {
 
 	workspaceRoot := ctx.GetWorkspaceRoot()
 	gitIgnore := compileGitIgnore(workspaceRoot, LoadGitIgnore(workspaceRoot))
+	explicitIgnored := gitIgnore.isExplicitIgnoredRoot(safePath, info.IsDir())
 	var globMatcher compiledGlob
 	if globPattern != "" {
 		globMatcher = compileGlob(globPattern)
@@ -244,7 +241,7 @@ func runGrep(ctx domaintool.AgentContext, args grepArgs) (string, error) {
 		}
 
 		validated, err := ctx.SafePath(filePath)
-		if err != nil || validateSearchPath(validated, workspaceRoot) != nil {
+		if err != nil {
 			return nil
 		}
 		fInfo, err := os.Stat(validated)
@@ -408,7 +405,7 @@ func runGrep(ctx domaintool.AgentContext, args grepArgs) (string, error) {
 			if d.Type()&fs.ModeSymlink != 0 {
 				return nil
 			}
-			if skip, skipErr := gitIgnore.shouldSkipWalkEntry(path, d); skip {
+			if skip, skipErr := gitIgnore.shouldSkipWalkEntry(safePath, explicitIgnored, path, d); skip {
 				return skipErr
 			}
 			if globPattern != "" {

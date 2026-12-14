@@ -45,6 +45,9 @@ func (h *BashCommandHighlighter) HighlightLine(line string) string {
 		}
 		return ""
 	}
+	if style.IsSyntaxDisabled(h.theme.ChromaStyle) {
+		return style.NewStyle().Foreground(h.theme.Text).Render(line)
+	}
 
 	if h.inHeredoc {
 		candidate := line

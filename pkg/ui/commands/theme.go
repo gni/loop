@@ -71,7 +71,9 @@ func handleThemeCommand(
 	applyTheme := func(target string) {
 		if err := a.UpdateLiveSettings(func(next *agent.LiveSettings) {
 			next.Theme = target
-			next.SyntaxTheme = "auto"
+			if !style.IsSyntaxDisabled(next.SyntaxTheme) {
+				next.SyntaxTheme = "auto"
+			}
 		}); err != nil {
 			fmt.Fprintf(w, "theme update failed: %v\n", err)
 			return

@@ -233,7 +233,21 @@ func builtinTheme(themeName string) UITheme {
 	return defaultStudioTheme
 }
 
+// IsSyntaxDisabled reports whether syntax highlighting has been explicitly
+// disabled via "off", "none", "false", or "disabled".
+func IsSyntaxDisabled(name string) bool {
+	switch strings.ToLower(strings.TrimSpace(name)) {
+	case "off", "none", "false", "disabled":
+		return true
+	default:
+		return false
+	}
+}
+
 func normalizeChromaStyle(name string) string {
+	if IsSyntaxDisabled(name) {
+		return "off"
+	}
 	switch strings.ToLower(strings.TrimSpace(name)) {
 	case "everforest":
 		return "evergarden"
@@ -461,6 +475,7 @@ func ThemeDescription(name string) string {
 func GetSyntaxThemeNames() []string {
 	return []string{
 		"auto",
+		"off",
 		"github-dark",
 		"ashen",
 		"kanagawa-dragon",

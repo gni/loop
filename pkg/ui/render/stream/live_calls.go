@@ -479,7 +479,7 @@ func (sr *StreamRenderer) flushLiveBashLineLocked(view *liveCallView, withNewlin
 		}
 	}()
 
-	if !sr.bashSyntaxColor {
+	if !sr.bashSyntaxColor || style.IsSyntaxDisabled(sr.theme.ChromaStyle) {
 		return
 	}
 	if overflow {
@@ -659,6 +659,9 @@ func (sr *StreamRenderer) flushLiveCodeLineLocked(view *liveCallView) {
 	overflow := view.codeLineOverflow
 	view.codeLine.Reset()
 	view.codeLineOverflow = false
+	if style.IsSyntaxDisabled(sr.theme.ChromaStyle) {
+		return
+	}
 	if overflow {
 		sr.requestLiveSyntaxRefreshLocked()
 		return
