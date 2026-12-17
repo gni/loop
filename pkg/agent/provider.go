@@ -370,7 +370,7 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 			if pricing == nil {
 				pricing = p.selectedModel().Pricing
 			}
-			if pricing != nil {
+			if pricing != nil && result.PromptTokens+result.CompletionTokens+result.CacheReadTokens+result.CacheWriteTokens > 0 {
 				result.Cost = pricing.Cost(result.PromptTokens, result.CompletionTokens, result.CacheReadTokens, result.CacheWriteTokens)
 			}
 		}

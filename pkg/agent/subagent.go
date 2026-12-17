@@ -1042,15 +1042,19 @@ func (a *Agent) CalculateSessionCost(messages []db.Message) (cost float64, known
 		known = true
 	}
 
+	runningContextEst := 0
 	for _, m := range messages {
-		if m.Usage != nil && m.Usage.Cost != nil {
+		msgEst := EstimateMessageTokens(m)
+		if m.Usage != nil && m.Usage.Cost != nil && (m.Usage.Input+m.Usage.Output+m.Usage.CacheRead+m.Usage.CacheWrite > 0 || *m.Usage.Cost > 0) {
 			cost += *m.Usage.Cost
 			known = true
+			runningContextEst += msgEst
 			continue
 		}
-		if m.Cost != nil {
+		if m.Cost != nil && (m.PromptTokens+m.CompletionTokens+m.CacheReadTokens+m.CacheWriteTokens > 0 || *m.Cost > 0) {
 			cost += *m.Cost
 			known = true
+			runningContextEst += msgEst
 			continue
 		}
 		inTok, outTok, crTok, cwTok := m.PromptTokens, m.CompletionTokens, m.CacheReadTokens, m.CacheWriteTokens
@@ -1058,7 +1062,13 @@ func (a *Agent) CalculateSessionCost(messages []db.Message) (cost float64, known
 			inTok, outTok, crTok, cwTok = m.Usage.Input, m.Usage.Output, m.Usage.CacheRead, m.Usage.CacheWrite
 		}
 		if inTok+outTok+crTok+cwTok == 0 {
-			continue
+			if m.Role == "assistant" {
+				inTok = runningContextEst
+				outTok = msgEst
+			} else {
+				runningContextEst += msgEst
+				continue
+			}
 		}
 		modelID := m.Model
 		if modelID == "" && m.Role == "assistant" {
@@ -1070,6 +1080,7 @@ func (a *Agent) CalculateSessionCost(messages []db.Message) (cost float64, known
 				known = true
 			}
 		}
+		runningContextEst += msgEst
 	}
 
 	for _, r := range a.SubagentRuns() {

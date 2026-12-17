@@ -71,3 +71,22 @@ func TestCalculateSessionCostSameModelAcrossDifferentProviders(t *testing.T) {
 		t.Fatalf("CalculateSessionCost same model across providers = (%.6f, %v), want (2.0, true)", cost, known)
 	}
 }
+
+func TestCalculateSessionCostDoesNotDropToZeroOnOmittedToolUsage(t *testing.T) {
+	a := testAgent(t)
+	a.Config.Model = "gpt-4o"
+	_ = a.Config.SetModelPricing("gpt-4o", model.Pricing{Input: 2.5, Output: 10.0})
+
+	msgs := []db.Message{
+		{Role: "user", Content: "Read main.go and inspect the initialization."},
+		{
+			Role:      "assistant",
+			Model:     "gpt-4o",
+			ToolCalls: []db.ToolCall{{ID: "c1", Function: db.ToolFunction{Name: "read", Arguments: `{"path":"main.go"}`}}},
+		},
+	}
+	cost, known := a.CalculateSessionCost(msgs)
+	if !known || cost <= 0 {
+		t.Fatalf("expected positive estimated cost when server omits usage on tool-call turn, got (%.6f, %v)", cost, known)
+	}
+}

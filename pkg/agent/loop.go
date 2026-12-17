@@ -361,7 +361,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 						liveCost, liveKnown := priorCost, priorCostKnown
 						if pricing := a.PricingForModel(activeProvider, live.Model); pricing != nil {
 							liveKnown = true
-							if generating && (globalPromptTokensEst > 0 || liveTokens > 0) {
+							if globalPromptTokensEst > 0 || liveTokens > 0 {
 								if delta := pricing.Cost(globalPromptTokensEst, liveTokens, 0, 0); delta != nil {
 									liveCost += *delta
 								}
