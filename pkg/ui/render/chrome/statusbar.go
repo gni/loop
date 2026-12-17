@@ -30,6 +30,8 @@ type StatusBarState struct {
 	HideSession             bool
 	QueuedPromptsCount      int
 	GitBranch               string
+	SessionCost             float64
+	HasSessionCost          bool
 }
 
 // formatCompactTokens formats a token count concisely without dead whitespace padding
@@ -101,6 +103,20 @@ func formatCompactTps(tps float64) string {
 	return fmt.Sprintf("%.1f", tps)
 }
 
+func formatCompactCost(cost float64) string {
+	if cost < 0 {
+		cost = 0
+	}
+	switch {
+	case cost >= 10:
+		return fmt.Sprintf("$%.2f", cost)
+	case cost >= 0.01:
+		return fmt.Sprintf("$%.3f", cost)
+	default:
+		return fmt.Sprintf("$%.4f", cost)
+	}
+}
+
 // contextGaugeBar returns a progress bar of barCells cells and its threshold style.
 func contextGaugeBar(pct float64, barCells int, theme style.UITheme) (string, style.Style) {
 	barTint := theme.Primary
@@ -156,6 +172,11 @@ func formatStatusBarLeftForBudget(state StatusBarState, theme style.UITheme, _ i
 	if hasTps {
 		tpsSeg = div + valStyle.Render(formatCompactTps(state.LastTps)) + speedStyle.Render("t/s")
 	}
+	hasCost := state.HasSessionCost && state.SessionCost > 0
+	costSeg := ""
+	if hasCost {
+		costSeg = div + style.NewStyle().Foreground(theme.Primary).Render(formatCompactCost(state.SessionCost))
+	}
 
 	var candidates []string
 	if state.ContextLimit > 0 {
@@ -183,6 +204,20 @@ func formatStatusBarLeftForBudget(state StatusBarState, theme style.UITheme, _ i
 		ctxRatio := ctxStyle.Render(usedTok + "/" + limitTok)
 		ctxPct := ctxStyle.Render(pctTok)
 
+		if hasCost && hasTps {
+			candidates = append(candidates,
+				ioLine+div+ctxFull10+costSeg+tpsSeg,
+				ioLine+div+ctxFull5+costSeg+tpsSeg,
+				ioLine+div+ctxPctRatio+costSeg+tpsSeg,
+			)
+		}
+		if hasCost {
+			candidates = append(candidates,
+				ioLine+div+ctxFull10+costSeg,
+				ioLine+div+ctxFull5+costSeg,
+				ioLine+div+ctxPctRatio+costSeg,
+			)
+		}
 		if hasTps {
 			candidates = append(candidates,
 				ioLine+div+ctxFull10+tpsSeg,
@@ -195,6 +230,9 @@ func formatStatusBarLeftForBudget(state StatusBarState, theme style.UITheme, _ i
 			ioLine+div+ctxFull5,
 			ioLine+div+ctxPctRatio,
 		)
+		if hasCost {
+			candidates = append(candidates, ioLine+div+ctxPct+costSeg)
+		}
 		if hasTps {
 			candidates = append(candidates, ioLine+div+ctxPct+tpsSeg)
 		}
@@ -206,6 +244,12 @@ func formatStatusBarLeftForBudget(state StatusBarState, theme style.UITheme, _ i
 			" "+ctxPct,
 		)
 	} else {
+		if hasCost && hasTps {
+			candidates = append(candidates, ioLine+costSeg+tpsSeg)
+		}
+		if hasCost {
+			candidates = append(candidates, ioLine+costSeg)
+		}
 		if hasTps {
 			candidates = append(candidates, ioLine+tpsSeg)
 		}

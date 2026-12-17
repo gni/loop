@@ -91,7 +91,7 @@ func renderSettingsMenuRows(title, query string, items []*SettingItem, selected,
 		}
 	}
 	visible := max(1, capacity-len(rows)-2-detailRows-len(extras))
-	layout.twoColumns = title != "endpoint providers config" && title != "subagents orchestration & profiles" && width >= 100 && capacity >= 13 && len(items) > 1
+	layout.twoColumns = title != "endpoint providers config" && title != "subagents orchestration & profiles" && title != modelPricingMenuTitle && width >= 100 && capacity >= 13 && len(items) > 1
 	if layout.twoColumns {
 		layout.rows = (len(items) + 1) / 2
 	}

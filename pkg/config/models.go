@@ -14,11 +14,19 @@ func (c *Config) Models() []model.Model {
 			if entry.API == "" {
 				entry.API = profile.API
 			}
+			if entry.Pricing == nil {
+				entry.Pricing = c.PricingForModel(provider, entry.ID)
+			}
 			result = append(result, entry)
 			seen[entry.ID] = true
 		}
 		if profile.Model != "" && !seen[profile.Model] {
-			result = append(result, model.Model{ID: profile.Model, Provider: provider, API: profile.API})
+			result = append(result, model.Model{
+				ID:       profile.Model,
+				Provider: provider,
+				API:      profile.API,
+				Pricing:  c.PricingForModel(provider, profile.Model),
+			})
 		}
 	}
 	sort.Slice(result, func(i, j int) bool {

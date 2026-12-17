@@ -34,7 +34,8 @@ var builtins = []Item{
 	{Name: "/theme", Args: "[name|create|edit|delete|list]", Description: "pick, create, or edit UI color themes", HasSubs: true, aliases: []string{"/themes"}},
 	{Name: "/skills", Args: "[list|load [name]|reload]", Description: "filter and pick a skill, list, or reload", HasSubs: true, aliases: []string{"/skill"}},
 	{Name: "/provider", Description: "manage AI endpoints, keys, and models", HasSubs: true, aliases: []string{"/providers", "/p"}},
-	{Name: "/model", Args: "[name|find|list]", Description: "view, discover from API, or switch active AI model", HasSubs: true},
+	{Name: "/model", Args: "[name|find|list|price]", Description: "view, discover, switch model, or configure per-model pricing", HasSubs: true},
+	{Name: "/price", Description: "configure USD per 1M token prices by model for cost tracking", HasSubs: true, aliases: []string{"/pricing"}},
 	{Name: "/session", Args: "[list|new|load|tree|branch|rename|clear]", Description: "manage persistent conversation sessions", HasSubs: true, aliases: []string{"/sessions"}},
 	{Name: "/resume", Args: "[id]", Description: "filter and resume a previous conversation"},
 	{Name: "/new", Description: "start a new conversation session"},
@@ -57,7 +58,7 @@ var builtins = []Item{
 	{Name: "/rename", Args: "<name>", Description: "rename current conversation session", TakesArgs: true, aliases: []string{"/name"}},
 	{Name: "/find", Args: "<text>|next|prev|clear", Description: "search conversation including older history", TakesArgs: true, HasSubs: true},
 	{Name: "/latest", Description: "return to the latest output"},
-	{Name: "/tokens", Description: "display token utilization and cost stats", aliases: []string{"/stats", "/token", "/usage"}},
+	{Name: "/tokens", Description: "display token utilization and cost stats", aliases: []string{"/stats", "/token", "/usage", "/cost"}},
 	{Name: "/queue", Args: "[list|undo|clear]", Description: "view, undo, or clear queued prompts", HasSubs: true, aliases: []string{"/queues"}},
 	{Name: "/toggle", Description: "toggle tool output or use /collapse and /expand"},
 	{Name: "/doctor", Args: "[offline]", Description: "check settings, provider connection, and tools", HasSubs: true},
@@ -161,6 +162,13 @@ func builtinSubcommands(cmd string) []Item {
 			{Name: "/model list", Args: "[filter]", Description: "list models discovered for this session"},
 			{Name: "/model clear", Description: "clear discovered session models"},
 			{Name: "/model set", Args: "<name>", Description: "switch active AI model explicitly", TakesArgs: true, HasSubs: true},
+			{Name: "/model price", Args: "[model in out]", Description: "configure USD per 1M token prices interactively or via args", HasSubs: true},
+		}
+	case "/price":
+		return []Item{
+			{Name: "/price", Description: "open interactive model pricing configurator"},
+			{Name: "/price list", Description: "show all configured model prices"},
+			{Name: "/price remove", Args: "[model]", Description: "pick or remove a saved model price", HasSubs: true},
 		}
 	case "/session":
 		return []Item{

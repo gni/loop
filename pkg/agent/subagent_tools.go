@@ -285,6 +285,9 @@ func FormatSubagentTranscript(rec SubagentRunRecord) string {
 	if rec.Model != "" {
 		fmt.Fprintf(&b, "model=%s\n", rec.Model)
 	}
+	if rec.Cost > 0 {
+		fmt.Fprintf(&b, "cost=$%.4f\n", rec.Cost)
+	}
 	if rec.Error != "" {
 		fmt.Fprintf(&b, "error=%s\n", rec.Error)
 	}

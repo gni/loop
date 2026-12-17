@@ -106,6 +106,7 @@ func buildConfigSettingItems(cloned *config.Config) []*interactive.SettingItem {
 		boolConfigItem("collapse_results", "collapse results", "Visually collapse lengthy tool execution response text into previews", cloned),
 		intConfigItem("history_page_size", "history page size", "Number of rendered terminal lines loaded per scroll chunk and kept resident in memory", cloned),
 		boolConfigItem("show_tokens", "show tokens", "Render token count diagnostics in the status bar and turn stats", cloned),
+		boolConfigItem("show_cost", "show cost", "Show estimated session cost in the status bar when model prices are configured", cloned),
 		boolConfigItem("show_workspace", "show workspace", "Show the workspace folder (⌂) in the status bar", cloned),
 		boolConfigItem("show_session", "show session", "Show the active session label (§) in the status bar", cloned),
 		boolConfigItem("show_reasoning_badge", "show reasoning badge", "Show the reasoning effort indicator on the prompt separator line", cloned),

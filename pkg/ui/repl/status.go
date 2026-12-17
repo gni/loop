@@ -28,6 +28,8 @@ func refreshREPLStatus(
 	}
 	statusLimit := a.GetStatusContextLimit(pTok)
 	live := a.LiveSettings()
+	cost, costKnown := a.CalculateSessionCost(messages)
+	ui.UpdateSessionCost(cost, costKnown)
 	ui.UpdateStatus(live.Model, pTok, cTok, latestTurnTokens, statusLimit, false, tps, activeTasks, live.ShowTokens, estimated)
 	if isCancellation {
 		ui.RefreshConsoleAfterPromptCancellation(os.Stderr, a, kiReader)

@@ -2,6 +2,7 @@ package config
 
 import (
 	"loop/pkg/domain/limits"
+	"loop/pkg/domain/model"
 )
 
 type MCPServerConfig struct {
@@ -54,6 +55,7 @@ type UIConfig struct {
 	CollapseResults    bool   `json:"collapse_results"`
 	HistoryPageSize    int    `json:"history_page_size,omitempty"`
 	ShowTokens         bool   `json:"show_tokens"`
+	ShowCost           bool   `json:"show_cost"`
 	ShowWorkspace      bool   `json:"show_workspace"`
 	ShowSession        bool   `json:"show_session"`
 	ShowMicroseconds   bool   `json:"show_microseconds"`
@@ -156,10 +158,11 @@ type Config struct {
 	TLSConfig
 	ResourceConfig
 
-	Nostop    NostopConfig    `json:"nostop"`
-	Limits    limits.Limits   `json:"limits"`
-	Crypt     CryptConfig     `json:"crypt"`
-	Subagents SubagentsConfig `json:"subagents"`
+	Nostop       NostopConfig             `json:"nostop"`
+	Limits       limits.Limits            `json:"limits"`
+	Crypt        CryptConfig              `json:"crypt"`
+	Subagents    SubagentsConfig          `json:"subagents"`
+	ModelPricing map[string]model.Pricing `json:"model_pricing,omitempty"`
 
 	Sources          map[string]string `json:"-"`
 	ProjectPath      string            `json:"-"`

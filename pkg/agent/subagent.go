@@ -19,6 +19,7 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/message"
+	"loop/pkg/domain/model"
 	transporthttp "loop/pkg/transport/http"
 	"loop/pkg/ui/style"
 )
@@ -28,31 +29,36 @@ const maxRetainedSubagentRuns = 40
 // SubagentRunRecord records configuration, live progress, and transcript of a
 // single delegated subagent execution.
 type SubagentRunRecord struct {
-	ID            string        `json:"id"`
-	CallID        string        `json:"call_id,omitempty"`
-	Name          string        `json:"name"`
-	TaskKind      string        `json:"task_kind"`
-	ExecutionMode string        `json:"execution_mode"`
-	Prompt        string        `json:"prompt"`
-	Skills        []string      `json:"skills,omitempty"`
-	Tools         []string      `json:"tools,omitempty"`
-	Model         string        `json:"model,omitempty"`
-	Provider      string        `json:"provider,omitempty"`
-	Endpoint      string        `json:"endpoint,omitempty"`
-	MaxTokens     int           `json:"max_tokens,omitempty"`
-	MaxSteps      int           `json:"max_steps,omitempty"`
-	Timeout       int           `json:"timeout,omitempty"`
-	ReadOnly      bool          `json:"read_only,omitempty"`
-	Status        string        `json:"status"` // queued, running, completed, failed, cancelled
-	Step          int           `json:"step"`
-	CurrentTool   string        `json:"current_tool,omitempty"`
-	TokensUsed    int           `json:"tokens_used"`
-	StartedAt     time.Time     `json:"started_at"`
-	CompletedAt   time.Time     `json:"completed_at,omitempty"`
-	Duration      time.Duration `json:"duration,omitempty"`
-	Output        string        `json:"output,omitempty"`
-	Error         string        `json:"error,omitempty"`
-	Transcript    []db.Message  `json:"transcript,omitempty"`
+	ID               string        `json:"id"`
+	CallID           string        `json:"call_id,omitempty"`
+	Name             string        `json:"name"`
+	TaskKind         string        `json:"task_kind"`
+	ExecutionMode    string        `json:"execution_mode"`
+	Prompt           string        `json:"prompt"`
+	Skills           []string      `json:"skills,omitempty"`
+	Tools            []string      `json:"tools,omitempty"`
+	Model            string        `json:"model,omitempty"`
+	Provider         string        `json:"provider,omitempty"`
+	Endpoint         string        `json:"endpoint,omitempty"`
+	MaxTokens        int           `json:"max_tokens,omitempty"`
+	MaxSteps         int           `json:"max_steps,omitempty"`
+	Timeout          int           `json:"timeout,omitempty"`
+	ReadOnly         bool          `json:"read_only,omitempty"`
+	Status           string        `json:"status"` // queued, running, completed, failed, cancelled
+	Step             int           `json:"step"`
+	CurrentTool      string        `json:"current_tool,omitempty"`
+	TokensUsed       int           `json:"tokens_used"`
+	PromptTokens     int           `json:"prompt_tokens,omitempty"`
+	CompletionTokens int           `json:"completion_tokens,omitempty"`
+	CacheReadTokens  int           `json:"cache_read_tokens,omitempty"`
+	CacheWriteTokens int           `json:"cache_write_tokens,omitempty"`
+	Cost             float64       `json:"cost,omitempty"`
+	StartedAt        time.Time     `json:"started_at"`
+	CompletedAt      time.Time     `json:"completed_at,omitempty"`
+	Duration         time.Duration `json:"duration,omitempty"`
+	Output           string        `json:"output,omitempty"`
+	Error            string        `json:"error,omitempty"`
+	Transcript       []db.Message  `json:"transcript,omitempty"`
 }
 
 // ActiveSubagentInfo is a lightweight snapshot of a currently executing subagent.
@@ -773,6 +779,15 @@ func (a *Agent) RunSubagent(ctx context.Context, req SubagentRequest) (*Subagent
 			changed = true
 		case "message_end":
 			if ev.Message != nil && ev.Message.Role == "assistant" {
+				rec.PromptTokens += ev.Message.PromptTokens
+				rec.CompletionTokens += ev.Message.CompletionTokens
+				rec.CacheReadTokens += ev.Message.CacheReadTokens
+				rec.CacheWriteTokens += ev.Message.CacheWriteTokens
+				if ev.Message.Cost != nil {
+					rec.Cost += *ev.Message.Cost
+				} else if ev.Message.Usage != nil && ev.Message.Usage.Cost != nil {
+					rec.Cost += *ev.Message.Usage.Cost
+				}
 				stepTokens := ev.Message.PromptTokens + ev.Message.CompletionTokens
 				if stepTokens == 0 {
 					stepTokens = EstimateMessageTokens(*ev.Message)
@@ -978,4 +993,95 @@ func (a *Agent) subagentPromptSummary() string {
 		}
 	}
 	return b.String()
+}
+
+// PricingForModel returns the configured USD-per-1M pricing for a model ID.
+func (a *Agent) PricingForModel(providerName, modelID string) *model.Pricing {
+	if a == nil {
+		return nil
+	}
+	a.LLMProviderMu.RLock()
+	cfg := a.Config
+	a.LLMProviderMu.RUnlock()
+	if cfg == nil {
+		return nil
+	}
+	return cfg.PricingForModel(providerName, modelID)
+}
+
+// CalculateSessionCost sums total USD cost across main conversation messages
+// and subagent runs, using persisted message costs when present and falling
+// back to live configured model prices so retroactive price edits apply immediately.
+func (a *Agent) CalculateSessionCost(messages []db.Message) (cost float64, known bool) {
+	if a == nil {
+		return 0, false
+	}
+	a.LLMProviderMu.RLock()
+	cfg := a.Config
+	a.LLMProviderMu.RUnlock()
+	defaultModel := ""
+	defaultProvider := ""
+	if cfg != nil {
+		defaultModel = cfg.Model
+		defaultProvider = cfg.ActiveProvider
+	}
+	lookup := func(prov, mod string) *model.Pricing {
+		if cfg == nil {
+			return nil
+		}
+		if mod == "" {
+			mod = defaultModel
+		}
+		if prov == "" {
+			prov = defaultProvider
+		}
+		return cfg.PricingForModel(prov, mod)
+	}
+
+	for _, m := range messages {
+		if m.Usage != nil && m.Usage.Cost != nil {
+			cost += *m.Usage.Cost
+			known = true
+			continue
+		}
+		if m.Cost != nil {
+			cost += *m.Cost
+			known = true
+			continue
+		}
+		inTok, outTok, crTok, cwTok := m.PromptTokens, m.CompletionTokens, m.CacheReadTokens, m.CacheWriteTokens
+		if m.Usage != nil {
+			inTok, outTok, crTok, cwTok = m.Usage.Input, m.Usage.Output, m.Usage.CacheRead, m.Usage.CacheWrite
+		}
+		if inTok+outTok+crTok+cwTok == 0 {
+			continue
+		}
+		modelID := m.Model
+		if modelID == "" && m.Role == "assistant" {
+			modelID = m.Name
+		}
+		if p := lookup(m.Provider, modelID); p != nil {
+			if c := p.Cost(inTok, outTok, crTok, cwTok); c != nil {
+				cost += *c
+				known = true
+			}
+		}
+	}
+
+	for _, r := range a.SubagentRuns() {
+		if r.Cost > 0 {
+			cost += r.Cost
+			known = true
+			continue
+		}
+		if r.PromptTokens+r.CompletionTokens > 0 {
+			if p := lookup(r.Provider, r.Model); p != nil {
+				if c := p.Cost(r.PromptTokens, r.CompletionTokens, r.CacheReadTokens, r.CacheWriteTokens); c != nil {
+					cost += *c
+					known = true
+				}
+			}
+		}
+	}
+	return cost, known
 }

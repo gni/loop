@@ -173,6 +173,7 @@ func configAppearanceChanged(before, after config.Config) bool {
 		before.ShowThinking != after.ShowThinking ||
 		before.ReasoningEffort != after.ReasoningEffort ||
 		before.ShowTokens != after.ShowTokens ||
+		before.ShowCost != after.ShowCost ||
 		before.ShowWorkspace != after.ShowWorkspace ||
 		before.ShowSession != after.ShowSession ||
 		before.AutoApprove != after.AutoApprove ||

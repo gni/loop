@@ -99,6 +99,25 @@ func RunInteractiveProviderConfig(
 						},
 					},
 					&SettingItem{
+						ID:   "prov_price_" + pName,
+						Name: "  price ($/1M)",
+						Value: func() string {
+							curr := cloned.Providers[pName]
+							if p := cloned.PricingForModel(pName, curr.Model); p != nil {
+								return config.FormatPricingSummary(*p)
+							}
+							return "(not set)"
+						},
+						Description: fmt.Sprintf("Set USD per 1M token pricing for '%s' (scoped to %s:<model>)", pName, pName),
+						OnAction: MenuAction(func() error {
+							signals := make(chan os.Signal, 1)
+							terminal.NotifyResize(signals)
+							defer signal.Stop(signals)
+							key := config.ModelPricingKey(pName, cloned.Providers[pName].Model)
+							return editModelPricingFields(&cloned, key, sr, signals, rlOutput, theme)
+						}),
+					},
+					&SettingItem{
 						ID:          "prov_endpoint_" + pName,
 						Name:        "  endpoint",
 						Value:       func() string { return cloned.Providers[pName].Endpoint },

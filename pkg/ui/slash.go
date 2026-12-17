@@ -119,6 +119,19 @@ func slashOptions(a *agent.Agent, cmd, rest string) []slash.Item {
 			}
 			a.LLMProviderMu.RUnlock()
 		}
+	case "/price":
+		if a == nil {
+			return nil
+		}
+		if nested && (sub == "remove" || sub == "delete" || sub == "rm" || sub == "clear") {
+			a.LLMProviderMu.RLock()
+			if a.Config != nil {
+				for _, id := range slices.Sorted(maps.Keys(a.Config.ModelPricing)) {
+					add(id, config.FormatPricingSummary(a.Config.ModelPricing[id]))
+				}
+			}
+			a.LLMProviderMu.RUnlock()
+		}
 	case "/agent":
 		if a == nil {
 			return nil

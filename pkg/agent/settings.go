@@ -229,6 +229,7 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	cur.BashSyntaxColor = normalizedNext.BashSyntaxColor
 	cur.MarkdownRender = normalizedNext.MarkdownRender
 	cur.ShowTokens = normalizedNext.ShowTokens
+	cur.ShowCost = normalizedNext.ShowCost
 	cur.ShowWorkspace = normalizedNext.ShowWorkspace
 	cur.ShowSession = normalizedNext.ShowSession
 	cur.ShowReasoningBadge = normalizedNext.ShowReasoningBadge
@@ -295,6 +296,7 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	cur.Subagents = normalizedNext.Subagents
 	cur.Subagents.Profiles = config.CopySubagentProfiles(normalizedNext.Subagents.Profiles)
 	cur.Subagents.Normalize()
+	cur.ModelPricing = config.CopyModelPricing(normalizedNext.ModelPricing)
 	cur.Limits = limits.Resolve(normalizedNext.Limits)
 	cur.NormalizeSafety()
 

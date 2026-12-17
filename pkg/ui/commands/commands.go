@@ -107,6 +107,8 @@ func syncCommandStatus(
 	ui.GetUI().StateMu.Unlock()
 
 	live := a.LiveSettings()
+	cost, costKnown := a.CalculateSessionCost(msgs)
+	ui.UpdateSessionCost(cost, costKnown)
 	ui.UpdateStatus(live.Model, pTok, cTok, latestTurnTokens, statusLimit, false, 0, ui.GetActiveTasks(a), live.ShowTokens, estimated)
 	if refreshConsole {
 		ui.RefreshConsoleAfterTurn(os.Stderr, a, kiReader)
@@ -363,6 +365,9 @@ func HandleSlashCommand(
 		return true, false
 	case "/tokens":
 		handleStatsCommand(a, messages, theme, w)
+		return true, false
+	case "/price":
+		handleModelPriceCommand(a, parts[1:], messages, theme, w, kiReader, calcHistoryTokens)
 		return true, false
 	case "/session":
 		handleSessionCommand(a, parts, messages, currentSessionID, theme, w, kiReader, calcHistoryTokens)

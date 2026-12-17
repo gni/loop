@@ -56,18 +56,7 @@ func CopyProviders(providers map[string]ProviderConfig) map[string]ProviderConfi
 				if m.Reasoning != nil {
 					cm.Reasoning = append([]string(nil), m.Reasoning...)
 				}
-				if m.Pricing != nil {
-					pr := *m.Pricing
-					if m.Pricing.CacheRead != nil {
-						cr := *m.Pricing.CacheRead
-						pr.CacheRead = &cr
-					}
-					if m.Pricing.CacheWrite != nil {
-						cw := *m.Pricing.CacheWrite
-						pr.CacheWrite = &cw
-					}
-					cm.Pricing = &pr
-				}
+				cm.Pricing = ClonePricing(m.Pricing)
 				copied.Models[i] = cm
 			}
 		}
@@ -142,6 +131,7 @@ func cloneConfig(cfg *Config, seen map[*Config]*Config) *Config {
 	cloned.MCPServers = CopyMCPServers(cfg.MCPServers)
 	cloned.Providers = CopyProviders(cfg.Providers)
 	cloned.Subagents.Profiles = CopySubagentProfiles(cfg.Subagents.Profiles)
+	cloned.ModelPricing = CopyModelPricing(cfg.ModelPricing)
 	cloned.Limits.ReasoningTokenBudgets = maps.Clone(cfg.Limits.ReasoningTokenBudgets)
 	if cfg.ProjectBase != nil {
 		cloned.ProjectBase = cloneConfig(cfg.ProjectBase, seen)

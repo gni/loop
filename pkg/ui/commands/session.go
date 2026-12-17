@@ -429,6 +429,8 @@ func handleCompressCommand(
 	}
 	pTok, cTok, estimated := calcHistoryTokens()
 	statusLimit := a.GetStatusContextLimit(pTok)
+	cost, costKnown := a.CalculateSessionCost(*messages)
+	ui.UpdateSessionCost(cost, costKnown)
 	ui.UpdateStatus(live.Model, pTok, cTok, 0, statusLimit, false, 0, ui.GetActiveTasks(a), live.ShowTokens, estimated)
 	ui.DrawStatusBar(os.Stderr, *theme)
 }

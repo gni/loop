@@ -229,6 +229,8 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 		finalBuf.Write(buf.Bytes())
 	}
 
+	cost, costKnown := a.CalculateSessionCost(activeMessages)
+	UpdateSessionCost(cost, costKnown)
 	UpdateStatus(live.Model, pTok, cTok, latestTurnTokens, statusLimit, generating, 0, a.CountActiveTasks(), live.ShowTokens, estimated)
 	DrawConsoleStaticControlsLocked(render.WrapSyncFrame(cwFinal), a, kiReader, true)
 	if !live.NativeScroll {

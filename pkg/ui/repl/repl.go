@@ -155,6 +155,8 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 	initialLive := a.LiveSettings()
 	ui.SetCollapseStatus(initialLive.CollapseResults)
 	initialStatusLimit := a.GetStatusContextLimit(initialPromptTokens)
+	initCost, initCostKnown := a.CalculateSessionCost(messages)
+	ui.UpdateSessionCost(initCost, initCostKnown)
 	ui.UpdateStatus(initialLive.Model, initialPromptTokens, initialCompletionTokens, latestTurnTokens, initialStatusLimit, false, 0, activeTasks, initialLive.ShowTokens, initialTokensEstimated)
 	ui.DrawStaticPromptSeparator(os.Stderr, initialLive.ShowThinking, initialLive.ReasoningEffort, theme)
 	ui.GetUI().StateMu.Lock()

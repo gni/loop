@@ -4,7 +4,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
+	"slices"
 	"strings"
 
 	"golang.org/x/term"
@@ -112,6 +114,10 @@ func handleModelCommand(
 	case "clear":
 		a.ClearSessionModels()
 		fmt.Fprintln(w, "Cleared discovered session models.")
+		return
+
+	case "price", "pricing", "cost":
+		handleModelPriceCommand(a, parts[2:], messages, theme, w, kiReader, calcHistoryTokens)
 		return
 
 	case "set":
@@ -311,4 +317,228 @@ func displayProviderName(name string) string {
 		return "default"
 	}
 	return name
+}
+
+func collectPricingCandidateModels(a *agent.Agent, cfg *config.Config, messages *[]db.Message) []string {
+	var out []string
+	seen := make(map[string]bool)
+	add := func(id string) {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[strings.ToLower(id)] {
+			return
+		}
+		seen[strings.ToLower(id)] = true
+		out = append(out, id)
+	}
+	if cfg != nil {
+		if cfg.Model != "" {
+			if cfg.ActiveProvider != "" {
+				add(config.ModelPricingKey(cfg.ActiveProvider, cfg.Model))
+			}
+			add(cfg.Model)
+		}
+		for _, m := range cfg.Models() {
+			if m.Provider != "" {
+				add(config.ModelPricingKey(m.Provider, m.ID))
+			}
+			add(m.ID)
+		}
+		for _, p := range cfg.Subagents.Profiles {
+			if p.Model != "" {
+				if p.Provider != "" {
+					add(config.ModelPricingKey(p.Provider, p.Model))
+				}
+				add(p.Model)
+			}
+		}
+	}
+	if a != nil {
+		for _, m := range a.SessionModels() {
+			if m.Provider != "" {
+				add(config.ModelPricingKey(m.Provider, m.ID))
+			}
+			add(m.ID)
+		}
+		for _, r := range a.SubagentRuns() {
+			if r.Model != "" {
+				if r.Provider != "" {
+					add(config.ModelPricingKey(r.Provider, r.Model))
+				}
+				add(r.Model)
+			}
+		}
+	}
+	if messages != nil {
+		for _, m := range *messages {
+			if m.Model != "" {
+				if m.Provider != "" {
+					add(config.ModelPricingKey(m.Provider, m.Model))
+				}
+				add(m.Model)
+			}
+		}
+	}
+	return out
+}
+
+func handleModelPriceCommand(
+	a *agent.Agent,
+	args []string,
+	messages *[]db.Message,
+	theme *style.UITheme,
+	w io.Writer,
+	kiReader *interceptor.KeyInterceptorReader,
+	calcHistoryTokens func() (int, int, bool),
+) {
+	if a == nil {
+		return
+	}
+	activeTheme := style.ResolveConfiguredTheme("", "")
+	if theme != nil {
+		activeTheme = *theme
+	}
+	applyAndSave := func(next *config.Config) bool {
+		if err := a.UpdateConfig(next); err != nil {
+			fmt.Fprintf(w, "model price update failed: %v\n", err)
+			return false
+		}
+		if err := saveConfigUpdate(a, w); err != nil {
+			fmt.Fprintf(w, "model price applied in memory, but could not save: %v\n", err)
+			return false
+		}
+		syncCommandStatus(a, messages, activeTheme, os.Stderr, kiReader, calcHistoryTokens, false)
+		return true
+	}
+
+	next, err := a.Configuration()
+	if err != nil {
+		fmt.Fprintln(w, err)
+		return
+	}
+
+	if len(args) == 0 {
+		input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
+		defer cleanup()
+		ui.ShutdownStatusBar(os.Stderr)
+		updatedCfg, menuErr := interactive.RunInteractiveModelPricing(next, collectPricingCandidateModels(a, next, messages), activeTheme, input, output)
+		ui.InitStatusBar(os.Stderr)
+		ui.RestoreAfterModal(w, a, kiReader)
+		if menuErr == nil && updatedCfg != nil {
+			if applyAndSave(updatedCfg) {
+				fmt.Fprintf(w, "model pricing saved (%d model(s) configured).\n", len(updatedCfg.ModelPricing))
+			}
+		} else if errors.Is(menuErr, interactive.ErrSelectionCancelled) {
+			fmt.Fprintln(w, "model pricing cancelled (changes were not saved; press Esc or Ctrl+S to save).")
+		} else if menuErr != nil {
+			fmt.Fprintf(w, "model pricing menu error: %v\n", menuErr)
+		}
+		return
+	}
+
+	sub := strings.ToLower(strings.TrimSpace(args[0]))
+	switch sub {
+	case "list", "ls", "show":
+		if len(next.ModelPricing) == 0 {
+			fmt.Fprintln(w, "no model prices configured yet. run /price (interactive) or /price <in> <out> (USD per 1M tokens).")
+			return
+		}
+		fmt.Fprintln(w, "configured model prices (USD per 1M tokens):")
+		for _, id := range slices.Sorted(maps.Keys(next.ModelPricing)) {
+			fmt.Fprintf(w, "  - %-28s %s\n", id, config.FormatPricingSummary(next.ModelPricing[id]))
+		}
+		return
+
+	case "remove", "delete", "rm", "clear":
+		target := strings.TrimSpace(strings.Join(args[1:], " "))
+		if target == "" {
+			if len(next.ModelPricing) == 0 {
+				fmt.Fprintln(w, "no model prices configured to remove.")
+				return
+			}
+			ids := slices.Sorted(maps.Keys(next.ModelPricing))
+			labels := make([]string, len(ids))
+			for i, id := range ids {
+				labels[i] = fmt.Sprintf("%-28s %s", id, config.FormatPricingSummary(next.ModelPricing[id]))
+			}
+			input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
+			defer cleanup()
+			ui.ShutdownStatusBar(os.Stderr)
+			chosen, selErr := interactive.RunInteractiveSelectOption("Remove model price", labels, 0, activeTheme, input, output)
+			ui.InitStatusBar(os.Stderr)
+			ui.RestoreAfterModal(w, a, kiReader)
+			if selErr != nil {
+				return
+			}
+			target = ids[chosen]
+		}
+		if !next.RemoveModelPricing(target) {
+			fmt.Fprintf(w, "no configured price found for %q.\n", target)
+			return
+		}
+		if applyAndSave(next) {
+			fmt.Fprintf(w, "removed pricing for '%s'.\n", target)
+		}
+		return
+	}
+
+	// Shorthand: /price <in> <out> [cache_read] [cache_write] scopes to active provider:model.
+	// Full form: /price <provider:model|model> <in> <out> [cache_read] [cache_write].
+	modelID := ""
+	rateArgs := args
+	if _, err := config.ParsePriceValue(args[0]); err == nil {
+		activeModel := strings.TrimSpace(next.Model)
+		if activeModel == "" {
+			fmt.Fprintln(w, "no active model set; specify a key: /price <provider:model|model> <in> <out> [cache_read] [cache_write]")
+			return
+		}
+		modelID = config.ModelPricingKey(next.ActiveProvider, activeModel)
+	} else {
+		modelID = strings.TrimSpace(args[0])
+		rateArgs = args[1:]
+	}
+	if len(rateArgs) < 2 {
+		fmt.Fprintln(w, "usage: /price [<provider:model|model>] <input_$/1M> <output_$/1M> [cache_read_$/1M] [cache_write_$/1M] | list | remove [key]")
+		return
+	}
+	inPrice, err := config.ParsePriceValue(rateArgs[0])
+	if err != nil {
+		fmt.Fprintln(w, err)
+		return
+	}
+	outPrice, err := config.ParsePriceValue(rateArgs[1])
+	if err != nil {
+		fmt.Fprintln(w, err)
+		return
+	}
+	pricing := model.Pricing{Input: inPrice, Output: outPrice}
+	if len(rateArgs) >= 3 {
+		cr, err := config.ParsePriceValue(rateArgs[2])
+		if err != nil {
+			fmt.Fprintln(w, err)
+			return
+		}
+		pricing.CacheRead = &cr
+	}
+	if len(rateArgs) >= 4 {
+		cw, err := config.ParsePriceValue(rateArgs[3])
+		if err != nil {
+			fmt.Fprintln(w, err)
+			return
+		}
+		pricing.CacheWrite = &cw
+	}
+	if err := next.SetModelPricing(modelID, pricing); err != nil {
+		fmt.Fprintln(w, err)
+		return
+	}
+	if applyAndSave(next) {
+		fmt.Fprintf(w, "saved price for '%s': %s\n", modelID, config.FormatPricingSummary(pricing))
+		var msgs []db.Message
+		if messages != nil {
+			msgs = *messages
+		}
+		if cost, known := a.CalculateSessionCost(msgs); known && cost > 0 {
+			fmt.Fprintf(w, "current session estimated cost: $%.4f\n", cost)
+		}
+	}
 }

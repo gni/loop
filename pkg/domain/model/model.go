@@ -62,16 +62,17 @@ func (m Model) Supports(input string) bool {
 }
 
 func (p Pricing) Cost(input, output, cacheRead, cacheWrite int) *float64 {
-	if (cacheRead > 0 && p.CacheRead == nil) || (cacheWrite > 0 && p.CacheWrite == nil) {
-		return nil
-	}
-	cost := float64(max(0, input-cacheRead-cacheWrite))*p.Input + float64(output)*p.Output
-	if p.CacheRead != nil {
+	uncached := input
+	cost := 0.0
+	if cacheRead > 0 && p.CacheRead != nil {
+		uncached -= cacheRead
 		cost += float64(cacheRead) * *p.CacheRead
 	}
-	if p.CacheWrite != nil {
+	if cacheWrite > 0 && p.CacheWrite != nil {
+		uncached -= cacheWrite
 		cost += float64(cacheWrite) * *p.CacheWrite
 	}
+	cost += float64(max(0, uncached))*p.Input + float64(max(0, output))*p.Output
 	cost /= 1_000_000
 	return &cost
 }

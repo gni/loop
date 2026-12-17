@@ -53,6 +53,7 @@ func DefaultConfig() *Config {
 			CollapseResults:    false,
 			HistoryPageSize:    500,
 			ShowTokens:         true,
+			ShowCost:           true,
 			ShowWorkspace:      true,
 			ShowSession:        true,
 			ShowReasoningBadge: true,

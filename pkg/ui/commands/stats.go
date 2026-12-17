@@ -14,9 +14,5 @@ func handleStatsCommand(a *agent.Agent, messages *[]db.Message, theme *style.UIT
 	if messages != nil {
 		msgs = *messages
 	}
-	model := ""
-	if a.Config != nil {
-		model = a.Config.Model
-	}
-	render.RenderStats(w, msgs, model, a.Timing, *theme)
+	render.RenderStats(w, a, msgs, *theme)
 }

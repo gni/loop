@@ -74,6 +74,20 @@ func (cfg *Config) ValidateSettings() error {
 	if err := cfg.Subagents.Validate(); err != nil {
 		return err
 	}
+	for id, p := range cfg.ModelPricing {
+		if err := ValidatePricing("model_pricing."+id, p); err != nil {
+			return err
+		}
+	}
+	for pName, prov := range cfg.Providers {
+		for _, m := range prov.Models {
+			if m.Pricing != nil {
+				if err := ValidatePricing("providers."+pName+".models."+m.ID, *m.Pricing); err != nil {
+					return err
+				}
+			}
+		}
+	}
 	return nil
 }
 

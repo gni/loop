@@ -23,6 +23,14 @@ func UpdatePlanStatus(completed, total int) {
 	ui.StateMu.Unlock()
 }
 
+func UpdateSessionCost(cost float64, known bool) {
+	ui := getUI()
+	ui.StateMu.Lock()
+	ui.State.SessionCost = cost
+	ui.State.HasSessionCost = known
+	ui.StateMu.Unlock()
+}
+
 func UpdateStatus(model string, promptTokens, completionTokens, currentCompletionTokens int, contextLimit int, isGenerating bool, tps float64, activeTasks int, showTokens bool, tokenEstimate ...bool) {
 	estimated := isGenerating
 	if len(tokenEstimate) > 0 {
@@ -107,6 +115,9 @@ func DrawStatusBarLocked(w io.Writer, theme UITheme) {
 	if ui.Config != nil {
 		stateSnapshot.HideWorkspace = !ui.Config.ShowWorkspace
 		stateSnapshot.HideSession = !ui.Config.ShowSession
+		if !ui.Config.ShowCost {
+			stateSnapshot.HasSessionCost = false
+		}
 		showCollapse = ui.Config.ShowCollapseBadge
 		expandTooltips = ui.Config.HoverTooltips
 		nativeScroll = ui.Config.NativeScroll

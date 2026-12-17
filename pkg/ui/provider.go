@@ -57,6 +57,12 @@ func HandleProviderCommand(
 	}
 
 	syncStatus := func() {
+		var msgs []db.Message
+		if messages != nil {
+			msgs = *messages
+		}
+		cost, known := a.CalculateSessionCost(msgs)
+		UpdateSessionCost(cost, known)
 		syncAgentStatus(a, theme, calcHistoryTokens)
 	}
 
