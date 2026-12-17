@@ -43,6 +43,7 @@ type HistoryRenderHooks struct {
 	RenderReasoning      func(w io.Writer, content string, theme style.UITheme)
 	RenderError          func(w io.Writer, content string, theme style.UITheme)
 	ActiveToolCallIDs    map[string]bool
+	LiveToolStatuses     map[string]string
 	CollapseOverrides    map[string]bool
 	OnCollapsibleSection func(id string, collapsed bool, phase CollapsiblePhase)
 }
@@ -78,6 +79,10 @@ func RunningToolStatusLabel(toolName string) string {
 		return "↳ listing…"
 	case "todo":
 		return "↳ updating plan…"
+	case "subagent":
+		return "↳ running subagent…"
+	case "inspect_subagent":
+		return "↳ inspecting subagent…"
 	default:
 		return "↳ running…"
 	}
@@ -382,7 +387,11 @@ func PrintSessionHistory(
 
 				if isActiveTail {
 					runningStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
-					fmt.Fprintln(w, runningStyle.Render(RunningToolStatusLabel(tc.Function.Name)))
+					label := RunningToolStatusLabel(tc.Function.Name)
+					if custom := strings.TrimSpace(hooks.LiveToolStatuses[tc.ID]); custom != "" {
+						label = "  " + custom
+					}
+					fmt.Fprintln(w, runningStyle.Render(label))
 				} else {
 					if len(tc.Function.Arguments) > 0 && IsWriteLikeTool(tc.Function.Name) {
 						RenderToolOutputWithOptions(w, "", false, collapse, theme, tc.Function.Name, tc.Function.Arguments, false, bashSyntaxColor)

@@ -131,7 +131,7 @@ func executeREPLTurn(
 			}
 			source, pasted := interceptor.PastedInputSource(next.Text, next.Pastes)
 			expanded := interceptor.ExpandPromptCodeBlocks(next.Text, next.CodeBlocks)
-			if kiReader.Hist != nil && !strings.HasPrefix(expanded, "/") {
+			if kiReader.Hist != nil && shouldRecordSessionHistory(expanded) {
 				kiReader.Hist.Add(expanded)
 			}
 			attachSource := expanded

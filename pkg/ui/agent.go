@@ -94,10 +94,6 @@ type AgentUIImpl struct {
 	StatusTasksHitbox    *render.Hitbox
 	LastCtrlD            time.Time
 	CtrlDTimer           *time.Timer
-	cursorHiddenByApp    bool
-	blinkHidden          bool
-	blinkAnchor          time.Time
-	blinkResetCh         chan struct{}
 
 	StateMu sync.Mutex
 }

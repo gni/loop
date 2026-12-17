@@ -722,9 +722,10 @@ func (h *ChatHistory) repaintTurnsLocked() {
 		out := &turnReplayWriter{historyPageWriter: historyPageWriter{rows: rows}}
 		rec := newCollapsibleRecorder(rows, func() int { return out.newlines })
 		var activeIDs map[string]bool
+		var liveStatuses map[string]string
 		if turn == h.active && h.a != nil {
 			var liveResults []db.Message
-			liveResults, activeIDs = h.a.LiveParallelState()
+			liveResults, activeIDs, liveStatuses = h.a.LiveParallelState()
 			if len(liveResults) > 0 {
 				existing := make(map[string]bool, len(messages))
 				for _, m := range messages {
@@ -742,7 +743,7 @@ func (h *ChatHistory) repaintTurnsLocked() {
 			}
 		}
 		if len(messages) > 0 {
-			ui.PrintSessionHistoryWithOptions(out, messages, theme, cfgSnapshot, activeIDs, turn.collapseOverrides, rec.onSection)
+			ui.PrintSessionHistoryWithOptions(out, messages, theme, cfgSnapshot, activeIDs, liveStatuses, turn.collapseOverrides, rec.onSection)
 		}
 		if turn == h.active && replay != nil {
 			if len(messages) == 0 || messages[len(messages)-1].Role == "user" {

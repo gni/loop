@@ -257,6 +257,53 @@ func ExtractToolTarget(toolName string, argsJSON string) string {
 		}
 	}
 
+	if toolName == "subagent" {
+		name := domaintool.FirstNonEmpty(getString("name", "profile"), "worker")
+		var tags []string
+		if kind := getString("task_kind", "kind"); kind != "" {
+			tags = append(tags, kind)
+		}
+		if mode := getString("execution_mode", "mode"); mode != "" && mode != "inherit" {
+			tags = append(tags, mode)
+		}
+		if prov := getString("provider"); prov != "" {
+			tags = append(tags, "@"+prov)
+		}
+		if rawTok, ok := argsMap["max_tokens"].(float64); ok && rawTok > 0 {
+			tok := int(rawTok)
+			if tok >= 1000 {
+				tags = append(tags, fmt.Sprintf("%.1fk tok", float64(tok)/1000.0))
+			} else {
+				tags = append(tags, fmt.Sprintf("%d tok", tok))
+			}
+		}
+		for _, key := range []string{"skills", "skill_names"} {
+			if rawSkills, ok := argsMap[key].([]any); ok && len(rawSkills) > 0 {
+				var names []string
+				for _, item := range rawSkills {
+					if s := strings.TrimSpace(fmt.Sprint(item)); s != "" {
+						names = append(names, s)
+					}
+				}
+				if len(names) > 0 {
+					tags = append(tags, "skills:"+strings.Join(names, ","))
+				}
+				break
+			}
+		}
+		if len(tags) > 0 {
+			return fmt.Sprintf("%s [%s]", name, strings.Join(tags, " · "))
+		}
+		return name
+	}
+
+	if toolName == "inspect_subagent" {
+		if id := getString("run_id", "id", "name"); id != "" {
+			return id
+		}
+		return "profiles & runs"
+	}
+
 	if strings.Contains(toolName, "todo") || strings.Contains(toolName, "plan") {
 		return extractTodoTargetFromMap(argsMap)
 	}

@@ -61,7 +61,6 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 	activeTasks := a.CountActiveTasks()
 
 	render.ClearTerminalForStartup(os.Stderr)
-	_, _ = io.WriteString(os.Stderr, terminal.SteadyCursor)
 	terminal.Default().PushTitle(os.Stderr)
 	ui.SetIdleTabTitle(os.Stderr, a, currentSessionID, "")
 	ui.SetScrollRegionOffset(style.ConsoleScrollRegionOffset())
@@ -84,8 +83,6 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 			fmt.Fprintf(os.Stderr, "goodbye! to resume this session, run: loop --session %s (or loop --resume)\r\n", render.SanitizeTerminalText(currentSessionID))
 		}
 	}()
-	stopCursorBlink := ui.GetUI().StartCursorBlink(os.Stderr)
-	defer stopCursorBlink()
 	// Request modified Enter reporting where supported; legacy terminals ignore
 	// these sequences and retain Ctrl+N/Alt+Enter/Ctrl+J as newline shortcuts.
 	restoreKeys := terminal.Default().BeginEnhancedKeys(os.Stderr)
@@ -299,7 +296,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 			continue
 		}
 
-		if !strings.HasPrefix(line, "/") {
+		if shouldRecordSessionHistory(trimmedLine) {
 			hist.Add(line)
 		}
 

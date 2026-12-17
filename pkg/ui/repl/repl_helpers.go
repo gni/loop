@@ -72,9 +72,6 @@ func configureREPLCallbacks(kiReader *interceptor.KeyInterceptorReader, _ *style
 			return
 		}
 		ui.DrawConsoleStaticControlsLocked(kiReader.W, kiReader.Agent, kiReader, true)
-		if seq := ui.GetUI().ResetCursorBlinkSeqLocked(); seq != "" {
-			_, _ = io.WriteString(agent.UnwrapWriter(kiReader.W), seq)
-		}
 	}
 	kiReader.OnClearPromptHint = func() { ui.GetUI().ClearPromptHint() }
 	kiReader.OnRedrawScreen = func() { ui.RedrawScreen(kiReader.W, kiReader.Agent, kiReader) }
@@ -88,9 +85,6 @@ func configureREPLCallbacks(kiReader *interceptor.KeyInterceptorReader, _ *style
 			return
 		}
 		ui.DrawConsoleStaticControlsLocked(targetWriter, kiReader.Agent, kiReader, true)
-		if seq := ui.GetUI().ResetCursorBlinkSeqLocked(); seq != "" {
-			_, _ = io.WriteString(agent.UnwrapWriter(targetWriter), seq)
-		}
 	}
 	kiReader.OnRedrawPromptSeparator = func() {
 		live := kiReader.Agent.LiveSettings()
@@ -299,4 +293,33 @@ func dispatchREPLSlashCommand(a *agent.Agent, line string, messages *[]db.Messag
 	}
 
 	return line, false, false, false
+}
+
+// shouldRecordSessionHistory reports whether a submitted line belongs in the
+// current session's in-memory Up/Down prompt history (including slash commands
+// like /config or /agent, while excluding destructive/control shortcuts).
+func shouldRecordSessionHistory(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" || trimmed == "/" || strings.HasPrefix(trimmed, "/system_event ") {
+		return false
+	}
+	if !strings.HasPrefix(trimmed, "/") {
+		return true
+	}
+	fields := strings.Fields(trimmed)
+	if len(fields) == 0 {
+		return false
+	}
+	cmd := strings.ToLower(fields[0])
+	if cmd == "/cancel" || (cmd == "/stop" && len(fields) == 1) {
+		return false
+	}
+	if canonical := slash.Builtin(cmd); canonical != "" {
+		cmd = canonical
+	}
+	switch cmd {
+	case "/exit", "/quit", "/clear":
+		return false
+	}
+	return true
 }

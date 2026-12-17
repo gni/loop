@@ -123,6 +123,8 @@ func GetToolGlyph(toolName string) string {
 		return "≡"
 	case isAskLike(lower):
 		return "?"
+	case lower == "subagent" || lower == "inspect_subagent":
+		return "◈"
 	default:
 		return "●"
 	}
@@ -286,7 +288,8 @@ func FormatToolTitleForWidth(symbol string, toolName string, path string, theme 
 	if path != "" {
 		relPath := path
 		isNonFilePathTool := toolName == "get_task_status" ||
-			toolName == "stop_task" || toolName == "load_skill" || toolName == "bash"
+			toolName == "stop_task" || toolName == "load_skill" || toolName == "bash" ||
+			toolName == "subagent" || toolName == "inspect_subagent"
 		if toolName != "ls" && !isNonFilePathTool {
 			if wd, err := os.Getwd(); err == nil {
 				if rel, err := filepath.Rel(wd, path); err == nil {

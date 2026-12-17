@@ -141,6 +141,7 @@ func cloneConfig(cfg *Config, seen map[*Config]*Config) *Config {
 	}
 	cloned.MCPServers = CopyMCPServers(cfg.MCPServers)
 	cloned.Providers = CopyProviders(cfg.Providers)
+	cloned.Subagents.Profiles = CopySubagentProfiles(cfg.Subagents.Profiles)
 	cloned.Limits.ReasoningTokenBudgets = maps.Clone(cfg.Limits.ReasoningTokenBudgets)
 	if cfg.ProjectBase != nil {
 		cloned.ProjectBase = cloneConfig(cfg.ProjectBase, seen)

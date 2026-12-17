@@ -42,6 +42,7 @@ var builtins = []Item{
 	{Name: "/compact", Args: "[focus]", Description: "compress history to reclaim context tokens (/compress)", aliases: []string{"/compress"}},
 	{Name: "/context", Args: "[auto|off|<limit>]", Description: "view or configure context window limit", HasSubs: true, aliases: []string{"/ctx"}},
 	{Name: "/tools", Args: "[list|enable|disable|toggle|reset]", Description: "manage and toggle available tools", HasSubs: true, aliases: []string{"/tool"}},
+	{Name: "/agent", Description: "manage subagents (sequential/parallel, endpoints, tokens, skills, profiles)", HasSubs: true, aliases: []string{"/agents", "/subagent", "/subagents"}},
 	{Name: "/mcp", Args: "[list|add|enable|disable|remove|tools]", Description: "manage MCP servers", HasSubs: true, aliases: []string{"/mcps"}},
 	{Name: "/thinking", Args: "[level]", Description: "view or set reasoning effort from off to max", HasSubs: true, aliases: []string{"/reasoning"}},
 	{Name: "/guided", Args: "[on|off|status|plan|approve]", Description: "guide a task through exploration, planning, and execution", HasSubs: true, aliases: []string{"/guide"}},
@@ -109,7 +110,7 @@ func builtinSubcommands(cmd string) []Item {
 			{Name: "/config show", Description: "print current settings", HasSubs: true},
 			{Name: "/config set", Args: "<key> <value>", Description: "set a configuration value", TakesArgs: true, HasSubs: true},
 		}
-		for _, category := range []string{"general", "appearance", "behavior", "context", "tools", "security", "crypt", "limits"} {
+		for _, category := range []string{"general", "appearance", "behavior", "context", "tools", "agents", "security", "crypt", "limits"} {
 			items = append(items,
 				Item{Name: "/config " + category, Description: "edit " + category + " settings"},
 				Item{Name: "/config show " + category, Description: "print " + category + " settings"},
@@ -169,6 +170,19 @@ func builtinSubcommands(cmd string) []Item {
 			{Name: "/session branch", Args: "<id>", Description: "switch to another branch entry", TakesArgs: true},
 			{Name: "/session rename", Args: "<name>", Description: "rename current session", TakesArgs: true},
 			{Name: "/session clear", Description: "clear current session history"},
+		}
+	case "/agent":
+		return []Item{
+			{Name: "/agent", Description: "open interactive subagent configurator"},
+			{Name: "/agent list", Description: "show orchestration settings, profiles, and recent runs"},
+			{Name: "/agent mode", Args: "[sequential|parallel]", Description: "pick or switch sequential (Ansible) vs parallel mode", HasSubs: true},
+			{Name: "/agent mode sequential", Description: "Ansible turn-by-turn mode (one subagent at a time)"},
+			{Name: "/agent mode parallel", Description: "parallel batch mode (multiple visible concurrent subagents)"},
+			{Name: "/agent add", Args: "[name kind prompt]", Description: "create a reusable subagent profile interactively or via args"},
+			{Name: "/agent endpoint", Args: "[profile url|provider|clear]", Description: "connect a subagent to an endpoint URL or saved provider interactively", HasSubs: true},
+			{Name: "/agent remove", Args: "[name]", Description: "pick or delete a saved subagent profile", HasSubs: true},
+			{Name: "/agent runs", Description: "list recent subagent runs"},
+			{Name: "/agent inspect", Args: "[run_id]", Description: "pick or inspect a subagent run transcript", HasSubs: true},
 		}
 	case "/tools":
 		return []Item{

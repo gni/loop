@@ -36,7 +36,16 @@ func isBatchNonBlockingTool(name string) bool {
 
 func bypassesParallelIOSem(name string) bool {
 	norm := tool.NormalizeName(name)
-	return norm == "todo" || norm == "get_task_status"
+	return norm == "todo" || norm == "get_task_status" || norm == "subagent" || norm == "inspect_subagent"
+}
+
+func executeToolCallPrepared(ctx tool.AgentContext, executor tool.ToolExecutor, tc db.ToolCall) (tool.ToolResult, error) {
+	if tc.ID != "" {
+		if aware, ok := executor.(callAwareToolExecutor); ok {
+			return aware.ExecuteForCall(ctx, tc.ID, tc.Function.Arguments)
+		}
+	}
+	return tool.ExecutePreparedResult(ctx, executor, tc.Function.Arguments)
 }
 
 func (e *TurnEngine) prepareDuplicateToolResult(idx int, tc db.ToolCall, output string, sr StreamRenderer) db.Message {

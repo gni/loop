@@ -13,6 +13,7 @@ var builtinNames = map[string]bool{
 	"find_files": true, "list_directory": true,
 	"get_task_status": true, "stop_task": true, "todo": true,
 	"ask_user": true, "load_skill": true, "load_mcp": true, "search_tools": true,
+	"subagent": true, "inspect_subagent": true,
 	"list_mcp_resources": true, "list_mcp_resource_templates": true, "read_mcp_resource": true,
 }
 
@@ -68,6 +69,10 @@ func NormalizeName(name string) string {
 		return "load_skill"
 	case "loadmcp", "use_mcp", "mcp_load", "connect_mcp":
 		return "load_mcp"
+	case "run_subagent", "spawn_subagent", "invoke_subagent", "delegate", "call_subagent":
+		return "subagent"
+	case "list_subagents", "subagent_status", "subagents":
+		return "inspect_subagent"
 	default:
 		return trimmed
 	}

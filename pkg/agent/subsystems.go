@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"loop/pkg/agent/tool"
@@ -118,6 +119,8 @@ type turnRuntimeState struct {
 	stagedAttachments         []StagedAttachment
 	skillWarnings             []string
 	liveToolResults           map[string]db.Message
+	liveToolStatuses          map[string]string
+	liveStatusDirty           atomic.Bool
 	activeParallelCallIDs     map[string]bool
 	instructionDecisionDigest [32]byte
 	instructionDecisionSet    bool

@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/agent/tool"
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/ui/style"
@@ -104,11 +103,17 @@ func (e *TurnEngine) ExecuteToolCallAt(
 			}
 		}
 		if !hasInlineWrite {
+			hasPreviewAfter := false
 			if inspector, ok := sr.(PreviewTailInspector); ok && inspector.HasPreviewAfter(idx) {
+				hasPreviewAfter = true
+			}
+			if tc.Function.Name == "subagent" || hasPreviewAfter {
 				repaintedSingle = true
 				repaintSingle()
-				if resetter, ok := sr.(UnexecutedPreviewResetter); ok {
-					resetter.ResetUnexecutedPreviews(idx + 1)
+				if hasPreviewAfter {
+					if resetter, ok := sr.(UnexecutedPreviewResetter); ok {
+						resetter.ResetUnexecutedPreviews(idx + 1)
+					}
 				}
 			}
 		}
@@ -153,7 +158,7 @@ func (e *TurnEngine) ExecuteToolCallAt(
 					loader.ShowDots()
 				}
 			}
-			plan.rich, plan.toolErr = e.executeToolWithProgress(plan.executor, tc, sr)
+			plan.rich, plan.toolErr = e.executeToolWithProgress(plan.executor, tc, sr, repaintSingle)
 			plan.output = plan.rich.Output
 			if ctx.Err() != nil {
 				retainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
@@ -319,7 +324,7 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 			}
 
 			p.started = true
-			rich, err := tool.ExecutePreparedResult(executionContext(e, a), p.executor, p.call.Function.Arguments)
+			rich, err := executeToolCallPrepared(executionContext(e, a), p.executor, p.call)
 			p.rich = rich
 			if ctx.Err() != nil {
 				p.toolErr = ctx.Err()
@@ -357,6 +362,9 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 			batchReady = append(batchReady, completedIndex)
 		case <-refresh.C:
 			a.refreshStreamPresentation(sr)
+			if liveRepaint && a.ConsumeLiveStatusDirty() {
+				repaintBatch()
+			}
 			continue
 		}
 		// Coalesce completions already queued in ready so simultaneous fast

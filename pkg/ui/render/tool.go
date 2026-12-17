@@ -212,6 +212,18 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 			renderTaskSummary(w, theme, toolName, argsJSON, output, collapse)
 			return
 		}
+		if toolName == "subagent" && collapse {
+			trimmed := strings.TrimRight(output, "\r\n")
+			first, rest, hasRest := strings.Cut(trimmed, "\n")
+			summary := strings.Trim(strings.TrimSpace(first), "[]")
+			if summary != "" {
+				fmt.Fprintln(w, style.NewStyle().Foreground(theme.Success).Render("⎿  "+summary))
+			}
+			if hasRest && strings.TrimSpace(rest) != "" {
+				RenderCollapsedNotice(w, strings.Count(strings.TrimRight(rest, "\r\n"), "\n")+1, theme)
+			}
+			return
+		}
 	}
 
 	if isError && toolName == "bash" && bodyWasStreamed {

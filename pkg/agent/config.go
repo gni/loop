@@ -175,6 +175,7 @@ func (a *Agent) httpClientForConfig(next *config.Config) (*http.Client, error) {
 	}
 	nextTransport := transport.Clone()
 	nextTransport.TLSClientConfig = tlsConfig
+	nextTransport.MaxIdleConnsPerHost = max(nextTransport.MaxIdleConnsPerHost, 16)
 	client := *previous
 	client.Transport = nextTransport
 	return &client, nil

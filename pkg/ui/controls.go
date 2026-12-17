@@ -251,9 +251,6 @@ func ResetPromptAfterSubmit(w io.Writer, a *agent.Agent, ppWriter *PromptPreserv
 		ppWriter.SetPromptPositionLocked(height-2, 1+prefixCells)
 	}
 	DrawStatusBarLocked(wrappedFrame, theme)
-	if seq := state.ResetCursorBlinkSeqLocked(); seq != "" {
-		frame.WriteString(seq)
-	}
 	frame.WriteString(terminal.EndSyncOutput)
 	_, _ = w.Write(frame.Bytes())
 	return height

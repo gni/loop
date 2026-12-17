@@ -131,6 +131,9 @@ func CanonicalSetting(key, value string) (string, string, error) {
 		"auto_adapt": "auto_adapt_context", "direct": "direct_commands", "stream": "stream_writes", "stream_write": "stream_writes", "persistent_shell": "persistent_bash", "atomic_write": "atomic_writes", "file_guard_off": "disable_file_observation_guard", "skip": "skip_verify",
 		"fail_fast": "batch_fail_fast", "stop_on_batch_failure": "batch_fail_fast", "batch_lock": "batch_fail_fast",
 		"pqc": "crypt.enabled", "pqc_suite": "crypt.suite", "pqc_strict_tls": "crypt.strict_tls",
+		"subagent_mode": "subagents.execution_mode", "agents_mode": "subagents.execution_mode", "subagents_mode": "subagents.execution_mode",
+		"subagent_parallel": "subagents.max_parallel", "subagent_tokens": "subagents.default_max_tokens", "subagent_steps": "subagents.default_max_steps",
+		"subagent_depth": "subagents.max_depth", "max_subagent_depth": "subagents.max_depth",
 		"url": "endpoint", "key": "api_key", "temp": "temperature", "reasoning": "reasoning_effort", "before_hook": "before_tool_hook", "after_hook": "after_tool_hook",
 		"page_size": "history_page_size", "history_chunk": "history_page_size", "history_lines": "history_page_size", "syntax": "syntax_theme",
 		"context_limit": "context_window_limit", "context": "context_window_limit", "min_context": "min_context_window", "compress_threshold": "compression_threshold", "compression_ratio": "compression_threshold",
@@ -170,6 +173,9 @@ func (cfg *Config) SetValue(key, value string) error {
 	}
 	if strings.HasPrefix(key, "crypt.") {
 		return cfg.SetCryptValue(key, value)
+	}
+	if strings.HasPrefix(key, "subagents.") {
+		return cfg.SetSubagentValue(key, value)
 	}
 	field, ok := settingField(key)
 	if !ok {
@@ -248,6 +254,9 @@ func (cfg *Config) SetValue(key, value string) error {
 	if key == "crypt" {
 		cfg.Crypt.normalize()
 	}
+	if key == "subagents" {
+		cfg.Subagents.Normalize()
+	}
 	if key == "auto_approve" && cfg.AutoApprove {
 		cfg.GuidedMode = false
 	}
@@ -263,6 +272,9 @@ func (cfg *Config) SettingValue(key string) (string, error) {
 	}
 	if strings.HasPrefix(lower, "crypt.") {
 		return cfg.CryptSettingValue(key)
+	}
+	if strings.HasPrefix(lower, "subagents.") {
+		return cfg.SubagentSettingValue(key)
 	}
 	field, ok := settingField(key)
 	if !ok {

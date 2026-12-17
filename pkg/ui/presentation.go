@@ -13,11 +13,11 @@ import (
 )
 
 func PrintSessionHistory(w io.Writer, messages []db.Message, theme UITheme, cfg *config.Config) {
-	PrintSessionHistoryWithActiveCalls(w, messages, theme, cfg, nil)
+	PrintSessionHistoryWithActiveCalls(w, messages, theme, cfg, nil, nil)
 }
 
-func PrintSessionHistoryWithActiveCalls(w io.Writer, messages []db.Message, theme UITheme, cfg *config.Config, activeToolCallIDs map[string]bool) {
-	PrintSessionHistoryWithOptions(w, messages, theme, cfg, activeToolCallIDs, nil, nil)
+func PrintSessionHistoryWithActiveCalls(w io.Writer, messages []db.Message, theme UITheme, cfg *config.Config, activeToolCallIDs map[string]bool, liveToolStatuses map[string]string) {
+	PrintSessionHistoryWithOptions(w, messages, theme, cfg, activeToolCallIDs, liveToolStatuses, nil, nil)
 }
 
 func PrintSessionHistoryWithOptions(
@@ -26,6 +26,7 @@ func PrintSessionHistoryWithOptions(
 	theme UITheme,
 	cfg *config.Config,
 	activeToolCallIDs map[string]bool,
+	liveToolStatuses map[string]string,
 	collapseOverrides map[string]bool,
 	onCollapsible func(id string, collapsed bool, phase render.CollapsiblePhase),
 ) {
@@ -42,6 +43,7 @@ func PrintSessionHistoryWithOptions(
 		RenderMarkdown:       render.RenderMarkdownContent,
 		RenderReasoning:      render.RenderReasoningMarkdownContent,
 		ActiveToolCallIDs:    activeToolCallIDs,
+		LiveToolStatuses:     liveToolStatuses,
 		CollapseOverrides:    collapseOverrides,
 		OnCollapsibleSection: onCollapsible,
 	}

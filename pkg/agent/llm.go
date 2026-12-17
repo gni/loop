@@ -243,10 +243,14 @@ func (a *Agent) inferenceProvider(ctx context.Context) LLMProvider {
 func (a *Agent) acquireInference(ctx context.Context) (func(), error) {
 	cfg := a.configForRun(ctx)
 	endpoint := ""
+	limit := 1
 	if cfg != nil {
 		endpoint = cfg.Endpoint
+		if cfg.Subagents.ParallelInference && cfg.Subagents.MaxParallel > 1 {
+			limit = cfg.Subagents.MaxParallel
+		}
 	}
-	return run.SharedInferenceQueue(endpoint).Acquire(ctx)
+	return run.SharedInferenceQueueWithLimit(endpoint, limit).Acquire(ctx)
 }
 
 func (a *Agent) StreamChatCompletions(ctx context.Context, messages []db.Message, allowlist []string, chunks chan<- StreamChunk) (*db.Message, error) {

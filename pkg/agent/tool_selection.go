@@ -63,6 +63,8 @@ func (a *Agent) toolUnavailableInContext(cfg *config.Config, name string) bool {
 		return mode == "disabled" || (a.Inquirer == nil && a.UI == nil && mode != "auto_recommended")
 	case "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource":
 		return !a.hasEnabledMCPServers(cfg)
+	case "subagent", "inspect_subagent":
+		return !a.SubagentsAvailable()
 	}
 	return false
 }
@@ -135,12 +137,12 @@ func (a *Agent) inferenceExecutors(ctx context.Context, allowlist []string) []to
 			return false
 		}
 		switch name {
-		case "ask_user", "load_skill", "load_mcp":
+		case "ask_user", "load_skill", "load_mcp", "subagent":
 			return false
 		case "todo":
 			return !a.IsGuidedMode()
-		case "get_task_status", "stop_task":
-			return true // Auto-exposed when a background task spawns.
+		case "get_task_status", "stop_task", "inspect_subagent":
+			return true // Auto-exposed when a background task or subagent runs.
 		case "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource":
 			discoverable = true
 			return true

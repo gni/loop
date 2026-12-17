@@ -110,6 +110,7 @@ func DefaultConfig() *Config {
 		ProjectResources: true,
 		Limits:           limits.Defaults(),
 		Crypt:            DefaultCryptConfig(),
+		Subagents:        DefaultSubagentsConfig(),
 	}
 }
 
@@ -179,6 +180,7 @@ func (cfg *Config) applyDefaults() {
 	}
 	cfg.Limits = limits.Resolve(cfg.Limits)
 	cfg.Crypt.normalize()
+	cfg.Subagents.Normalize()
 	cfg.NormalizeSafety()
 }
 

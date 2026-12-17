@@ -156,9 +156,10 @@ type Config struct {
 	TLSConfig
 	ResourceConfig
 
-	Nostop NostopConfig  `json:"nostop"`
-	Limits limits.Limits `json:"limits"`
-	Crypt  CryptConfig   `json:"crypt"`
+	Nostop    NostopConfig    `json:"nostop"`
+	Limits    limits.Limits   `json:"limits"`
+	Crypt     CryptConfig     `json:"crypt"`
+	Subagents SubagentsConfig `json:"subagents"`
 
 	Sources          map[string]string `json:"-"`
 	ProjectPath      string            `json:"-"`

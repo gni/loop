@@ -382,6 +382,9 @@ func HandleSlashCommand(
 	case "/mcp":
 		ui.HandleMCPCommand(a, parts, messages, *theme, w, kiReader)
 		return true, false
+	case "/agent":
+		handleAgentCommand(a, line, parts, messages, theme, w, kiReader, calcHistoryTokens)
+		return true, false
 	case "/reload":
 		handleReloadCommand(a, theme, w, kiReader)
 		return true, false

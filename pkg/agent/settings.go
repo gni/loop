@@ -292,6 +292,9 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	cur.MemoryPolicy = normalizedNext.MemoryPolicy
 	cur.DebugLogPayloads = normalizedNext.DebugLogPayloads
 	cur.Nostop = normalizedNext.Nostop
+	cur.Subagents = normalizedNext.Subagents
+	cur.Subagents.Profiles = config.CopySubagentProfiles(normalizedNext.Subagents.Profiles)
+	cur.Subagents.Normalize()
 	cur.Limits = limits.Resolve(normalizedNext.Limits)
 	cur.NormalizeSafety()
 
@@ -328,16 +331,21 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 }
 
 type promptAffectingLiveState struct {
-	toolExposure       string
-	contextFiles       bool
-	memoryPolicy       string
-	contextProfile     string
-	contextWindowLimit int
-	autoAdaptContext   bool
-	minContextWindow   int
-	askUserMode        string
-	persistentBash     bool
-	strictSyntax       bool
+	toolExposure         string
+	contextFiles         bool
+	memoryPolicy         string
+	contextProfile       string
+	contextWindowLimit   int
+	autoAdaptContext     bool
+	minContextWindow     int
+	askUserMode          string
+	persistentBash       bool
+	strictSyntax         bool
+	subagentsEnabled     bool
+	subagentsMode        string
+	subagentsMaxParallel int
+	subagentsMaxDepth    int
+	subagentsProfiles    int
 }
 
 func livePromptState(cfg *config.Config) promptAffectingLiveState {
@@ -345,15 +353,20 @@ func livePromptState(cfg *config.Config) promptAffectingLiveState {
 		return promptAffectingLiveState{}
 	}
 	return promptAffectingLiveState{
-		toolExposure:       cfg.ToolExposure,
-		contextFiles:       cfg.ContextFiles,
-		memoryPolicy:       cfg.MemoryPolicy,
-		contextProfile:     cfg.ContextProfile,
-		contextWindowLimit: cfg.ContextWindowLimit,
-		autoAdaptContext:   cfg.AutoAdaptContext,
-		minContextWindow:   cfg.MinContextWindow,
-		askUserMode:        cfg.AskUserMode,
-		persistentBash:     cfg.PersistentBash,
-		strictSyntax:       cfg.StrictSyntax,
+		toolExposure:         cfg.ToolExposure,
+		contextFiles:         cfg.ContextFiles,
+		memoryPolicy:         cfg.MemoryPolicy,
+		contextProfile:       cfg.ContextProfile,
+		contextWindowLimit:   cfg.ContextWindowLimit,
+		autoAdaptContext:     cfg.AutoAdaptContext,
+		minContextWindow:     cfg.MinContextWindow,
+		askUserMode:          cfg.AskUserMode,
+		persistentBash:       cfg.PersistentBash,
+		strictSyntax:         cfg.StrictSyntax,
+		subagentsEnabled:     cfg.Subagents.Enabled,
+		subagentsMode:        cfg.Subagents.ExecutionMode,
+		subagentsMaxParallel: cfg.Subagents.MaxParallel,
+		subagentsMaxDepth:    cfg.Subagents.MaxDepth,
+		subagentsProfiles:    len(cfg.Subagents.Profiles),
 	}
 }

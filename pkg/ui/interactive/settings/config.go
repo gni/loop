@@ -22,8 +22,10 @@ func ResolveConfigCategory(raw string) (string, bool) {
 		return "general", true
 	case "appearance", "ui", "display", "theme", "visual":
 		return "appearance", true
-	case "behavior", "agent", "workflow", "execution":
+	case "behavior", "workflow", "execution":
 		return "behavior", true
+	case "agents", "agent", "subagents", "subagent":
+		return "agents", true
 	case "context", "memory", "compression":
 		return "context", true
 	case "tools", "mcp", "plugins", "hooks", "debug":
@@ -228,6 +230,32 @@ func buildConfigCategories(cloned *config.Config) []interactive.SettingCategory 
 		merged := append(append([]*interactive.SettingItem(nil), baseGeneral...), leftovers...)
 		categories[0].Items = func() []*interactive.SettingItem { return merged }
 	}
+
+	// Agents category tab.
+	subagentItems := interactive.BuildSubagentGlobalItems(cloned)
+	for _, it := range subagentItems {
+		it.Category = "Agents"
+	}
+	resetSubagents := &interactive.SettingItem{
+		ID:          "reset_subagents",
+		Name:        "reset subagent orchestration defaults",
+		Category:    "Agents",
+		Description: "Restore global subagent orchestration defaults (preserves saved profiles)",
+		Value:       func() string { return config.FormatSubagentsSummary(cloned.Subagents) },
+		OnAction: func() error {
+			profiles := config.CopySubagentProfiles(cloned.Subagents.Profiles)
+			cloned.Subagents = config.DefaultSubagentsConfig()
+			cloned.Subagents.Profiles = profiles
+			return nil
+		},
+	}
+	agentsItems := append(subagentItems, resetSubagents)
+	categories = append(categories, interactive.SettingCategory{
+		ID:          "agents",
+		Label:       "Agents",
+		Description: "Subagent orchestration mode (sequential Ansible vs parallel), concurrency, token/step budgets (use /agent for profiles)",
+		Items:       func() []*interactive.SettingItem { return agentsItems },
+	})
 
 	// Limits category tab.
 	limitsWithReset := make([]*interactive.SettingItem, 0, len(limitItems)+1)

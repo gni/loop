@@ -254,7 +254,7 @@ func (h *ChatHistory) renderTurnPageLocked(turn *displayTurn, overrides map[stri
 	rows := h.buffer.NewHistoryPage()
 	out := &turnReplayWriter{historyPageWriter: historyPageWriter{rows: rows}}
 	rec := newCollapsibleRecorder(rows, func() int { return out.newlines })
-	ui.PrintSessionHistoryWithOptions(out, messages, theme, cfgSnapshot, nil, overrides, rec.onSection)
+	ui.PrintSessionHistoryWithOptions(out, messages, theme, cfgSnapshot, nil, nil, overrides, rec.onSection)
 	if err := errors.Join(rows.Err(), out.err); err != nil {
 		_ = rows.Close()
 		return nil, nil, fmt.Errorf("rebuild display turn: %w", err)

@@ -34,10 +34,16 @@ func toolNames(tools []tool.Tool) []string {
 
 func TestCoreToolsAndDiscovery(t *testing.T) {
 	a := testAgent(t)
-	want := []string{"bash", "edit", "find_files", "grep", "list_directory", "read", "write"}
+	want := []string{"bash", "edit", "find_files", "grep", "list_directory", "read", "subagent", "write"}
 	if got := toolNames(a.inferenceTools(t.Context(), nil)); !slices.Equal(got, want) {
 		t.Fatalf("core tools = %v, want %v", got, want)
 	}
+	a.Config.Subagents.Enabled = false
+	wantNoSub := []string{"bash", "edit", "find_files", "grep", "list_directory", "read", "write"}
+	if got := toolNames(a.inferenceTools(t.Context(), nil)); !slices.Equal(got, wantNoSub) {
+		t.Fatalf("core tools without subagents = %v, want %v", got, wantNoSub)
+	}
+	a.Config.Subagents.Enabled = true
 	search, _ := a.Registry.Lookup("search_tools")
 	if _, err := search.Execute(a, `{"query":"get_task_status"}`); err != nil {
 		t.Fatal(err)

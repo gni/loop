@@ -20,6 +20,8 @@ var compactToolDescriptions = map[string]string{
 	"read_mcp_resource":           "Read MCP resource by server and URI.",
 	"get_task_status":             "Check background task status and output.",
 	"stop_task":                   "Stop background task.",
+	"subagent":                    "Delegate bounded task to configurable subagent (name, task, task_kind, execution_mode, skills, max_tokens, max_steps).",
+	"inspect_subagent":            "List subagent profiles/runs or inspect one run_id transcript.",
 }
 
 var compactParameterHints = map[string]map[string]string{

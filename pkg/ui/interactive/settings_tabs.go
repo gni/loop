@@ -313,35 +313,17 @@ func RunCategorizedSettingsLoop(
 				noticeText = ""
 			}
 			continue
-		case "\x1b[C", "\x1bOC": // Right: step option/bool, or next category
-			if len(items) > 0 && items[selectedIdx].CanStep() {
-				if err := items[selectedIdx].StepOption(1); err != nil {
-					noticeText = err.Error()
-					noticeIsError = true
-				} else {
-					noticeText = fmt.Sprintf("%s -> %s (press Esc or Ctrl+S to save)", items[selectedIdx].Name, items[selectedIdx].Value())
-					noticeIsError = false
-				}
-				comp.Invalidate()
-			} else if !searching {
-				activeCat = (activeCat + 1) % len(categories)
-				noticeText = ""
-			}
+		case "\x1b[C", "\x1bOC": // Right: next category
+			activeCat = (activeCat + 1) % len(categories)
+			searchQuery = ""
+			searchSelected = 0
+			noticeText = ""
 			continue
-		case "\x1b[D", "\x1bOD": // Left: rewind option/bool, or previous category
-			if len(items) > 0 && items[selectedIdx].CanStep() {
-				if err := items[selectedIdx].StepOption(-1); err != nil {
-					noticeText = err.Error()
-					noticeIsError = true
-				} else {
-					noticeText = fmt.Sprintf("%s -> %s (press Esc or Ctrl+S to save)", items[selectedIdx].Name, items[selectedIdx].Value())
-					noticeIsError = false
-				}
-				comp.Invalidate()
-			} else if !searching {
-				activeCat = (activeCat - 1 + len(categories)) % len(categories)
-				noticeText = ""
-			}
+		case "\x1b[D", "\x1bOD": // Left: previous category
+			activeCat = (activeCat - 1 + len(categories)) % len(categories)
+			searchQuery = ""
+			searchSelected = 0
+			noticeText = ""
 			continue
 		case "\x13": // Ctrl+S: save and exit
 			return nil
@@ -570,9 +552,9 @@ func renderCategorizedSettingsRows(
 			hint := "Enter edit"
 			switch {
 			case it.IsBool:
-				hint = "Enter/Space/←→ or click toggle"
+				hint = "Space/Enter or click toggle"
 			case len(it.Options) > 0:
-				hint = "←→/Space cycle · Enter/click pick from list"
+				hint = "Space cycle · Enter/click pick from list"
 			case it.OnAction != nil:
 				hint = "Enter/click run action"
 			}
@@ -592,12 +574,12 @@ func renderCategorizedSettingsRows(
 
 	rows = append(rows, extras...)
 
-	footer := "  Tab/Shift+Tab category · ↑↓ move · ←→/Space cycle · Enter/click edit · Esc/Ctrl+S save · Ctrl+C cancel"
+	footer := "  ←→/Tab category · ↑↓ move · Space cycle · Enter/click edit · Esc/Ctrl+S save · Ctrl+C cancel"
 	if availW < 104 {
-		footer = "  Tab cat · ↑↓ move · ←→ cycle · Enter/click · Esc/Ctrl+S save · Ctrl+C cancel"
+		footer = "  ←→/Tab cat · ↑↓ move · Space/Enter · Esc/Ctrl+S save · Ctrl+C cancel"
 	}
 	if availW < 78 {
-		footer = "  Tab cat · ↑↓ · Enter · Esc save · Ctrl+C cancel"
+		footer = "  ←→/Tab cat · ↑↓ · Enter · Esc save · Ctrl+C cancel"
 	}
 	if availW < 50 {
 		footer = "  Tab · ↑↓ · Esc save · ^C cancel"

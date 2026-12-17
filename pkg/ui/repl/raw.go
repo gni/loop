@@ -572,6 +572,9 @@ func startREPLRawInputDispatcher(rawChan <-chan byte, kiReader *interceptor.KeyI
 						continue
 					}
 					if handleActiveTurnSlashCommand(kiReader, parts, cancelFunc, abortOperation, showQueueNotice) {
+						if kiReader.Hist != nil && shouldRecordSessionHistory(source) {
+							kiReader.Hist.Add(source)
+						}
 						continue
 					}
 				}

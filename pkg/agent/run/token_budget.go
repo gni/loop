@@ -12,6 +12,7 @@ type requestBudgetKey struct{}
 type totalBudgetKey struct{}
 type totalBudget struct {
 	sync.Mutex
+	limit     int
 	remaining int
 }
 type requestBudget struct {
@@ -22,7 +23,30 @@ type requestBudget struct {
 }
 
 func withTotalTokenBudget(ctx context.Context, limit int) context.Context {
-	return context.WithValue(ctx, totalBudgetKey{}, &totalBudget{remaining: limit})
+	return WithTotalTokenBudget(ctx, limit)
+}
+
+// WithTotalTokenBudget attaches a hard cumulative token budget across all
+// inference requests (including compaction and retries) executed under ctx.
+func WithTotalTokenBudget(ctx context.Context, limit int) context.Context {
+	if limit <= 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, totalBudgetKey{}, &totalBudget{limit: limit, remaining: limit})
+}
+
+// TotalTokenBudgetUsage reports tokens consumed and the total budget cap for ctx.
+func TotalTokenBudgetUsage(ctx context.Context) (used, limit int) {
+	if ctx == nil {
+		return 0, 0
+	}
+	total, _ := ctx.Value(totalBudgetKey{}).(*totalBudget)
+	if total == nil {
+		return 0, 0
+	}
+	total.Lock()
+	defer total.Unlock()
+	return max(0, total.limit-total.remaining), total.limit
 }
 
 // EnsureRequestBudget gives every inference, including compaction, its own

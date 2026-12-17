@@ -302,6 +302,47 @@ func (a *Agent) SetActiveParallelBatch(callIDs []string) {
 		}
 	}
 	a.liveToolResults = make(map[string]db.Message, len(callIDs))
+	a.liveToolStatuses = make(map[string]string, len(callIDs))
+	a.liveStatusDirty.Store(false)
+}
+
+// SetLiveToolStatus updates the in-flight status line rendered beneath a
+// running tool call (such as parallel or sequential subagents).
+func (a *Agent) SetLiveToolStatus(callID, status string) {
+	if a == nil || callID == "" {
+		return
+	}
+	a.stateMu.Lock()
+	if a.liveToolStatuses == nil {
+		a.liveToolStatuses = make(map[string]string)
+	}
+	if a.liveToolStatuses[callID] != status {
+		a.liveToolStatuses[callID] = status
+		a.liveStatusDirty.Store(true)
+	}
+	a.stateMu.Unlock()
+}
+
+// ClearLiveToolStatus removes the in-flight status line for callID.
+func (a *Agent) ClearLiveToolStatus(callID string) {
+	if a == nil || callID == "" {
+		return
+	}
+	a.stateMu.Lock()
+	if len(a.liveToolStatuses) > 0 {
+		delete(a.liveToolStatuses, callID)
+		a.liveStatusDirty.Store(true)
+	}
+	a.stateMu.Unlock()
+}
+
+// ConsumeLiveStatusDirty reports whether any in-flight tool status changed since
+// the previous active-turn repaint and clears the dirty flag.
+func (a *Agent) ConsumeLiveStatusDirty() bool {
+	if a == nil {
+		return false
+	}
+	return a.liveStatusDirty.Swap(false)
 }
 
 // SetLiveToolResult publishes a completed parallel tool result for immediate
@@ -315,6 +356,9 @@ func (a *Agent) SetLiveToolResult(msg db.Message) {
 		a.liveToolResults = make(map[string]db.Message)
 	}
 	a.liveToolResults[msg.ToolCallID] = message.Clone(msg)
+	if len(a.liveToolStatuses) > 0 {
+		delete(a.liveToolStatuses, msg.ToolCallID)
+	}
 	a.stateMu.Unlock()
 }
 
@@ -326,14 +370,17 @@ func (a *Agent) ClearLiveParallelBatch() {
 	a.stateMu.Lock()
 	a.activeParallelCallIDs = nil
 	a.liveToolResults = nil
+	a.liveToolStatuses = nil
+	a.liveStatusDirty.Store(false)
 	a.stateMu.Unlock()
 }
 
 // LiveParallelState returns a thread-safe snapshot of in-flight parallel batch
-// call IDs and any results already completed ahead of model-order persistence.
-func (a *Agent) LiveParallelState() (results []db.Message, activeIDs map[string]bool) {
+// call IDs, completed results ahead of model-order persistence, and live status
+// lines for active calls.
+func (a *Agent) LiveParallelState() (results []db.Message, activeIDs map[string]bool, statuses map[string]string) {
 	if a == nil {
-		return nil, nil
+		return nil, nil, nil
 	}
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
@@ -347,5 +394,9 @@ func (a *Agent) LiveParallelState() (results []db.Message, activeIDs map[string]
 		activeIDs = make(map[string]bool, len(a.activeParallelCallIDs))
 		maps.Copy(activeIDs, a.activeParallelCallIDs)
 	}
-	return results, activeIDs
+	if len(a.liveToolStatuses) > 0 {
+		statuses = make(map[string]string, len(a.liveToolStatuses))
+		maps.Copy(statuses, a.liveToolStatuses)
+	}
+	return results, activeIDs, statuses
 }

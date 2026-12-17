@@ -22,6 +22,7 @@ type SystemPromptConfig struct {
 	MemoryContext   string
 	ProjectContext  string
 	ActiveTasks     []TaskInfo
+	SubagentSummary string
 	UserGuidelines  string
 	Tools           []ToolEntry
 	Allowlist       []string
@@ -164,6 +165,9 @@ func BuildSystemPrompt(cfg SystemPromptConfig) string {
 		}
 		sb.WriteString("</background_tasks>\n")
 	}
+	if cfg.SubagentSummary != "" && toolNames["subagent"] {
+		fmt.Fprintf(&sb, "\n<subagents>\n%s\n</subagents>\n", strings.TrimSpace(cfg.SubagentSummary))
+	}
 
 	return strings.TrimSpace(sb.String())
 }
@@ -206,8 +210,10 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, _ bool) SystemPromptC
 		SkipObservation: skipObservation,
 		SequentialTools: sequentialTools,
 		Skills:          a.GetActiveSkills(),
+		LoadedSkills:    a.preloadedSkillList(),
 		MemoryContext:   a.LoadMemoryContext(),
 		ProjectContext:  projectCtx,
+		SubagentSummary: a.subagentPromptSummary(),
 		Allowlist:       allowlist,
 		Tools:           promptToolEntries(a.inferenceExecutors(a.Context(), allowlist)),
 	}

@@ -119,6 +119,20 @@ func slashOptions(a *agent.Agent, cmd, rest string) []slash.Item {
 			}
 			a.LLMProviderMu.RUnlock()
 		}
+	case "/agent":
+		if a == nil {
+			return nil
+		}
+		if nested && (sub == "remove" || sub == "delete" || sub == "rm" || sub == "endpoint" || sub == "connect" || sub == "provider") {
+			cfg := a.SubagentsConfig()
+			for _, name := range slices.Sorted(maps.Keys(cfg.Profiles)) {
+				add(name, cfg.Profiles[name].TaskKind+" profile")
+			}
+		} else if nested && (sub == "inspect" || sub == "show") {
+			for _, r := range a.SubagentRuns() {
+				add(r.ID, fmt.Sprintf("%s (%s · %s)", r.Name, r.TaskKind, r.Status))
+			}
+		}
 	case "/tools":
 		if nested && (sub == "enable" || sub == "disable" || sub == "toggle") {
 			if sub == "enable" {

@@ -193,7 +193,11 @@ func (e *TurnEngine) canRunToolInParallel(tc db.ToolCall) bool {
 	if policy.ReadOnly && policy.Parallel {
 		return true
 	}
-	return tool.NormalizeName(tc.Function.Name) == "bash" && bashtool.IsReadOnlyArguments(tc.Function.Arguments)
+	norm := tool.NormalizeName(tc.Function.Name)
+	if norm == "subagent" && policy.Parallel {
+		return true
+	}
+	return norm == "bash" && bashtool.IsReadOnlyArguments(tc.Function.Arguments)
 }
 
 // parallelMutationTargets extracts canonical target paths for an edit or write

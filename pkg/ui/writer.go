@@ -161,7 +161,6 @@ func (p *PromptPreservingWriter) SetCursorHidden(hidden bool) {
 	TerminalMu.Lock()
 	defer TerminalMu.Unlock()
 	p.cursorHidden = hidden
-	getUI().SetAppCursorHiddenLocked(hidden)
 	if p.blockedByAltOrMenu() {
 		return
 	}

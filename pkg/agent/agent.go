@@ -30,6 +30,7 @@ type Agent struct {
 	turnRuntimeState
 	coordinationState
 	sessionModelsState
+	subagentState
 
 	Lifetime       context.Context
 	CancelLifetime context.CancelFunc
@@ -120,6 +121,8 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 	a.Registry.Register(tool.NewTaskKillTool())
 	a.Registry.Register(tool.NewTodoTool())
 	a.Registry.Register(tool.NewAskUserTool())
+	a.Registry.Register(a.newSubagentTool())
+	a.Registry.Register(a.newInspectSubagentTool())
 
 	if a.Config != nil && a.Config.LocalPlugins {
 		for _, dir := range a.pluginDirsForConfig(a.Config) {

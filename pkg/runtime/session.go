@@ -183,6 +183,7 @@ func NewContext(ctx context.Context, options Options) (*Session, error) {
 			transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
 		}
 		transport.TLSClientConfig = tls
+		transport.MaxIdleConnsPerHost = max(transport.MaxIdleConnsPerHost, 16)
 		client = &http.Client{Transport: transport}
 	}
 	s := &Session{Store: store, ID: id, Workspace: workspace, options: options, startupTools: startupTools, idle: make(chan struct{})}

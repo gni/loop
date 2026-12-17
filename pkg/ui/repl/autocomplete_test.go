@@ -175,3 +175,43 @@ func TestPasteCannotSelectSuggestedCommand(t *testing.T) {
 		}
 	}
 }
+
+func TestSessionHistoryRecallsAndReexecutesSlashCommands(t *testing.T) {
+	for _, keep := range []string{"/config", "/agent", "/agent mode parallel", "explain main.go"} {
+		if !shouldRecordSessionHistory(keep) {
+			t.Errorf("expected %q to be recorded in current session history", keep)
+		}
+	}
+	for _, skip := range []string{"", "   ", "/", "/exit", "/quit", "/clear", "/cancel", "/stop", "/system_event done"} {
+		if shouldRecordSessionHistory(skip) {
+			t.Errorf("expected %q to be excluded from session history", skip)
+		}
+	}
+
+	hist := ui.NewCustomHistory()
+	hist.Add("fix auth bug")
+	hist.Add("/config")
+
+	a := completionAgent(t)
+	reader := &interceptor.KeyInterceptorReader{Hist: hist, HistoryIndex: -1}
+	menu := &pasteTestMenu{open: true}
+	editor := NewPromptEditor(a, hist, reader, menu)
+
+	// Up arrow recalls /config without opening the slash menu; Enter executes it verbatim.
+	editor.pending = append([]byte(string(interceptor.PromptUpKey)), '\r')
+	line, err := editor.ReadLine()
+	if err != nil || line != "/config" {
+		t.Fatalf("Up+Enter recalled %q, err=%v; want /config", line, err)
+	}
+	if menu.open {
+		t.Fatalf("expected slash menu to stay closed when recalling /config from history")
+	}
+
+	// Two Up arrows step cleanly past /config to the earlier prompt.
+	reader.ResetHistoryIndex()
+	editor.pending = append([]byte(string(interceptor.PromptUpKey)+string(interceptor.PromptUpKey)), '\r')
+	line, err = editor.ReadLine()
+	if err != nil || line != "fix auth bug" {
+		t.Fatalf("Up+Up+Enter recalled %q, err=%v; want %q", line, err, "fix auth bug")
+	}
+}

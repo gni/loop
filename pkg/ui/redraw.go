@@ -70,10 +70,6 @@ func RestoreAfterModal(w io.Writer, a *agent.Agent, kiReader *keyInterceptorRead
 		dest = os.Stderr
 	}
 	DrawConsoleStaticControlsLocked(dest, a, kiReader, true)
-	_, _ = io.WriteString(agent.UnwrapWriter(dest), terminal.SteadyCursor)
-	if seq := uiImpl.ResetCursorBlinkSeqLocked(); seq != "" {
-		_, _ = io.WriteString(agent.UnwrapWriter(dest), seq)
-	}
 }
 
 // NoticeStyle styles a screen-redraw notice using the error color for failure
@@ -153,9 +149,10 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 	}
 	if len(activeMessages) > 0 {
 		var activeIDs map[string]bool
+		var liveStatuses map[string]string
 		if a != nil {
 			var liveResults []db.Message
-			liveResults, activeIDs = a.LiveParallelState()
+			liveResults, activeIDs, liveStatuses = a.LiveParallelState()
 			if len(liveResults) > 0 {
 				existing := make(map[string]bool, len(activeMessages))
 				for _, m := range activeMessages {
@@ -170,7 +167,7 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 				}
 			}
 		}
-		PrintSessionHistoryWithActiveCalls(cwBuf, activeMessages, activeTheme, cfgSnapshot, activeIDs)
+		PrintSessionHistoryWithActiveCalls(cwBuf, activeMessages, activeTheme, cfgSnapshot, activeIDs, liveStatuses)
 	}
 
 	a.CurrentStreamMu.Lock()

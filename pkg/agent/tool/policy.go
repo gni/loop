@@ -16,7 +16,7 @@ var actionPolicy = ExecutionPolicy{RequiresApproval: true, RequiresPlan: true}
 func PolicyForName(name, arguments string) ExecutionPolicy {
 	switch NormalizeName(name) {
 	case "read", "grep", "find_files", "list_directory", "get_task_status",
-		"search_tools", "list_mcp_resources", "list_mcp_resource_templates":
+		"search_tools", "inspect_subagent", "list_mcp_resources", "list_mcp_resource_templates":
 		return inspectionPolicy
 	case "ask_user", "load_skill":
 		return ExecutionPolicy{ReadOnly: true, RetrySafe: false}

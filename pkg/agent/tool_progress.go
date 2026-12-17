@@ -41,11 +41,11 @@ func (w *toolProgressWriter) Write(p []byte) (int, error) {
 // executeToolWithProgress keeps redraw requests on the presentation goroutine
 // while a tool is working. Hooks, history and result rendering remain serialized
 // by the caller, and the executor still runs exactly once.
-func (e *TurnEngine) executeToolWithProgress(executor tool.ToolExecutor, tc db.ToolCall, sr StreamRenderer) (tool.ToolResult, error) {
+func (e *TurnEngine) executeToolWithProgress(executor tool.ToolExecutor, tc db.ToolCall, sr StreamRenderer, onLiveRepaint func()) (tool.ToolResult, error) {
 	a := e.agent
 	ctx := executionContext(e, a)
 	if a.OnStreamProgress == nil || e.policy.AgentName != "" {
-		return tool.ExecutePreparedResult(ctx, executor, tc.Function.Arguments)
+		return executeToolCallPrepared(ctx, executor, tc)
 	}
 
 	live := &toolProgressWriter{a: a, writer: a.CurrentWriter()}
@@ -116,7 +116,7 @@ func (e *TurnEngine) executeToolWithProgress(executor tool.ToolExecutor, tc db.T
 	}
 	done := make(chan result, 1)
 	go func() {
-		rich, err := tool.ExecutePreparedResult(ctx, executor, tc.Function.Arguments)
+		rich, err := executeToolCallPrepared(ctx, executor, tc)
 		done <- result{rich, err}
 	}()
 	refresh := time.NewTicker(33 * time.Millisecond)
@@ -130,6 +130,9 @@ func (e *TurnEngine) executeToolWithProgress(executor tool.ToolExecutor, tc db.T
 			live.mu.Lock()
 			a.refreshStreamPresentation(sr)
 			live.mu.Unlock()
+			if a.ConsumeLiveStatusDirty() && onLiveRepaint != nil {
+				onLiveRepaint()
+			}
 		}
 	}
 }

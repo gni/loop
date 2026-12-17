@@ -71,6 +71,9 @@ func (cfg *Config) ValidateSettings() error {
 			return err
 		}
 	}
+	if err := cfg.Subagents.Validate(); err != nil {
+		return err
+	}
 	return nil
 }
 
