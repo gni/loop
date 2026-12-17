@@ -1038,6 +1038,10 @@ func (a *Agent) CalculateSessionCost(messages []db.Message) (cost float64, known
 		return cfg.PricingForModel(prov, mod)
 	}
 
+	if lookup(defaultProvider, defaultModel) != nil {
+		known = true
+	}
+
 	for _, m := range messages {
 		if m.Usage != nil && m.Usage.Cost != nil {
 			cost += *m.Usage.Cost

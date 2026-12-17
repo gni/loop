@@ -513,6 +513,10 @@ func (ui *AgentUIImpl) UpdateStatus(model string, promptTokens, completionTokens
 	UpdateStatus(model, promptTokens, completionTokens, currentCompletionTokens, contextLimit, isGenerating, tps, activeTasks, showTokens, true)
 }
 
+func (ui *AgentUIImpl) UpdateSessionCost(cost float64, known bool) {
+	UpdateSessionCost(cost, known)
+}
+
 func (ui *AgentUIImpl) UpdatePlanStatus(completed, total int) {
 	ui.StateMu.Lock()
 	changed := ui.State.PlanCompleted != completed || ui.State.PlanTotal != total

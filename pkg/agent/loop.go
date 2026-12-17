@@ -348,10 +348,27 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			}
 
 			priorCompletionTokens := a.GetSessionTotalCompletionTokens(requestMessages)
+			priorCost, priorCostKnown := a.CalculateSessionCost(requestMessages)
+			activeProvider := ""
+			if cfg := a.configForRun(ctx); cfg != nil {
+				activeProvider = cfg.ActiveProvider
+			}
 
 			updateStreamStatus := func(generating bool, liveTokens int, tps float64) {
 				if a.UI != nil && !isNonInteractive {
 					live := a.LiveSettings()
+					if updater, ok := a.UI.(SessionCostUpdater); ok {
+						liveCost, liveKnown := priorCost, priorCostKnown
+						if pricing := a.PricingForModel(activeProvider, live.Model); pricing != nil {
+							liveKnown = true
+							if generating && (globalPromptTokensEst > 0 || liveTokens > 0) {
+								if delta := pricing.Cost(globalPromptTokensEst, liveTokens, 0, 0); delta != nil {
+									liveCost += *delta
+								}
+							}
+						}
+						updater.UpdateSessionCost(liveCost, liveKnown)
+					}
 					a.UI.UpdateStatus(live.Model, globalPromptTokensEst, priorCompletionTokens+liveTokens, liveTokens, a.CompactionLimit(effectiveLimit), generating, tps, a.CountActiveTasks(), live.ShowTokens)
 					a.UI.DrawStatusBar(rawW, liveTheme())
 				}
@@ -483,6 +500,10 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			syncPostTurnStatus = func() {
 				if a.UI != nil && !isNonInteractive {
 					live := a.LiveSettings()
+					if updater, ok := a.UI.(SessionCostUpdater); ok {
+						postCost, postKnown := a.CalculateSessionCost(postRecordSnapshot)
+						updater.UpdateSessionCost(postCost, postKnown)
+					}
 					a.UI.UpdateStatus(live.Model, globalPromptTokens, globalCompletionTokens, assistantMsg.CompletionTokens, a.CompactionLimit(postEffectiveLimit), false, finalTps, a.CountActiveTasks(), live.ShowTokens)
 					a.UI.DrawStatusBar(rawW, liveTheme())
 				}

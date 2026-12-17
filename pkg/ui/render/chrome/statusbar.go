@@ -172,7 +172,7 @@ func formatStatusBarLeftForBudget(state StatusBarState, theme style.UITheme, _ i
 	if hasTps {
 		tpsSeg = div + valStyle.Render(formatCompactTps(state.LastTps)) + speedStyle.Render("t/s")
 	}
-	hasCost := state.HasSessionCost && state.SessionCost > 0
+	hasCost := state.HasSessionCost
 	costSeg := ""
 	if hasCost {
 		costSeg = div + style.NewStyle().Foreground(theme.Primary).Render(formatCompactCost(state.SessionCost))
