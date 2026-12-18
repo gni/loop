@@ -52,8 +52,10 @@ func resetConversationState(a *agent.Agent, reader *interceptor.KeyInterceptorRe
 	a.CurrentStreamMu.Unlock()
 }
 
-func clearSessionWork(a *agent.Agent, _ io.Writer) {
-	_ = a.SetTodos(nil)
+func clearSessionWork(a *agent.Agent, w io.Writer) {
+	if err := a.SetTodos(nil); err != nil && w != nil {
+		fmt.Fprintf(w, "warning: could not clear todos: %v\n", err)
+	}
 }
 
 func handleClearCommand(
@@ -122,15 +124,25 @@ func handleSessionCommand(
 
 	resetToFreshSession := func() error {
 		nextID := db.NewUUID()
-		if err := db.SetLatestSessionIDContext(a.Context(), nextID); err != nil {
+		store, storeErr := db.DefaultStore()
+		if storeErr != nil {
+			return fmt.Errorf("open session store: %w", storeErr)
+		}
+		previousLatest, prevErr := store.GetLatestSessionIDContext(a.Context())
+		if prevErr != nil {
+			return fmt.Errorf("read current latest session: %w", prevErr)
+		}
+		if err := store.SetLatestSessionIDContext(a.Context(), nextID); err != nil {
 			return fmt.Errorf("activate new session: %w", err)
 		}
 		if a.SyncSessionState != nil {
 			if err := a.SyncSessionState(nil, a.ToolSelection, nextID, false); err != nil {
-				return err
+				cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(a.Context()), 2*time.Second)
+				defer cancel()
+				return errors.Join(err, store.SetLatestSessionIDContext(cleanupCtx, previousLatest))
 			}
-		} else {
-			_ = a.SetTodos(nil)
+		} else if err := a.SetTodos(nil); err != nil && w != nil {
+			fmt.Fprintf(w, "warning: could not clear todos: %v\n", err)
 		}
 		resetConversationState(a, kiReader)
 		*currentSessionID = nextID
@@ -195,9 +207,19 @@ func handleSessionCommand(
 		}
 		target := parts[2]
 		if currentSessionID != nil && *currentSessionID != "" {
-			if entries, err := db.EntriesContext(a.Context(), *currentSessionID); err == nil && len(entries) > 0 {
-				if matchedID, err := resolveEntryID(entries, target); err == nil {
+			entries, entriesErr := db.EntriesContext(a.Context(), *currentSessionID)
+			if entriesErr != nil {
+				fmt.Fprintf(w, "cannot read session entries: %v\n", entriesErr)
+				return
+			}
+			if len(entries) > 0 {
+				matchedID, resolveErr := resolveEntryID(entries, target)
+				if resolveErr == nil {
 					handleBranchCommand(a, []string{"/branch", matchedID}, messages, currentSessionID, theme, w, kiReader)
+					return
+				}
+				if !errors.Is(resolveErr, errEntryIDNotFound) {
+					fmt.Fprintf(w, "cannot resolve entry ID: %v\n", resolveErr)
 					return
 				}
 			}
@@ -356,7 +378,10 @@ func handleCompressCommand(
 	}
 	var restoreTerm func()
 	if fd := int(os.Stdin.Fd()); term.IsTerminal(fd) {
-		if restore, err := ui.SetNonCanonical(fd); err == nil && restore != nil {
+		restore, termErr := ui.SetNonCanonical(fd)
+		if termErr != nil {
+			fmt.Fprintf(w, "warning: could not set non-canonical terminal mode: %v\n", termErr)
+		} else if restore != nil {
 			restoreTerm = restore
 		}
 	}
@@ -367,6 +392,26 @@ func handleCompressCommand(
 	start := time.Now()
 	stopSpinner := make(chan struct{})
 	spinnerDone := make(chan struct{})
+	spinnerStopped := false
+	stopSpinnerOnce := func() {
+		if !spinnerStopped {
+			spinnerStopped = true
+			close(stopSpinner)
+			<-spinnerDone
+		}
+	}
+	defer func() {
+		stopSpinnerOnce()
+		cancel()
+		ui.GetUI().WaitModalClosed()
+		if restoreTerm != nil {
+			restoreTerm()
+		}
+		ui.GetUI().SetActiveCancel(nil)
+		if kiReader != nil {
+			kiReader.ActiveTurn.Store(false)
+		}
+	}()
 	go func() {
 		defer close(spinnerDone)
 		ticker := time.NewTicker(style.ActivitySpinnerInterval)
@@ -389,27 +434,17 @@ func handleCompressCommand(
 
 	err := a.CompressHistory(ctx, messages, sessionID, *theme, w, focusInstructions)
 
-	close(stopSpinner)
-	<-spinnerDone
+	stopSpinnerOnce()
 	wasCancelled := ctx.Err() != nil
-	cancel()
-	ui.GetUI().WaitModalClosed()
-	if restoreTerm != nil {
-		restoreTerm()
-	}
-	ui.GetUI().SetActiveCancel(nil)
-	if kiReader != nil {
-		if wasCancelled {
-			kiReader.ResetTypeAhead()
-			cleared := kiReader.ClearQueue()
-			kiReader.NotifyQueueChanged()
-			if cleared > 0 {
-				qStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
-				fmt.Fprintf(w, "\n%s\n", qStyle.Render(fmt.Sprintf("[queue cleared: %d item(s)]", cleared)))
-			}
-			kiReader.Drain()
+	if kiReader != nil && wasCancelled {
+		kiReader.ResetTypeAhead()
+		cleared := kiReader.ClearQueue()
+		kiReader.NotifyQueueChanged()
+		if cleared > 0 {
+			qStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
+			fmt.Fprintf(w, "\n%s\n", qStyle.Render(fmt.Sprintf("[queue cleared: %d item(s)]", cleared)))
 		}
-		kiReader.ActiveTurn.Store(false)
+		kiReader.Drain()
 	}
 
 	live := a.LiveSettings()

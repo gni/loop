@@ -171,7 +171,7 @@ func (e *TurnEngine) prepareToolCallPlan(
 		plan.toolErr = gateErr
 		plan.output = gateErr.Error()
 		plan.skipped = true
-		if strings.Contains(plan.output, "aborted by user") {
+		if errors.Is(gateErr, errGuidedPlanAborted) {
 			e.emitRejectedToolCall(idx, tc, plan.output, true, bodyStreamed, sink, sr, w, theme, render, false)
 			return plan, false, true
 		}

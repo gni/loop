@@ -111,14 +111,127 @@ type approvalInputController interface {
 }
 
 type ChoiceMenuOption struct {
-	Label string
-	Keys  string
+	Label       string
+	Description string
+	Badge       string
+	Keys        string
 	// FreeText marks an option that, when selected, lets the user type a
 	// free-form answer instead of just picking the label.
 	FreeText bool
 	// Recommended highlights and tags this choice as recommended without
 	// altering the canonical Label returned to callers.
 	Recommended bool
+}
+
+type choiceCardStyle struct {
+	Badge      string
+	Title      string
+	FooterHint string
+}
+
+func defaultChoiceCardStyle(options []ChoiceMenuOption) choiceCardStyle {
+	badgeCount := 0
+	for _, opt := range options {
+		if opt.Badge != "" {
+			badgeCount++
+		}
+	}
+	hint := "↑↓ move · Enter confirm · Esc cancel"
+	contiguousDigits := badgeCount > 0
+	for i, opt := range options {
+		if opt.Badge == "" || opt.Badge != fmt.Sprint(i+1) {
+			contiguousDigits = false
+			break
+		}
+	}
+	if contiguousDigits {
+		hint = fmt.Sprintf("↑↓ move · 1-%d pick · Enter confirm · Esc cancel", badgeCount)
+	} else if badgeCount > 0 {
+		var keys []string
+		for _, opt := range options {
+			if opt.Badge != "" {
+				keys = append(keys, opt.Badge)
+			}
+		}
+		hint = fmt.Sprintf("↑↓ move · %s · Enter confirm · Esc cancel", strings.Join(keys, "/"))
+	}
+	return choiceCardStyle{
+		Badge:      "?",
+		Title:      "Question",
+		FooterHint: hint,
+	}
+}
+
+// sanitizeCardLine strips ANSI escape sequences and control characters while
+// expanding tabs so single-line headers and footers never break card borders.
+func sanitizeCardLine(s string) string {
+	s = style.StripAnsi(strings.ToValidUTF8(s, ""))
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r == '\t':
+			b.WriteString("  ")
+		case r == '\r' || unicode.IsControl(r):
+			continue
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+func renderChoiceCardFrame(theme style.UITheme, width int, card choiceCardStyle) (useBox bool, boxW, innerW int, topBorder, midBorder, botBorder string, wrapRow func(string) string) {
+	if width <= 0 {
+		width = 80
+	}
+	if width < 28 {
+		return false, width, max(8, width-4), "", "", "", func(s string) string { return "  " + s }
+	}
+	boxW = min(width-3, 92)
+	innerW = boxW - 4
+	borderStyle := style.NewStyle().Foreground(theme.Border)
+	badgeStyle := style.NewStyle().Foreground(theme.Highlight).Bold(true)
+	titleStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
+	footerStyle := style.NewStyle().Foreground(theme.TextMuted)
+
+	// Top border: ╭─ ? Question ──────╮
+	badgeText := sanitizeCardLine(card.Badge)
+	badgeReserve := 0
+	if badgeText != "" {
+		badgeReserve = style.CellWidth(badgeText) + 1
+	}
+	titleText := style.TruncateCells(sanitizeCardLine(card.Title), max(4, boxW-10-badgeReserve))
+	headerContent := titleStyle.Render(titleText)
+	headerCells := style.CellWidth(titleText)
+	if badgeText != "" {
+		headerContent = badgeStyle.Render(badgeText) + " " + headerContent
+		headerCells += badgeReserve
+	}
+	topFill := max(1, boxW-5-headerCells)
+	topBorder = "  " + borderStyle.Render("╭─ ") + headerContent + borderStyle.Render(" "+strings.Repeat("─", topFill)+"╮")
+	midBorder = "  " + borderStyle.Render("├"+strings.Repeat("─", boxW-2)+"┤")
+
+	// Bottom border: ╰─ ↑↓ move · 1-3 pick · Enter confirm · Esc cancel ──╯
+	if hint := sanitizeCardLine(card.FooterHint); hint != "" && boxW >= 24 {
+		hint = style.TruncateCells(hint, max(4, boxW-6))
+		botFill := max(1, boxW-5-style.CellWidth(hint))
+		botBorder = "  " + borderStyle.Render("╰─ ") + footerStyle.Render(hint) + borderStyle.Render(" "+strings.Repeat("─", botFill)+"╯")
+	} else {
+		botBorder = "  " + borderStyle.Render("╰"+strings.Repeat("─", boxW-2)+"╯")
+	}
+
+	vbar := borderStyle.Render("│")
+	wrapRow = func(content string) string {
+		cw := style.CellWidth(content)
+		if cw > innerW {
+			content = style.TruncateCells(content, innerW)
+			cw = style.CellWidth(content)
+		}
+		pad := max(0, innerW-cw)
+		return "  " + vbar + " " + content + strings.Repeat(" ", pad) + " " + vbar
+	}
+	return true, boxW, innerW, topBorder, midBorder, botBorder, wrapRow
 }
 
 type modalOutput struct {
@@ -174,15 +287,15 @@ func OnInteractiveMenuChange(fn func(bool)) {
 	onInteractiveMenuChange = fn
 }
 
-func runChoiceMenu(input io.Reader, output io.Writer, theme style.UITheme, prompt string, options []ChoiceMenuOption, selected int) (int, bool) {
-	idx, dismissed, _ := runChoiceMenuEx(input, output, theme, prompt, options, selected)
+func runChoiceMenu(input io.Reader, output io.Writer, theme style.UITheme, prompt string, options []ChoiceMenuOption, selected int, card ...choiceCardStyle) (int, bool) {
+	idx, dismissed, _ := runChoiceMenuEx(input, output, theme, prompt, options, selected, card...)
 	return idx, dismissed
 }
 
 // runChoiceMenuEx is the extended choice menu. If a FreeText option is selected,
 // the user is prompted to type an answer; the typed answer is returned in the
 // third result and its index in the first.
-func runChoiceMenuEx(input io.Reader, output io.Writer, theme style.UITheme, prompt string, options []ChoiceMenuOption, selected int) (int, bool, string) {
+func runChoiceMenuEx(input io.Reader, output io.Writer, theme style.UITheme, prompt string, options []ChoiceMenuOption, selected int, cardOpt ...choiceCardStyle) (int, bool, string) {
 	if len(options) == 0 {
 		return -1, true, ""
 	}
@@ -195,80 +308,165 @@ func runChoiceMenuEx(input io.Reader, output io.Writer, theme style.UITheme, pro
 	checkedOutput := &modalOutput{Writer: output}
 	output = checkedOutput
 
+	card := defaultChoiceCardStyle(options)
+	if len(cardOpt) > 0 {
+		if cardOpt[0].Badge != "" {
+			card.Badge = cardOpt[0].Badge
+		}
+		if cardOpt[0].Title != "" {
+			card.Title = cardOpt[0].Title
+		}
+		if cardOpt[0].FooterHint != "" {
+			card.FooterHint = cardOpt[0].FooterHint
+		}
+	}
+
 	promptStyle := style.NewStyle().Foreground(theme.Text).Bold(true)
 	activeStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
+	keyStyle := style.NewStyle().Foreground(theme.Secondary)
+	keyActiveStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
+	mutedStyle := style.NewStyle().Foreground(theme.TextMuted)
 	badgeStyle := style.NewStyle().Foreground(theme.Highlight)
+
+	width, _ := style.GetTerminalSize()
+	useBox, _, innerW, topBorder, midBorder, botBorder, wrapRow := renderChoiceCardFrame(theme, width, card)
+
+	renderOptionLines := func(index int) []string {
+		opt := options[index]
+		isSelected := index == selected
+
+		recTag := "  ★ Recommended"
+		if innerW < 40 {
+			recTag = " ★"
+		}
+		recW := 0
+		if opt.Recommended {
+			recW = style.CellWidth(recTag)
+		}
+
+		var prefixStyled string
+		var contIndent string
+		prefixW := 3
+		if opt.Badge != "" {
+			badgeTxt := "[" + opt.Badge + "]"
+			prefixW = 3 + style.CellWidth(badgeTxt) + 1
+			if isSelected {
+				prefixStyled = activeStyle.Render(" › ") + keyActiveStyle.Render(badgeTxt) + " "
+			} else {
+				prefixStyled = "   " + keyStyle.Render(badgeTxt) + " "
+			}
+			contIndent = strings.Repeat(" ", prefixW)
+		} else {
+			if isSelected {
+				prefixStyled = activeStyle.Render(" › ")
+			} else {
+				prefixStyled = "   "
+			}
+			contIndent = "   "
+		}
+
+		labelMax := max(8, innerW-prefixW)
+		labelWrapped := style.WrapPlainText(opt.Label, labelMax)
+		var lines []string
+		for li, part := range labelWrapped {
+			prefix := contIndent
+			if li == 0 {
+				prefix = prefixStyled
+			}
+			var styledPart string
+			switch {
+			case isSelected:
+				styledPart = activeStyle.Render(part)
+			case opt.FreeText:
+				styledPart = mutedStyle.Render(part)
+			default:
+				styledPart = style.NewStyle().Foreground(theme.Text).Render(part)
+			}
+			suffix := ""
+			if opt.Recommended && li == len(labelWrapped)-1 {
+				if style.CellWidth(part)+recW <= labelMax {
+					if isSelected {
+						suffix = badgeStyle.Bold(true).Render(recTag)
+					} else {
+						suffix = badgeStyle.Render(recTag)
+					}
+					lines = append(lines, wrapRow(prefix+styledPart+suffix))
+				} else {
+					lines = append(lines, wrapRow(prefix+styledPart))
+					badgeLine := badgeStyle.Render(strings.TrimSpace(recTag))
+					if isSelected {
+						badgeLine = badgeStyle.Bold(true).Render(strings.TrimSpace(recTag))
+					}
+					lines = append(lines, wrapRow(contIndent+badgeLine))
+				}
+				continue
+			}
+			lines = append(lines, wrapRow(prefix+styledPart+suffix))
+		}
+
+		if desc := strings.TrimSpace(opt.Description); desc != "" {
+			descLines := style.WrapPlainText(desc, max(8, innerW-prefixW))
+			for _, dl := range descLines {
+				lines = append(lines, wrapRow(contIndent+mutedStyle.Render(dl)))
+			}
+		}
+		return lines
+	}
+
+	buildRepaintBlock := func() []string {
+		var block []string
+		for i := range options {
+			block = append(block, renderOptionLines(i)...)
+		}
+		if useBox {
+			block = append(block, botBorder)
+		}
+		return block
+	}
+
 	firstRender := true
+	repaintCount := 0
 	setModalCursorHidden(output, true)
 	defer setModalCursorHidden(output, false)
 
-	renderOption := func(index int) string {
-		const recTag = " (Recommended)"
-		width, _ := style.GetTerminalSize()
-		opt := options[index]
-		label := MenuDisplayText(opt.Label)
-		recWidth := 0
-		if opt.Recommended {
-			recWidth = style.CellWidth(recTag)
-		}
-		if width > 5 {
-			avail := width - 5
-			if opt.Recommended && avail > recWidth+4 {
-				label = style.TruncateCells(label, avail-recWidth)
-			} else {
-				if opt.Recommended {
-					label += recTag
-					recWidth = 0
-				}
-				label = style.TruncateCells(label, avail)
-			}
-		}
-		suffix := ""
-		if opt.Recommended && recWidth > 0 {
-			if index == selected {
-				suffix = badgeStyle.Bold(true).Render(recTag)
-			} else {
-				suffix = badgeStyle.Render(recTag)
-			}
-		}
-		if index == selected {
-			return fmt.Sprintf("  > %s%s", activeStyle.Render(label), suffix)
-		}
-		return fmt.Sprintf("    %s%s", label, suffix)
-	}
-
 	renderMenu := func() {
+		block := buildRepaintBlock()
 		if firstRender {
-			prompt = MenuDisplayText(prompt)
-			width, _ := style.GetTerminalSize()
-			if width > 2 {
-				prompt = style.TruncateCells(prompt, width-2)
+			var headerLines []string
+			if useBox {
+				headerLines = append(headerLines, topBorder)
 			}
-			fmt.Fprintf(output, "\r\x1b[K%s\r\n", promptStyle.Render(prompt))
-			for i := range options {
-				fmt.Fprint(output, "\r\x1b[K")
-				fmt.Fprintf(output, "%s\r\n", renderOption(i))
+			for _, qLine := range style.WrapPlainText(strings.TrimSpace(prompt), innerW) {
+				headerLines = append(headerLines, wrapRow(promptStyle.Render(qLine)))
 			}
+			if useBox {
+				headerLines = append(headerLines, midBorder)
+			}
+			for _, line := range headerLines {
+				fmt.Fprintf(output, "\r\x1b[K%s\r\n", line)
+			}
+			for _, line := range block {
+				fmt.Fprintf(output, "\r\x1b[K%s\r\n", line)
+			}
+			repaintCount = len(block)
 			firstRender = false
 			return
 		}
 
 		if promptWriter := getScrollBlockReplacer(output); promptWriter != nil {
-			lines := make([]string, len(options))
-			for i := range options {
-				lines[i] = renderOption(i)
-			}
-			if promptWriter.ReplaceScrollBlockBack(len(options), lines) {
+			if promptWriter.ReplaceScrollBlockBack(repaintCount, block) {
+				repaintCount = len(block)
 				return
 			}
 		}
 
 		_ = terminal.WriteAtomic(output, func(buf *bytes.Buffer) {
-			fmt.Fprintf(buf, "\x1b[%dA", len(options))
-			for i := range options {
-				fmt.Fprintf(buf, "\r\x1b[2K%s\r\n", renderOption(i))
+			fmt.Fprintf(buf, "\x1b[%dA", repaintCount)
+			for _, line := range block {
+				fmt.Fprintf(buf, "\r\x1b[2K%s\r\n", line)
 			}
 		})
+		repaintCount = len(block)
 	}
 
 	sr, closeReader := modalSessionReader(input)
@@ -342,15 +540,93 @@ func readFreeTextAnswer(sr *SessionReader, output io.Writer, promptStyle, active
 			defer cursor.SetRestoreCursorToPrompt(true)
 		}
 	}
-	const prefix = "  type your answer (Enter to confirm): "
+	freeTextPrefix := func(termW int) (string, int) {
+		const (
+			full  = "  ✎ Your answer (Enter confirm · Esc cancel): "
+			short = "  ✎ Answer: "
+		)
+		if termW >= style.CellWidth(full)+12 {
+			return full, style.CellWidth(full)
+		}
+		if termW >= style.CellWidth(short)+6 {
+			return short, style.CellWidth(short)
+		}
+		tiny := style.TruncateCells("> ", max(1, termW-2))
+		return tiny, style.CellWidth(tiny)
+	}
+	initTermW, _ := style.GetTerminalSize()
+	if initTermW <= 0 {
+		initTermW = 80
+	}
+	initPrefix, _ := freeTextPrefix(initTermW)
 	setModalCursorHidden(output, false)
-	if _, err := fmt.Fprint(output, "\r\x1b[K", promptStyle.Render(prefix)); err != nil {
+	if _, err := fmt.Fprint(output, "\r\x1b[K", activeStyle.Render(initPrefix)); err != nil {
 		return "", true
 	}
-	var answer strings.Builder
+	var runes []rune
+	byteLen := 0
+	cursor := 0
+	viewStart := 0
+
+	// renderLine returns the visible single-row slice keeping cursor (including
+	// wide 2-cell runes) in view so long answers never wrap past one line.
+	renderLine := func() (prefix, visible string, tailCells int) {
+		termW, _ := style.GetTerminalSize()
+		if termW <= 0 {
+			termW = 80
+		}
+		prefix, prefixW := freeTextPrefix(termW)
+		avail := max(1, termW-prefixW-1)
+		if viewStart > cursor {
+			viewStart = cursor
+		}
+		cursorNeed := 1
+		if cursor < len(runes) {
+			cursorNeed = max(1, style.CellWidth(inlineWhitespaceReplacer.Replace(string(runes[cursor:cursor+1]))))
+		}
+		// Walk backwards from cursor at most maxBefore cells so large pastes stay O(width).
+		maxBefore := max(0, avail-cursorNeed)
+		usedBefore := 0
+		minStart := cursor
+		for minStart > viewStart {
+			ch := inlineWhitespaceReplacer.Replace(string(runes[minStart-1 : minStart]))
+			cw := style.CellWidth(ch)
+			if usedBefore+cw > maxBefore {
+				break
+			}
+			usedBefore += cw
+			minStart--
+		}
+		viewStart = minStart
+		end := viewStart
+		used := 0
+		for end < len(runes) {
+			ch := inlineWhitespaceReplacer.Replace(string(runes[end : end+1]))
+			cw := style.CellWidth(ch)
+			if end > viewStart && used+cw > avail {
+				break
+			}
+			used += cw
+			end++
+		}
+		vis := inlineWhitespaceReplacer.Replace(string(runes[viewStart:end]))
+		if cursor < end {
+			tail := inlineWhitespaceReplacer.Replace(string(runes[cursor:end]))
+			tailCells = style.CellWidth(tail)
+		}
+		return prefix, vis, tailCells
+	}
+
 	redraw := func() bool {
-		visible := inlineWhitespaceReplacer.Replace(answer.String())
-		_, err := fmt.Fprint(output, "\r\x1b[K", activeStyle.Render(prefix), visible)
+		prefix, visible, tailCells := renderLine()
+		var b strings.Builder
+		b.WriteString("\r\x1b[K")
+		b.WriteString(activeStyle.Render(prefix))
+		b.WriteString(visible)
+		if tailCells > 0 {
+			fmt.Fprintf(&b, "\x1b[%dD", tailCells)
+		}
+		_, err := io.WriteString(output, b.String())
 		return err == nil
 	}
 	for {
@@ -358,8 +634,25 @@ func readFreeTextAnswer(sr *SessionReader, output io.Writer, promptStyle, active
 		if err != nil {
 			return "", true
 		}
-		if pasted, err := appendPastedInput(key, &answer, io.Discard); pasted {
-			if err != nil || !redraw() {
+		if pastedStr, pasted := pastedKeyText(key); pasted {
+			remaining := maxMenuInputBytes - byteLen
+			if remaining <= 0 {
+				continue
+			}
+			if len(pastedStr) > remaining {
+				pastedStr = pastedStr[:remaining]
+				for len(pastedStr) > 0 && !utf8.ValidString(pastedStr) {
+					pastedStr = pastedStr[:len(pastedStr)-1]
+				}
+			}
+			inserted := []rune(pastedStr)
+			if len(inserted) == 0 {
+				continue
+			}
+			runes = append(runes[:cursor], append(inserted, runes[cursor:]...)...)
+			byteLen += len(pastedStr)
+			cursor += len(inserted)
+			if !redraw() {
 				return "", true
 			}
 			continue
@@ -369,14 +662,126 @@ func readFreeTextAnswer(sr *SessionReader, output io.Writer, promptStyle, active
 			if _, err := fmt.Fprint(output, "\r\n"); err != nil {
 				return "", true
 			}
-			return strings.TrimSpace(answer.String()), false
+			return strings.TrimSpace(string(runes)), false
 		case "\x03", "\x04", "\x1b":
 			fmt.Fprint(output, "\r\n")
 			return "", true
-		case "\x7f", "\x08":
-			PopRuneFromBuilder(&answer, io.Discard)
-			if !redraw() {
-				return "", true
+		case "\x1b[D", "\x1bOD": // Left
+			if cursor > 0 {
+				cursor--
+				if !redraw() {
+					return "", true
+				}
+			}
+			continue
+		case "\x1b[C", "\x1bOC": // Right
+			if cursor < len(runes) {
+				cursor++
+				if !redraw() {
+					return "", true
+				}
+			}
+			continue
+		case "\x1b[1;5D", "\x1b[5D", "\x1bb": // Ctrl+Left / Alt+B: previous word
+			if cursor > 0 {
+				for cursor > 0 && unicode.IsSpace(runes[cursor-1]) {
+					cursor--
+				}
+				for cursor > 0 && !unicode.IsSpace(runes[cursor-1]) {
+					cursor--
+				}
+				if !redraw() {
+					return "", true
+				}
+			}
+			continue
+		case "\x1b[1;5C", "\x1b[5C", "\x1bf": // Ctrl+Right / Alt+F: next word
+			if cursor < len(runes) {
+				for cursor < len(runes) && !unicode.IsSpace(runes[cursor]) {
+					cursor++
+				}
+				for cursor < len(runes) && unicode.IsSpace(runes[cursor]) {
+					cursor++
+				}
+				if !redraw() {
+					return "", true
+				}
+			}
+			continue
+		case "\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~", "\x01": // Home / Ctrl+A
+			if cursor != 0 {
+				cursor = 0
+				if !redraw() {
+					return "", true
+				}
+			}
+			continue
+		case "\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~", "\x05": // End / Ctrl+E
+			if cursor != len(runes) {
+				cursor = len(runes)
+				if !redraw() {
+					return "", true
+				}
+			}
+			continue
+		case "\x7f", "\x08": // Backspace
+			if cursor > 0 {
+				byteLen -= utf8.RuneLen(runes[cursor-1])
+				runes = append(runes[:cursor-1], runes[cursor:]...)
+				cursor--
+				if !redraw() {
+					return "", true
+				}
+			}
+			continue
+		case "\x1b[3~", "\x1b[3;2~": // Delete
+			if cursor < len(runes) {
+				byteLen -= utf8.RuneLen(runes[cursor])
+				runes = append(runes[:cursor], runes[cursor+1:]...)
+				if !redraw() {
+					return "", true
+				}
+			}
+			continue
+		case "\x15": // Ctrl+U: delete to start of line
+			if cursor > 0 {
+				for _, r := range runes[:cursor] {
+					byteLen -= utf8.RuneLen(r)
+				}
+				runes = runes[cursor:]
+				cursor = 0
+				if !redraw() {
+					return "", true
+				}
+			}
+			continue
+		case "\x0b": // Ctrl+K: delete to end of line
+			if cursor < len(runes) {
+				for _, r := range runes[cursor:] {
+					byteLen -= utf8.RuneLen(r)
+				}
+				runes = runes[:cursor]
+				if !redraw() {
+					return "", true
+				}
+			}
+			continue
+		case "\x17", "\x1b\x7f": // Ctrl+W / Alt+Backspace: delete previous word
+			if cursor > 0 {
+				orig := cursor
+				for cursor > 0 && unicode.IsSpace(runes[cursor-1]) {
+					cursor--
+				}
+				for cursor > 0 && !unicode.IsSpace(runes[cursor-1]) {
+					cursor--
+				}
+				for _, r := range runes[cursor:orig] {
+					byteLen -= utf8.RuneLen(r)
+				}
+				runes = append(runes[:cursor], runes[orig:]...)
+				if !redraw() {
+					return "", true
+				}
 			}
 			continue
 		}
@@ -387,22 +792,25 @@ func readFreeTextAnswer(sr *SessionReader, output io.Writer, promptStyle, active
 		if unicode.IsControl(r) || (r == utf8.RuneError && size == 1) {
 			continue
 		}
-		if len(key) > maxMenuInputBytes-answer.Len() {
-			return "", true
+		rLen := utf8.RuneLen(r)
+		if rLen < 0 || byteLen+rLen > maxMenuInputBytes {
+			continue
 		}
-		answer.Write(key)
-		if _, err := output.Write(key); err != nil {
+		runes = append(runes[:cursor], append([]rune{r}, runes[cursor:]...)...)
+		byteLen += rLen
+		cursor++
+		if !redraw() {
 			return "", true
 		}
 	}
 }
 
-func runModalChoice(w io.Writer, theme style.UITheme, prompt string, options []ChoiceMenuOption, selected int) (int, bool) {
-	idx, dismissed, _ := runModalChoiceEx(w, theme, prompt, options, selected)
+func runModalChoice(w io.Writer, theme style.UITheme, prompt string, options []ChoiceMenuOption, selected int, card ...choiceCardStyle) (int, bool) {
+	idx, dismissed, _ := runModalChoiceEx(w, theme, prompt, options, selected, card...)
 	return idx, dismissed
 }
 
-func runModalChoiceEx(w io.Writer, theme style.UITheme, prompt string, options []ChoiceMenuOption, selected int) (int, bool, string) {
+func runModalChoiceEx(w io.Writer, theme style.UITheme, prompt string, options []ChoiceMenuOption, selected int, card ...choiceCardStyle) (int, bool, string) {
 	var input io.Reader = os.Stdin
 	var output io.Writer = os.Stdout
 	fd := int(os.Stdin.Fd())
@@ -493,11 +901,37 @@ func runModalChoiceEx(w io.Writer, theme style.UITheme, prompt string, options [
 	}
 
 	// A free-text-only question is already an editor, not a choice menu.
-	// Open it immediately so users can type without selecting "Other" first.
+	// Render the full question card cleanly, then open the editor right beneath.
 	if len(options) == 1 && options[0].FreeText {
 		promptStyle := style.NewStyle().Foreground(theme.Text).Bold(true)
 		activeStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
-		fmt.Fprintln(output, promptStyle.Render(MenuDisplayText(prompt)))
+		width, _ := style.GetTerminalSize()
+		freeCard := choiceCardStyle{
+			Badge:      "?",
+			Title:      "Question",
+			FooterHint: "Enter confirm · Esc cancel",
+		}
+		if len(card) > 0 {
+			if card[0].Badge != "" {
+				freeCard.Badge = card[0].Badge
+			}
+			if card[0].Title != "" {
+				freeCard.Title = card[0].Title
+			}
+			if card[0].FooterHint != "" {
+				freeCard.FooterHint = card[0].FooterHint
+			}
+		}
+		useBox, _, innerW, topBorder, _, botBorder, wrapRow := renderChoiceCardFrame(theme, width, freeCard)
+		if useBox {
+			fmt.Fprintf(output, "\r\x1b[K%s\r\n", topBorder)
+		}
+		for _, qLine := range style.WrapPlainText(strings.TrimSpace(prompt), innerW) {
+			fmt.Fprintf(output, "\r\x1b[K%s\r\n", wrapRow(promptStyle.Render(qLine)))
+		}
+		if useBox {
+			fmt.Fprintf(output, "\r\x1b[K%s\r\n", botBorder)
+		}
 		answer, dismissed := readFreeTextAnswer(sr, output, promptStyle, activeStyle)
 		return 0, dismissed, answer
 	}
@@ -524,7 +958,7 @@ func runModalChoiceEx(w io.Writer, theme style.UITheme, prompt string, options [
 		return readChoiceSelection(sr, output, promptStyle, style.NewStyle().Foreground(theme.Primary).Bold(true), options, selected, nil, false)
 	}
 
-	return runChoiceMenuEx(sr, output, theme, prompt, options, selected)
+	return runChoiceMenuEx(sr, output, theme, prompt, options, selected, card...)
 }
 
 func AskForApproval(w io.Writer, theme style.UITheme, allowSession bool) (bool, bool) {
@@ -540,8 +974,8 @@ func AskForApproval(w io.Writer, theme style.UITheme, allowSession bool) (bool, 
 
 func AskForScopedApproval(w io.Writer, theme style.UITheme, scopeLabel string, allowSession bool) agent.ApprovalScope {
 	options := []ChoiceMenuOption{
-		{Label: "yes, proceed", Keys: "yY1", Recommended: true},
-		{Label: "no, cancel", Keys: "nN2"},
+		{Label: "yes, proceed", Badge: "y", Keys: "yY1", Recommended: true},
+		{Label: "no, cancel", Badge: "n", Keys: "nN2"},
 	}
 	scopeIdx := -1
 	sessionIdx := -1
@@ -550,22 +984,28 @@ func AskForScopedApproval(w io.Writer, theme style.UITheme, scopeLabel string, a
 			scopeIdx = len(options)
 			options = append(options, ChoiceMenuOption{
 				Label: fmt.Sprintf("always allow %s in this session", label),
+				Badge: "s",
 				Keys:  "sS3",
 			})
 			sessionIdx = len(options)
 			options = append(options, ChoiceMenuOption{
 				Label: "always allow all tools in this session",
+				Badge: "a",
 				Keys:  "aA4",
 			})
 		} else {
 			sessionIdx = len(options)
 			options = append(options, ChoiceMenuOption{
 				Label: "always allow all tools in this session",
+				Badge: "a",
 				Keys:  "aA3",
 			})
 		}
 	}
-	selected, dismissed := runModalChoice(w, theme, " approve tool execution?", options, 0)
+	selected, dismissed := runModalChoice(w, theme, "Approve tool execution?", options, 0, choiceCardStyle{
+		Badge: "!",
+		Title: "Approval",
+	})
 	if dismissed {
 		return agent.ApprovalDenied
 	}
@@ -590,7 +1030,15 @@ func choiceShortcut(index int) string {
 }
 
 func AskUserQuestion(w io.Writer, theme style.UITheme, question string, options []string, recommended string) (string, error) {
-	const freeTextLabel = "Other: write what you want"
+	richOptions := make([]domaintool.AskUserOption, 0, len(options))
+	for _, opt := range options {
+		richOptions = append(richOptions, domaintool.AskUserOption{Label: opt})
+	}
+	return AskUserOptionsQuestion(w, theme, question, richOptions, recommended)
+}
+
+func AskUserOptionsQuestion(w io.Writer, theme style.UITheme, question string, options []domaintool.AskUserOption, recommended string) (string, error) {
+	const freeTextLabel = "Other: write custom answer…"
 	menuOptions := make([]ChoiceMenuOption, 0, len(options)+1)
 	seen := make(map[string]bool, len(options))
 	defaultIdx := 0
@@ -601,7 +1049,8 @@ func AskUserQuestion(w io.Writer, theme style.UITheme, question string, options 
 	taggedIdx := -1
 
 	for _, option := range options {
-		label, hadTag := domaintool.StripRecommendedTag(option)
+		label, hadTag := domaintool.StripRecommendedTag(option.Label)
+		hadTag = hadTag || option.Recommended
 		key := strings.ToLower(label)
 		if label == "" || seen[key] {
 			continue
@@ -622,9 +1071,12 @@ func AskUserQuestion(w io.Writer, theme style.UITheme, question string, options 
 		if hadTag && taggedIdx < 0 {
 			taggedIdx = len(menuOptions)
 		}
+		shortcut := choiceShortcut(len(menuOptions))
 		menuOptions = append(menuOptions, ChoiceMenuOption{
-			Label: label,
-			Keys:  choiceShortcut(len(menuOptions)),
+			Label:       label,
+			Description: strings.TrimSpace(option.Description),
+			Badge:       shortcut,
+			Keys:        shortcut,
 		})
 	}
 
@@ -643,9 +1095,11 @@ func AskUserQuestion(w io.Writer, theme style.UITheme, question string, options 
 		}
 	}
 
+	otherShortcut := choiceShortcut(len(menuOptions))
 	otherOption := ChoiceMenuOption{
 		Label:    freeTextLabel,
-		Keys:     choiceShortcut(len(menuOptions)),
+		Badge:    otherShortcut,
+		Keys:     otherShortcut,
 		FreeText: true,
 	}
 	switch {
@@ -666,7 +1120,10 @@ func AskUserQuestion(w io.Writer, theme style.UITheme, question string, options 
 		prompt = "Please select an option:"
 	}
 
-	selected, dismissed, freeText := runModalChoiceEx(w, theme, " "+prompt, menuOptions, defaultIdx)
+	selected, dismissed, freeText := runModalChoiceEx(w, theme, prompt, menuOptions, defaultIdx, choiceCardStyle{
+		Badge: "?",
+		Title: "Question",
+	})
 	if dismissed {
 		return "operation cancelled by user", nil
 	}

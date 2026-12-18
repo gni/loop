@@ -39,24 +39,26 @@ func NormalizeCurrency(raw string) string {
 	return trimmed
 }
 
-// FormatMoney formats an amount with the user's configured currency symbol or code.
-func FormatMoney(currency string, amount float64, decimals int) string {
-	sym := NormalizeCurrency(currency)
-	num := strconv.FormatFloat(amount, 'f', decimals, 64)
+func formatCurrencyNumber(sym, num string) string {
+	if sym == "€" {
+		num = strings.Replace(num, ".", ",", 1)
+	}
 	if utf8.RuneCountInString(sym) == 1 {
 		return sym + num
 	}
 	return sym + " " + num
 }
 
-// FormatPriceRateUnit formats a rate with currency symbol (e.g. "$2.50", "€2.50", "CHF 2.50").
+// FormatMoney formats an amount with the user's configured currency symbol or code.
+func FormatMoney(currency string, amount float64, decimals int) string {
+	sym := NormalizeCurrency(currency)
+	return formatCurrencyNumber(sym, strconv.FormatFloat(amount, 'f', decimals, 64))
+}
+
+// FormatPriceRateUnit formats a rate with currency symbol (e.g. "$2.50", "€2,50", "CHF 2.50").
 func FormatPriceRateUnit(currency string, v float64) string {
 	sym := NormalizeCurrency(currency)
-	rate := formatPriceRate(v)
-	if utf8.RuneCountInString(sym) == 1 {
-		return sym + rate
-	}
-	return sym + " " + rate
+	return formatCurrencyNumber(sym, formatPriceRate(v))
 }
 
 func ClonePricing(p *model.Pricing) *model.Pricing {
@@ -112,12 +114,15 @@ func ValidatePricing(label string, p model.Pricing) error {
 	return nil
 }
 
-// ParsePriceValue parses a per-1M-tokens price string such as "2.5", "$10.00", "€2.50", or "2.5€".
+// ParsePriceValue parses a per-1M-tokens price string such as "2.5", "2,50", "$10.00", "€0,10", or "2,5€".
 func ParsePriceValue(raw string) (float64, error) {
 	cleaned := strings.TrimSpace(raw)
 	cleaned = strings.Trim(cleaned, "$€£¥ \t")
 	if cleaned == "" {
 		return 0, fmt.Errorf("price cannot be empty")
+	}
+	if strings.Count(cleaned, ",") == 1 && !strings.Contains(cleaned, ".") {
+		cleaned = strings.Replace(cleaned, ",", ".", 1)
 	}
 	v, err := strconv.ParseFloat(cleaned, 64)
 	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {

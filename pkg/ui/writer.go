@@ -42,6 +42,7 @@ type PromptPreservingWriter struct {
 	ansiState                 int
 	ansiPrevEsc               bool
 	ansiBuf                   []byte
+	ansiTruncated             bool
 	utf8Pending               []byte
 	writeUTF8Pending          []byte
 	activeSGR                 style.SGRState
@@ -469,7 +470,7 @@ func (p *PromptPreservingWriter) writeNativeScrollLocked(data []byte, origLen in
 		for i := 0; i < len(complete); {
 			b := complete[i]
 			if p.ansiState != ansiNormal {
-				p.stepANSIByte(b)
+				p.stepANSIByte(b, termW)
 				buf.WriteByte(b)
 				i++
 				continue
@@ -668,9 +669,40 @@ func stepANSIStateByte(state int, prevEsc bool, b byte) (int, bool) {
 	}
 }
 
-func (p *PromptPreservingWriter) stepANSIByte(b byte) {
+func parseCSIParam(buf []byte, fallback int) (int, bool) {
+	// buf holds "\x1b[...<final>"
+	if len(buf) < 3 {
+		return 0, false
+	}
+	const maxCSIParam = 1 << 20
+	params := buf[2 : len(buf)-1]
+	// Reject private/intermediate prefix bytes (e.g. '?', '>', '<', '=', ' ').
+	for _, c := range params {
+		if (c < '0' || c > '9') && c != ';' {
+			return 0, false
+		}
+	}
+	n := 0
+	hasDigit := false
+	for _, c := range params {
+		if c == ';' {
+			break
+		}
+		hasDigit = true
+		if n < maxCSIParam {
+			n = min(maxCSIParam, n*10+int(c-'0'))
+		}
+	}
+	if !hasDigit || n <= 0 {
+		return fallback, true
+	}
+	return n, true
+}
+
+func (p *PromptPreservingWriter) stepANSIByte(b byte, termW int) {
 	if p.ansiState == ansiEsc && b == '[' {
 		p.ansiBuf = append(p.ansiBuf[:0], '\x1b', '[')
+		p.ansiTruncated = false
 		p.ansiState = ansiCSI
 		p.ansiPrevEsc = false
 		return
@@ -678,14 +710,44 @@ func (p *PromptPreservingWriter) stepANSIByte(b byte) {
 	if p.ansiState == ansiCSI {
 		if len(p.ansiBuf) < 128 {
 			p.ansiBuf = append(p.ansiBuf, b)
+		} else {
+			p.ansiTruncated = true
 		}
 		if b >= 0x40 && b <= 0x7e {
-			if b == 'm' {
-				p.activeSGR.Apply(string(p.ansiBuf))
+			if !p.ansiTruncated {
+				switch b {
+				case 'm':
+					p.activeSGR.Apply(string(p.ansiBuf))
+				case 'D': // CUB: cursor backward N columns
+					if n, ok := parseCSIParam(p.ansiBuf, 1); ok {
+						p.printCol = max(1, p.printCol-n)
+						p.autoWrapPending = false
+						p.autoWrapDetached = false
+					}
+				case 'C': // CUF: cursor forward N columns
+					if n, ok := parseCSIParam(p.ansiBuf, 1); ok {
+						p.printCol += n
+						if termW > 0 && p.printCol > termW {
+							p.printCol = termW
+						}
+						p.autoWrapPending = false
+						p.autoWrapDetached = false
+					}
+				case 'G': // CHA: cursor horizontal absolute column
+					if n, ok := parseCSIParam(p.ansiBuf, 1); ok {
+						p.printCol = max(1, n)
+						if termW > 0 && p.printCol > termW {
+							p.printCol = termW
+						}
+						p.autoWrapPending = false
+						p.autoWrapDetached = false
+					}
+				}
 			}
 			p.ansiState = ansiNormal
 			p.ansiPrevEsc = false
 			p.ansiBuf = p.ansiBuf[:0]
+			p.ansiTruncated = false
 		}
 		return
 	}
@@ -758,7 +820,7 @@ func (p *PromptPreservingWriter) trackPositionWithBottom(data []byte, bottom int
 	for i := 0; i < len(complete); {
 		b := complete[i]
 		if p.ansiState != ansiNormal {
-			p.stepANSIByte(b)
+			p.stepANSIByte(b, termW)
 			i++
 			continue
 		}

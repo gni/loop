@@ -120,10 +120,14 @@ func (h *ChatHistory) scheduleLayoutsLocked() {
 				CollapseOverrides:    overrides,
 				OnCollapsibleSection: rec.onSection,
 			}
-			if !cfg.MarkdownRender {
-				hooks.RenderMarkdown = render.RenderRawMarkdownContent
+			collapse := false
+			if cfg != nil {
+				collapse = cfg.CollapseResults
+				if !cfg.MarkdownRender {
+					hooks.RenderMarkdown = render.RenderRawMarkdownContent
+				}
 			}
-			render.PrintSessionHistory(historyPageWriter{rows, job.stop}, messages, theme, cfg, false, cfg.CollapseResults, hooks)
+			render.PrintSessionHistory(historyPageWriter{rows, job.stop}, messages, theme, cfg, false, collapse, hooks)
 			rows.FinishTurnLayout()
 			job.collapsibles = rec.finish(rows.HistoryRowCount())
 			err = rows.ArchiveHistory(job.stop)

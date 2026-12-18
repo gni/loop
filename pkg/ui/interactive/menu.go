@@ -1,7 +1,9 @@
 package interactive
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -655,6 +657,62 @@ func RunSettingsMenuLoop(rlInput io.Reader, rlOutput io.Writer, theme style.UITh
 }
 
 var ErrSelectionCancelled = errors.New("selection cancelled")
+
+// ConfigSnapshot returns a canonical JSON snapshot of cfg for detecting whether
+// an interactive modal actually modified any setting before saving or cancelling.
+func ConfigSnapshot(cfg *config.Config) ([]byte, error) {
+	if cfg == nil {
+		return nil, nil
+	}
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, fmt.Errorf("snapshot config: %w", err)
+	}
+	return data, nil
+}
+
+// ConfigModified reports whether cfg differs from a prior ConfigSnapshot.
+func ConfigModified(before []byte, cfg *config.Config) (bool, error) {
+	if cfg == nil {
+		return false, nil
+	}
+	if len(before) == 0 {
+		return false, fmt.Errorf("missing config snapshot")
+	}
+	after, err := json.Marshal(cfg)
+	if err != nil {
+		return false, fmt.Errorf("snapshot modified config: %w", err)
+	}
+	return !bytes.Equal(before, after), nil
+}
+
+// FinalizeConfigModal resolves modal exit state: returns (false, nil) when no
+// setting changed (even on Ctrl+C), (false, err) on errors or discarded edits,
+// and (true, nil) when changes should be applied and saved.
+func FinalizeConfigModal(before []byte, cloned *config.Config, runErr error) (bool, error) {
+	if cloned == nil {
+		if runErr != nil && !errors.Is(runErr, ErrSelectionCancelled) {
+			return false, runErr
+		}
+		return false, nil
+	}
+	modified, modErr := ConfigModified(before, cloned)
+	if runErr != nil {
+		if errors.Is(runErr, ErrSelectionCancelled) {
+			if modErr != nil {
+				return false, modErr
+			}
+			if !modified {
+				return false, nil
+			}
+		}
+		return false, runErr
+	}
+	if modErr != nil {
+		return false, modErr
+	}
+	return modified, nil
+}
 
 func RunInteractiveSelect(sr *SessionReader, signals chan os.Signal, output io.Writer, title string, items []string, theme style.UITheme) (int, error) {
 	return RunInteractiveSelectWithDefault(sr, signals, output, title, items, 0, theme)

@@ -4,6 +4,7 @@ import (
 	"io"
 
 	"loop/pkg/agent"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/interactive"
 	isettings "loop/pkg/ui/interactive/settings"
 )
@@ -56,6 +57,10 @@ func AskForScopedApproval(w io.Writer, theme UITheme, scopeLabel string, allowSe
 
 func AskUserQuestion(w io.Writer, theme UITheme, question string, options []string, recommended string) (string, error) {
 	return interactive.AskUserQuestion(w, theme, question, options, recommended)
+}
+
+func AskUserOptionsQuestion(w io.Writer, theme UITheme, question string, options []domaintool.AskUserOption, recommended string) (string, error) {
+	return interactive.AskUserOptionsQuestion(w, theme, question, options, recommended)
 }
 
 var RunInteractiveConfig = isettings.RunInteractiveConfig

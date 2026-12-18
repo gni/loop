@@ -38,7 +38,11 @@ func (s *JSONLStore) ClearSessionContext(ctx context.Context, sessionID string) 
 	}
 	s.invalidateSessionCacheLocked(sessionID)
 	latestPath := s.latestSessionPath()
-	if data, err := storage.ReadFile(latestPath, 4096); err == nil && strings.TrimSpace(string(data)) == sessionID {
+	if data, err := storage.ReadFile(latestPath, 4096); err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("read latest-session pointer: %w", err)
+		}
+	} else if strings.TrimSpace(string(data)) == sessionID {
 		if err := os.Remove(latestPath); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove latest-session pointer: %w", err)
 		}
@@ -287,6 +291,8 @@ func (s *JSONLStore) RenameSessionContext(ctx context.Context, oldID, newID stri
 	}
 	if _, err := os.Stat(newPath); err == nil {
 		return fmt.Errorf("target session %s already exists", newID)
+	} else if !os.IsNotExist(err) {
+		return fmt.Errorf("check target session %s: %w", newID, err)
 	}
 	if err := os.Rename(oldPath, newPath); err != nil {
 		return fmt.Errorf("failed to rename session file: %w", err)
@@ -298,7 +304,11 @@ func (s *JSONLStore) RenameSessionContext(ctx context.Context, oldID, newID stri
 	s.invalidateSessionCacheLocked(oldID)
 	s.invalidateSessionCacheLocked(newID)
 	latestPath := s.latestSessionPath()
-	if data, err := storage.ReadFile(latestPath, 4096); err == nil && strings.TrimSpace(string(data)) == oldID {
+	if data, err := storage.ReadFile(latestPath, 4096); err != nil {
+		if !os.IsNotExist(err) {
+			return fmt.Errorf("session renamed, but reading latest pointer failed: %w", err)
+		}
+	} else if strings.TrimSpace(string(data)) == oldID {
 		if err := s.writeLatestID(newID); err != nil {
 			return fmt.Errorf("session renamed, but latest pointer update failed: %w", err)
 		}

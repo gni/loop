@@ -112,19 +112,21 @@ func (s *JSONLStore) summarizeSessionLockedContext(ctx context.Context, sessionI
 
 		var record session.Record
 		if err := decodeSessionRecord(s.core.dir, line, &record); err != nil {
+			preview := "[corrupt session record]"
 			if errors.Is(err, crypt.ErrVaultLocked) {
-				node := summaryNode{
-					id:              "encrypted-" + strconv.Itoa(lineNo),
-					parentID:        prevID,
-					recordType:      "message",
-					msgCount:        1,
-					hasConversation: true,
-					preview:         "[PQC encrypted session; unlock with --pqc]",
-				}
-				ids[node.id] = len(nodes)
-				nodes = append(nodes, node)
-				prevID = node.id
+				preview = "[PQC encrypted session; unlock with --pqc]"
 			}
+			node := summaryNode{
+				id:              "unreadable-" + strconv.Itoa(lineNo),
+				parentID:        prevID,
+				recordType:      "message",
+				msgCount:        1,
+				hasConversation: true,
+				preview:         preview,
+			}
+			ids[node.id] = len(nodes)
+			nodes = append(nodes, node)
+			prevID = node.id
 			continue
 		}
 		if lineNo == 1 && record.Timestamp != "" {

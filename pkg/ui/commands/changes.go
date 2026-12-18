@@ -28,7 +28,13 @@ func handleChangesCommand(ctx context.Context, a *agent.Agent, showDiff bool, w 
 		if err == nil {
 			unstaged, unstagedErr := process.Run(ctx, process.Options{Executable: "git", Arguments: []string{"diff", "--no-ext-diff", "--no-textconv", "--"}, Directory: a.WorkspaceRoot, Timeout: 3 * time.Second, OutputLimit: 256 << 10})
 			result.Stdout += unstaged.Stdout
-			err = unstagedErr
+			if unstagedErr != nil {
+				if result.Stdout == "" {
+					err = unstagedErr
+				} else if ctx.Err() == nil {
+					fmt.Fprintf(w, "  warning: unstaged diff unavailable: %v\n", unstagedErr)
+				}
+			}
 		}
 	}
 	if err != nil {

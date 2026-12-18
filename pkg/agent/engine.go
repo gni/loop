@@ -406,6 +406,7 @@ type EngineLoader interface {
 	Pause()
 	Resume()
 	ShowDots()
+	SetStatusLabel(label string)
 	Feed()
 	PauseDots()
 }

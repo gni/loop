@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"strings"
+	"time"
 
 	"golang.org/x/term"
 
@@ -49,7 +50,10 @@ var modalHadTTY = func() bool {
 }
 
 func RestoreAfterModal(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader) {
-	if a == nil || a.Config == nil || !modalHadTTY() {
+	if a == nil {
+		return
+	}
+	if a.Config == nil || !modalHadTTY() {
 		RedrawScreen(w, a, kiReader)
 		return
 	}
@@ -72,6 +76,26 @@ func RestoreAfterModal(w io.Writer, a *agent.Agent, kiReader *keyInterceptorRead
 	DrawConsoleStaticControlsLocked(dest, a, kiReader, true)
 }
 
+// ShowTransientHint displays a short-lived muted hint at the prompt (keeping
+// the chat transcript clean) when interactive, falling back to a styled line.
+func ShowTransientHint(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader, theme style.UITheme, notice string) {
+	if notice == "" {
+		return
+	}
+	if kiReader != nil {
+		GetUI().SetPromptHint(notice, 3*time.Second, func() {
+			if kiReader.InputContext != nil && kiReader.InputContext.Err() != nil {
+				return
+			}
+			if kiReader.IsAtMainPrompt.Load() {
+				RefreshConsoleAfterPromptCancellation(os.Stderr, a, kiReader)
+			}
+		})
+		return
+	}
+	fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render(notice))
+}
+
 // NoticeStyle styles a screen-redraw notice using the error color for failure
 // messages and the success color otherwise.
 func NoticeStyle(theme style.UITheme, notice string) style.Style {
@@ -83,6 +107,9 @@ func NoticeStyle(theme style.UITheme, notice string) style.Style {
 }
 
 func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader, notice string) {
+	if a == nil {
+		return
+	}
 	TerminalMu.Lock()
 	uiImpl := getUI()
 	uiImpl.StateMu.Lock()
@@ -121,7 +148,7 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 
 	cfgSnapshot, cfgErr := a.Configuration()
 	if cfgErr != nil {
-		cfgSnapshot = a.Config
+		cfgSnapshot = nil
 	}
 
 	var buf bytes.Buffer

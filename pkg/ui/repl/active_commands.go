@@ -278,31 +278,43 @@ func openActiveTurnConfigModal(kiReader *interceptor.KeyInterceptorReader, showN
 		ui.TerminalMu.Lock()
 		resumeMouse := terminal.Default().SuspendMouseTracking()
 		ui.TerminalMu.Unlock()
+		restoreMouse := func() {
+			ui.TerminalMu.Lock()
+			resumeMouse()
+			ui.TerminalMu.Unlock()
+		}
 
 		input, output, cleanup := interactive.GetInteractiveIO(kiReader)
-		next, runErr := isettings.RunInteractiveConfigCategory(cfg, activeTheme, input, output, section)
-		cleanup()
-
-		ui.TerminalMu.Lock()
-		resumeMouse()
-		ui.TerminalMu.Unlock()
+		var next *config.Config
+		var runErr error
+		func() {
+			defer restoreMouse()
+			defer cleanup()
+			next, runErr = isettings.RunInteractiveConfigCategory(cfg, activeTheme, input, output, section)
+		}()
 
 		notice := ""
 		if runErr != nil {
 			if errors.Is(runErr, interactive.ErrSelectionCancelled) {
-				notice = "settings cancelled (changes not saved)"
+				notice = "Settings changes discarded (Esc saves)"
 			} else {
 				notice = fmt.Sprintf("settings menu failed: %v", runErr)
 			}
 		} else if next != nil && !reflect.DeepEqual(cfg, next) {
 			applied, hasStructural, applyErr := a.ApplyLiveConfigFields(next)
+			didApply := applied
 			if applyErr != nil {
 				notice = applyErr.Error()
 			} else if hasStructural {
 				// If the background turn finished while the menu was open, apply
 				// structural changes too; otherwise preserve the applied live ones.
 				if fullErr := a.UpdateConfig(next); agent.ConfigApplied(fullErr) {
-					limits.Set(a.Config.Limits)
+					didApply = true
+					appliedCfg, cfgErr := a.Configuration()
+					if cfgErr != nil || appliedCfg == nil {
+						appliedCfg = next
+					}
+					limits.Set(appliedCfg.Limits)
 					if saveErr := a.SaveConfig(); saveErr != nil {
 						notice = fmt.Sprintf("config applied in memory, but could not save to %s: %v", a.SaveConfigPath(), saveErr)
 					} else {
@@ -314,6 +326,8 @@ func openActiveTurnConfigModal(kiReader *interceptor.KeyInterceptorReader, showN
 					} else {
 						notice = "live settings saved; model/provider/MCP/TLS changes require idle"
 					}
+				} else if fullErr != nil {
+					notice = fullErr.Error()
 				} else {
 					notice = "model/provider/MCP/TLS changes require idle (wait or press Esc)"
 				}
@@ -331,8 +345,10 @@ func openActiveTurnConfigModal(kiReader *interceptor.KeyInterceptorReader, showN
 			ui.GetUI().SetActiveThemeName(updatedLive.Theme)
 			kiReader.SetTheme(resolvedTheme)
 			kiReader.PendingThemeRefresh.Store(true)
-			if history := ui.GetUI().GetChatHistory(); history != nil {
-				history.SetPageSize(next.HistoryPageSize)
+			if didApply {
+				if history := ui.GetUI().GetChatHistory(); history != nil {
+					history.SetPageSize(next.HistoryPageSize)
+				}
 			}
 		}
 
@@ -387,40 +403,46 @@ func openActiveTurnQueueModal(kiReader *interceptor.KeyInterceptorReader, showNo
 		ui.TerminalMu.Lock()
 		resumeMouse := terminal.Default().SuspendMouseTracking()
 		ui.TerminalMu.Unlock()
+		restoreMouse := func() {
+			ui.TerminalMu.Lock()
+			resumeMouse()
+			ui.TerminalMu.Unlock()
+		}
 
 		input, output, cleanup := interactive.GetInteractiveIO(kiReader)
-		deleted, runErr := interactive.RunQueueManager(
-			activeTheme,
-			input,
-			output,
-			func() []interactive.QueueItem {
-				raw := kiReader.GetQueuedPrompts()
-				items := make([]interactive.QueueItem, len(raw))
-				for i, p := range raw {
-					items[i] = interactive.QueueItem{ID: p.ID, Text: p.Text}
-				}
-				return items
-			},
-			func(id uint64) bool {
-				ok := kiReader.RemoveQueuedPromptByID(id)
-				if ok {
-					kiReader.NotifyQueueChanged()
-				}
-				return ok
-			},
-			func() int {
-				n := kiReader.ClearQueue()
-				if n > 0 {
-					kiReader.NotifyQueueChanged()
-				}
-				return n
-			},
-		)
-		cleanup()
-
-		ui.TerminalMu.Lock()
-		resumeMouse()
-		ui.TerminalMu.Unlock()
+		var deleted int
+		var runErr error
+		func() {
+			defer restoreMouse()
+			defer cleanup()
+			deleted, runErr = interactive.RunQueueManager(
+				activeTheme,
+				input,
+				output,
+				func() []interactive.QueueItem {
+					raw := kiReader.GetQueuedPrompts()
+					items := make([]interactive.QueueItem, len(raw))
+					for i, p := range raw {
+						items[i] = interactive.QueueItem{ID: p.ID, Text: p.Text}
+					}
+					return items
+				},
+				func(id uint64) bool {
+					ok := kiReader.RemoveQueuedPromptByID(id)
+					if ok {
+						kiReader.NotifyQueueChanged()
+					}
+					return ok
+				},
+				func() int {
+					n := kiReader.ClearQueue()
+					if n > 0 {
+						kiReader.NotifyQueueChanged()
+					}
+					return n
+				},
+			)
+		}()
 
 		ui.GetUI().StateMu.Lock()
 		ui.GetUI().State.QueuedPromptsCount = kiReader.QueueLen()

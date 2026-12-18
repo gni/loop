@@ -2,6 +2,7 @@ package db
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"path/filepath"
 
@@ -46,11 +47,20 @@ func (r contextReader) Read(p []byte) (int, error) {
 	return n, err
 }
 
+const maxSessionRepairBytes = 64 << 20
+
 func readSessionFile(ctx context.Context, path string) ([]byte, error) {
 	file, err := storage.OpenRegularFile(path)
 	if err != nil {
 		return nil, err
 	}
 	defer file.Close()
-	return io.ReadAll(contextReader{ctx, file})
+	data, err := io.ReadAll(io.LimitReader(contextReader{ctx, file}, maxSessionRepairBytes+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(data) > maxSessionRepairBytes {
+		return nil, fmt.Errorf("session file exceeds %d bytes", maxSessionRepairBytes)
+	}
+	return data, nil
 }

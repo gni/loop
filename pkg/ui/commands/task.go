@@ -124,8 +124,8 @@ func handleTaskCommand(a *agent.Agent, parts []string, theme *style.UITheme, w i
 		redrawBar()
 
 	default:
-		if printTaskView(sub) != nil {
-			fmt.Fprintln(w, "unknown task subcommand. usage: /task [list | view <id> | stream <id> | kill <id> | remove <id> | clear]")
+		if err := printTaskView(sub); err != nil {
+			fmt.Fprintf(w, "unknown task subcommand or task %q unavailable: %v\nusage: /task [list | view <id> | stream <id> | kill <id> | remove <id> | clear]\n", sub, err)
 		}
 	}
 }

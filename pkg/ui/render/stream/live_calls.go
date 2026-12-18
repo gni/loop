@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"loop/pkg/domain/evidence"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/render/syntax"
@@ -112,23 +113,21 @@ func (sr *StreamRenderer) ShowLiveToolContent(index int, name, path, delta strin
 	if name == "" {
 		return
 	}
+	normName := domaintool.NormalizeName(name)
 	sr.runBeforeWrite()
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
-	if name == "ask_user" && sr.interactiveQuestions {
-		path, delta = "", ""
-	}
 	if sr.liveCallViews == nil {
 		sr.liveCallViews = make(map[int]*liveCallView)
 	}
 	view := sr.liveCallViews[index]
 	if view == nil {
-		view = &liveCallView{name: name, titleLine: -1, compactLine: -1, endsWithNewline: true}
+		view = &liveCallView{name: normName, titleLine: -1, compactLine: -1, endsWithNewline: true}
 		sr.liveCallViews[index] = view
 	}
 	rawPath := path
 	path = safeLiveLabel(path)
-	if path != "" {
+	if path != "" && normName != "ask_user" {
 		view.path = path
 	}
 	// A call whose preview was closed by early execution or a later call
@@ -136,6 +135,7 @@ func (sr *StreamRenderer) ShowLiveToolContent(index int, name, path, delta strin
 	if view.headerShown && sr.liveActiveCall != index {
 		return
 	}
+	name = normName
 	if name == "bash" && delta == "" && rawPath != "" && view.fullContent.Len() == 0 {
 		delta = style.StripAnsi(strings.ToValidUTF8(rawPath, ""))
 	}
@@ -175,7 +175,11 @@ func (sr *StreamRenderer) ShowLiveToolContent(index int, name, path, delta strin
 			fmt.Fprint(sr.w, "\n")
 		}
 		sr.liveResultGap = false
-		title := sr.liveToolTitle(name, view.path)
+		titlePath := view.path
+		if name == "ask_user" {
+			titlePath = ""
+		}
+		title := sr.liveToolTitle(name, titlePath)
 		view.titleLine = GetNewlineCount(sr.w)
 		if name == "bash" {
 			fmt.Fprint(sr.w, title)
@@ -196,11 +200,11 @@ func (sr *StreamRenderer) ShowLiveToolContent(index int, name, path, delta strin
 	if name == "edit" && view.diffRendered {
 		return
 	}
-	if (sr.liveCollapse && name != "bash" && name != "todo" && (name == "write" || delta != "" || view.compactLine != -1)) || name == "edit" {
+	if (sr.liveCollapse && name != "bash" && name != "todo" && (name == "write" || delta != "" || view.compactLine != -1)) || name == "edit" || name == "ask_user" {
 		// Keep only a bounded excerpt for the compact progress row.
-		// Edit always uses this single-line live stream while receiving
-		// arguments (both collapsed and uncollapsed), then replaces it with
-		// the full diff once ready.
+		// Edit and ask_user always use this single-line live stream while
+		// receiving arguments (both collapsed and uncollapsed), then transition
+		// to the full diff or complete question card once ready.
 		for _, r := range delta {
 			view.compactTail = append(view.compactTail, r)
 			if len(view.compactTail) > 96 {
@@ -253,7 +257,12 @@ func (sr *StreamRenderer) showCollapsedLiveCallLocked(index int, view *liveCallV
 	}
 	clean = render.TailCells(clean, maxExcerpt)
 	label := fmt.Sprintf("↳ receiving %s #%d (%d bytes)", view.name, index+1, view.receivedBytes)
-	if clean != "" && maxExcerpt > 0 {
+	if view.name == "ask_user" {
+		label = "↳ drafting question…"
+		if clean != "" && maxExcerpt > 0 {
+			label = "↳ drafting question: " + clean
+		}
+	} else if clean != "" && maxExcerpt > 0 {
 		label = fmt.Sprintf("↳ receiving %s #%d: %s", view.name, index+1, clean)
 	}
 	line := style.NewStyle().Foreground(sr.theme.TextMuted).Render(label)
@@ -866,6 +875,9 @@ func countEditDiffChanges(diff string) (added, removed int) {
 }
 
 func formatQueuedLiveCallLabel(name string, index, receivedBytes int, editDiff string) string {
+	if name == "ask_user" {
+		return "↳ asking user…"
+	}
 	if name == "edit" && editDiff != "" {
 		added, removed := countEditDiffChanges(editDiff)
 		if added > 0 || removed > 0 {
@@ -877,10 +889,13 @@ func formatQueuedLiveCallLabel(name string, index, receivedBytes int, editDiff s
 
 func (sr *StreamRenderer) endLiveCallLocked(index int, view *liveCallView) {
 	view.streamComplete = true
-	if view.compactLine != -1 && (view.name == "write" || view.name == "edit") {
+	if view.compactLine != -1 && (view.name == "write" || view.name == "edit" || (view.name == "ask_user" && sr.interactiveQuestions)) {
 		if view.compactLine >= 0 && !view.completed && !view.failed {
 			queued := style.NewStyle().Foreground(sr.theme.TextMuted).Render(formatQueuedLiveCallLabel(view.name, index, view.receivedBytes, view.editDiff))
 			_ = ReplaceTrackedStreamLine(sr.w, view.compactLine, queued)
+		}
+		if view.name == "ask_user" {
+			return
 		}
 		// The compact progress row becomes this call's verified result.
 		// Reusing it avoids a spare row between progress and completion,

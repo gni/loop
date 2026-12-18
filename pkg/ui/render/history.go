@@ -120,8 +120,12 @@ func printPromptDivider(w io.Writer, borderStyle style.Style) {
 }
 
 func renderToolTitleLine(w io.Writer, toolName, argsJSON string, status ToolRenderStatus, theme style.UITheme, bashSyntaxColor, collapse bool) {
+	normName := domaintool.NormalizeName(toolName)
 	symbol := RenderToolSymbol(toolName, status, theme)
 	path := ExtractToolTarget(toolName, argsJSON)
+	if normName == "ask_user" {
+		path = ""
+	}
 	if toolName == "bash" || IsCommandLikeTool(toolName) {
 		fmt.Fprintln(w, FormatBashCommandLineWithOptions(symbol, path, theme, bashSyntaxColor, collapse))
 	} else {

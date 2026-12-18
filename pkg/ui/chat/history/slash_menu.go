@@ -310,7 +310,9 @@ func (h *ChatHistory) acceptSlashItemLocked(idx int) (emit []byte, syncDraft str
 		h.redrawPromptSeparatorLocked()
 		return []byte{'\r'}, "", false
 	}
-	h.reader.SetPendingLineReplace(replacement)
+	if h.reader != nil {
+		h.reader.SetPendingLineReplace(replacement)
+	}
 	if item.TakesArgs {
 		h.slashDismissedQuery = ""
 		return []byte(string(interceptor.PromptReplaceLineKey)), "", false

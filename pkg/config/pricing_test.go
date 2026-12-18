@@ -121,13 +121,22 @@ func TestModelPricingScopedByProviderAndColonTags(t *testing.T) {
 	if got := NormalizeCurrency("CHF"); got != "CHF" {
 		t.Fatalf("NormalizeCurrency(CHF) = %q, want CHF", got)
 	}
-	if got := FormatMoney("eur", 0.042, 4); got != "€0.0420" {
-		t.Fatalf("FormatMoney(eur) = %q, want €0.0420", got)
+	if got := FormatMoney("eur", 0.042, 4); got != "€0,0420" {
+		t.Fatalf("FormatMoney(eur) = %q, want €0,0420", got)
+	}
+	if got := FormatMoney("eur", 2.89, 2); got != "€2,89" {
+		t.Fatalf("FormatMoney(eur, 2.89) = %q, want €2,89", got)
+	}
+	if got := FormatPriceRateUnit("€", 0.10); got != "€0,10" {
+		t.Fatalf("FormatPriceRateUnit(€) = %q, want €0,10", got)
 	}
 	if got := FormatMoney("CHF", 1.25, 2); got != "CHF 1.25" {
 		t.Fatalf("FormatMoney(CHF) = %q, want CHF 1.25", got)
 	}
 	if v, err := ParsePriceValue("2.5€"); err != nil || v != 2.5 {
 		t.Fatalf("ParsePriceValue(2.5€) = (%v, %v), want (2.5, nil)", v, err)
+	}
+	if v, err := ParsePriceValue("€0,10"); err != nil || v != 0.10 {
+		t.Fatalf("ParsePriceValue(€0,10) = (%v, %v), want (0.1, nil)", v, err)
 	}
 }

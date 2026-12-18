@@ -58,12 +58,17 @@ func (t *mcpResourceTool) ExecuteResult(ctx tool.AgentContext, arguments string)
 	var names []string
 	if args.Server != "" {
 		names = []string{args.Server}
-	} else {
-		for name, cfg := range t.agent.Config.MCPServers {
-			if cfg.Enabled {
-				names = append(names, name)
+	} else if t.agent != nil {
+		t.agent.LLMProviderMu.RLock()
+		cfg := t.agent.Config
+		if cfg != nil {
+			for name, srvCfg := range cfg.MCPServers {
+				if srvCfg.Enabled {
+					names = append(names, name)
+				}
 			}
 		}
+		t.agent.LLMProviderMu.RUnlock()
 		sort.Strings(names)
 	}
 	if t.method == "resources/read" && (len(names) != 1 || args.URI == "") {

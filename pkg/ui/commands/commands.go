@@ -2,6 +2,7 @@ package commands
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -99,7 +100,10 @@ func syncCommandStatus(
 	if messages != nil {
 		msgs = *messages
 	}
-	latestTurnTokens := a.GetLatestAssistantCompletionTokens(msgs)
+	latestTurnTokens := 0
+	if !estimated {
+		latestTurnTokens = a.GetLatestAssistantCompletionTokens(msgs)
+	}
 	statusLimit := a.GetStatusContextLimit(pTok)
 
 	ui.GetUI().StateMu.Lock()
@@ -147,10 +151,15 @@ func HandleSlashCommand(
 
 	switch cmdName {
 	case "/doctor":
+		cfg, err := a.Configuration()
+		if err != nil {
+			fmt.Fprintln(w, err)
+			return true, false
+		}
 		offline := len(parts) > 1 && (parts[1] == "offline" || parts[1] == "--offline")
 		fmt.Fprintln(w, "Loop health check")
 		runWithCommandSpinner(a, *theme, "running health checks", func() {
-			diagnostics.RunWithProgress(commandContext(a, kiReader), a.Config, a.ConfigPath, a.WorkspaceRoot, offline, func(c diagnostics.Check) {
+			diagnostics.RunWithProgress(commandContext(a, kiReader), cfg, a.ConfigPath, a.WorkspaceRoot, offline, func(c diagnostics.Check) {
 				diagnostics.WriteCheck(w, c)
 			})
 		})
@@ -319,13 +328,17 @@ func HandleSlashCommand(
 				},
 			)
 			cleanup()
-			if err == nil {
-				ui.RestoreAfterModal(w, a, kiReader)
-				if deleted > 0 {
-					fmt.Fprintf(w, "removed %d queued prompt(s).\n", deleted)
+			ui.RestoreAfterModal(w, a, kiReader)
+			if err != nil {
+				if !errors.Is(err, interactive.ErrSelectionCancelled) {
+					fmt.Fprintf(w, "queue menu failed: %v\n", err)
 				}
 				return true, false
 			}
+			if deleted > 0 {
+				fmt.Fprintf(w, "removed %d queued prompt(s).\n", deleted)
+			}
+			return true, false
 		}
 		fmt.Fprintf(w, "prompt queue (%d item(s)):\n", len(prompts))
 		for i, p := range prompts {

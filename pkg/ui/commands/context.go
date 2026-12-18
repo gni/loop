@@ -1,7 +1,6 @@
 package commands
 
 import (
-	"context"
 	"fmt"
 	"io"
 	"os"
@@ -28,7 +27,7 @@ func handleContextCommand(
 	serverLimit := a.DetectedContextLimit()
 	if serverLimit == 0 {
 		if p, ok := a.LLMProvider.(*agent.OpenAICompatibleProvider); ok && !p.ThinkingProbeChecked() {
-			p.ProbeServerCapabilities(context.Background())
+			p.ProbeServerCapabilities(commandContext(a, kiReader))
 			serverLimit = a.DetectedContextLimit()
 			effLimit = a.GetEffectiveContextLimit(pTok)
 		}
@@ -36,6 +35,11 @@ func handleContextCommand(
 	ceilingLimit := a.GetContextCeiling()
 
 	if len(parts) == 1 {
+		cfg, cfgErr := a.Configuration()
+		if cfgErr != nil {
+			fmt.Fprintln(w, cfgErr)
+			return
+		}
 		headerStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
 		titleStyle := style.NewStyle().Foreground(theme.Highlight).Bold(true)
 		valueStyle := style.NewStyle().Foreground(theme.Text)
@@ -50,16 +54,16 @@ func handleContextCommand(
 		fmt.Fprintf(w, "    Auto-Compaction Limit:  %s tokens (%d%% threshold)\n", valueStyle.Render(fmt.Sprintf("%d", compactionLimit)), thresholdPct)
 		fmt.Fprintf(w, "    Effective Active Tier:  %s tokens\n", valueStyle.Render(fmt.Sprintf("%d", effLimit)))
 		fmt.Fprintf(w, "    Effective Ceiling:      %s tokens\n", valueStyle.Render(fmt.Sprintf("%d", ceilingLimit)))
-		fmt.Fprintf(w, "    Configured Ceiling:     %s tokens\n", valueStyle.Render(fmt.Sprintf("%d", a.Config.ContextWindowLimit)))
+		fmt.Fprintf(w, "    Configured Ceiling:     %s tokens\n", valueStyle.Render(fmt.Sprintf("%d", cfg.ContextWindowLimit)))
 		if serverLimit > 0 {
 			fmt.Fprintf(w, "    Server Detected Limit:  %s tokens\n", valueStyle.Render(fmt.Sprintf("%d", serverLimit)))
 		}
 		autoStr := "disabled"
-		if a.Config.AutoAdaptContext {
+		if cfg.AutoAdaptContext {
 			autoStr = "enabled"
 		}
 		fmt.Fprintf(w, "    Auto-Adaptation:        %s\n", valueStyle.Render(autoStr))
-		fmt.Fprintf(w, "    Minimum Window:         %s tokens\n", valueStyle.Render(fmt.Sprintf("%d", a.Config.MinContextWindow)))
+		fmt.Fprintf(w, "    Minimum Window:         %s tokens\n", valueStyle.Render(fmt.Sprintf("%d", cfg.MinContextWindow)))
 		fmt.Fprintln(w, headerStyle.Render("├───────────────────────────────────────────────────────────────────────────────────────────────────┤"))
 		fmt.Fprintln(w, "  Commands:")
 		fmt.Fprintln(w, "    /context auto            - enable dynamic context tier scaling")

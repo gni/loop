@@ -84,12 +84,16 @@ func shouldSealSessionRecord(rec session.Record) bool {
 
 func decodeSessionRecord(sessionsDir string, line []byte, out *session.Record) error {
 	if bytes.Contains(line, []byte(`"pqc_envelope"`)) {
-		var wrapper struct {
-			PQCEnvelope json.RawMessage `json:"pqc_envelope"`
+		var fields map[string]json.RawMessage
+		if err := json.Unmarshal(line, &fields); err != nil {
+			return fmt.Errorf("decode session record envelope: %w", err)
 		}
-		if err := json.Unmarshal(line, &wrapper); err == nil && len(bytes.TrimSpace(wrapper.PQCEnvelope)) > 0 {
+		if rawEnv, hasEnv := fields["pqc_envelope"]; hasEnv {
+			if !crypt.IsSealedEnvelope(rawEnv) {
+				return fmt.Errorf("invalid or empty pqc_envelope in session record")
+			}
 			cfgDir := configDirForSessions(sessionsDir)
-			plain, _, err := crypt.UnsealIfEnvelope(cfgDir, "session-record", wrapper.PQCEnvelope)
+			plain, _, err := crypt.UnsealIfEnvelope(cfgDir, "session-record", rawEnv)
 			if err != nil {
 				return err
 			}

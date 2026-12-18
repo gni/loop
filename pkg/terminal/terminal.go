@@ -668,10 +668,10 @@ func (t *Terminal) restoreModes(extra string) {
 // RecoverPanic restores terminal modes and preserves the original panic.
 func (t *Terminal) RecoverPanic(onPanic func()) {
 	if r := recover(); r != nil {
+		defer t.restoreModes("")
 		if onPanic != nil {
 			onPanic()
 		}
-		t.restoreModes("")
 		panic(r)
 	}
 }

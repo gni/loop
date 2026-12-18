@@ -13,6 +13,34 @@ import (
 	"loop/pkg/process"
 )
 
+const maxMCPStdioLineBytes = 8 << 20
+
+func readBoundedMCPStdioLine(reader *bufio.Reader) (string, bool, error) {
+	var buf []byte
+	tooLong := false
+	for {
+		chunk, err := reader.ReadSlice('\n')
+		if !tooLong {
+			if len(buf)+len(chunk) > maxMCPStdioLineBytes {
+				tooLong = true
+				buf = nil
+			} else if len(chunk) > 0 {
+				buf = append(buf, chunk...)
+			}
+		}
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) && (len(buf) > 0 || tooLong) {
+				return string(buf), tooLong, io.EOF
+			}
+			return "", tooLong, err
+		}
+		return string(buf), tooLong, nil
+	}
+}
+
 func (c *mcpClient) startStdio() error {
 	ctx, cancel := c.context(), c.cancel
 
@@ -89,13 +117,17 @@ func (c *mcpClient) startStdio() error {
 		defer func() { _ = process.KillProcessGroup(cmd) }()
 		reader := bufio.NewReaderSize(stdout, 64<<10)
 		for {
-			rawLine, err := reader.ReadString('\n')
+			rawLine, tooLong, err := readBoundedMCPStdioLine(reader)
+			if tooLong {
+				mcpLog("stdio message for '%s' exceeded %d bytes; closing stream\n", c.name, maxMCPStdioLineBytes)
+				break
+			}
 			if line := strings.TrimSpace(rawLine); line != "" && (strings.HasPrefix(line, "{") || strings.HasPrefix(line, "[")) {
 				mcpLog("[MCP Rx] bytes=%d [payload omitted]\n", len(line))
 				c.handleMessage(line)
 			}
 			if err != nil {
-				if err != io.EOF {
+				if !errors.Is(err, io.EOF) {
 					mcpLog("stdio stream error for '%s': %v\n", c.name, err)
 				} else {
 					mcpLog("stdio stream closed for '%s'\n", c.name)

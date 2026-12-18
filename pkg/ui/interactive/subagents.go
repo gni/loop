@@ -139,6 +139,10 @@ func RunInteractiveSubagentsConfig(
 		return nil, fmt.Errorf("subagent configuration is unavailable")
 	}
 	cloned.Subagents.Normalize()
+	before, err := ConfigSnapshot(cloned)
+	if err != nil {
+		return nil, err
+	}
 
 	taskKinds := config.SubagentTaskKinds()
 	profileModes := config.ProfileExecutionModes()
@@ -508,8 +512,9 @@ func RunInteractiveSubagentsConfig(
 	if !isTTY {
 		return nil, fmt.Errorf("interactive subagent menu requires a TTY")
 	}
-	if runErr != nil {
-		return nil, runErr
+	changed, err := FinalizeConfigModal(before, cloned, runErr)
+	if err != nil || !changed {
+		return nil, err
 	}
 	cloned.Subagents.Normalize()
 	if err := cloned.ValidateSettings(); err != nil {

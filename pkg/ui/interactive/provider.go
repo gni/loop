@@ -24,6 +24,7 @@ func CloneProviderConfig(cfg *config.Config) *config.Config {
 		fallback := *cfg
 		fallback.Providers = make(map[string]config.ProviderConfig, len(cfg.Providers))
 		maps.Copy(fallback.Providers, cfg.Providers)
+		fallback.ModelPricing = config.CopyModelPricing(cfg.ModelPricing)
 		return &fallback
 	}
 	if cloned.Providers == nil {
@@ -46,6 +47,10 @@ func RunInteractiveProviderConfig(
 	cloned := *clonedConfig
 	if cloned.Providers == nil {
 		cloned.Providers = make(map[string]config.ProviderConfig)
+	}
+	before, err := ConfigSnapshot(&cloned)
+	if err != nil {
+		return nil, err
 	}
 
 	isTTY, err := WithAltScreenTerminal(rlInput, rlOutput, func() error {
@@ -316,9 +321,10 @@ func RunInteractiveProviderConfig(
 		return RunSettingsMenuLoop(sr, rlOutput, theme, "endpoint providers config", itemsProvider, extraRender)
 	})
 	if !isTTY {
-		return cfg, nil
+		return nil, fmt.Errorf("interactive provider menu requires a TTY")
 	}
-	if err != nil {
+	changed, err := FinalizeConfigModal(before, &cloned, err)
+	if err != nil || !changed {
 		return nil, err
 	}
 	if cloned.ActiveProvider != "" {

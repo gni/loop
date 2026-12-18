@@ -34,7 +34,7 @@ var (
 		regexp.MustCompile(`(?i)range of input length should be`),
 		regexp.MustCompile(`(?i)context[_ ]length[_ ]exceeded`),
 		regexp.MustCompile(`(?i)token limit exceeded`),
-		regexp.MustCompile(`(?i)(?:^|[\s:])413(?:[\s:]|$)`),
+		regexp.MustCompile(`(?i)(?:http(?:/[0-9.]+)?\s+|status(?:\s+code)?\s*[:=]?\s*)413\b`),
 	}
 	nonOverflowRegexes = []*regexp.Regexp{
 		regexp.MustCompile(`(?i)rate limit`),

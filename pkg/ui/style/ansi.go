@@ -2,6 +2,7 @@ package style
 
 import (
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -461,4 +462,43 @@ func wrapSingleAnsiLine(line string, limit int) []string {
 	}
 
 	return lines
+}
+
+// WrapPlainText sanitizes ANSI escapes and control characters from text,
+// preserves explicit line breaks, and word-wraps each paragraph within limit
+// terminal display columns.
+func WrapPlainText(text string, limit int) []string {
+	if limit < 4 {
+		limit = 4
+	}
+	normalized := strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
+	rawLines := strings.Split(strings.TrimRight(normalized, "\n"), "\n")
+	var out []string
+	for _, raw := range rawLines {
+		clean := StripAnsi(strings.ToValidUTF8(raw, ""))
+		var b strings.Builder
+		b.Grow(len(clean))
+		for _, r := range clean {
+			switch {
+			case r == '\t':
+				b.WriteString("  ")
+			case r == '\r' || unicode.IsControl(r):
+				continue
+			default:
+				b.WriteRune(r)
+			}
+		}
+		sanitized := b.String()
+		if strings.TrimSpace(sanitized) == "" {
+			if len(out) > 0 && out[len(out)-1] != "" {
+				out = append(out, "")
+			}
+			continue
+		}
+		out = append(out, WrapAnsiLine(sanitized, limit)...)
+	}
+	if len(out) == 0 {
+		return []string{""}
+	}
+	return out
 }

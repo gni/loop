@@ -245,7 +245,7 @@ func (d *streamedDraft) appendJSON(fragment string) {
 					d.bodyNeedsNewline = true
 				} else if d.valueNext {
 					switch key {
-					case "question":
+					case "question", "prompt", "message":
 						d.readingBody = true
 						d.bodyNeedsNewline = true
 					case "label":

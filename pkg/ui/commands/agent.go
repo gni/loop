@@ -42,12 +42,9 @@ func handleAgentCommand(
 			fmt.Fprintf(w, "subagent config update failed: %v\n", err)
 			return false
 		}
-		if err := saveConfigUpdate(a, w); err != nil {
-			fmt.Fprintf(w, "subagent settings applied in memory, but could not save: %v\n", err)
-			return false
-		}
+		saveErr := saveConfigUpdate(a, w)
 		syncStatus()
-		return true
+		return saveErr == nil
 	}
 	collectSkills := func() []string {
 		var skillNames []string
@@ -59,12 +56,16 @@ func handleAgentCommand(
 		sort.Strings(skillNames)
 		return skillNames
 	}
-	runModal := func(fn func(input io.Reader, output io.Writer) error) error {
+	runModalNoRestore := func(fn func(input io.Reader, output io.Writer) error) error {
 		input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
 		defer cleanup()
 		ui.ShutdownStatusBar(os.Stderr)
 		err := fn(input, output)
 		ui.InitStatusBar(os.Stderr)
+		return err
+	}
+	runModal := func(fn func(input io.Reader, output io.Writer) error) error {
+		err := runModalNoRestore(fn)
 		ui.RestoreAfterModal(w, a, kiReader)
 		return err
 	}
@@ -76,18 +77,22 @@ func handleAgentCommand(
 			return
 		}
 		var updatedCfg *config.Config
-		menuErr := runModal(func(input io.Reader, output io.Writer) error {
+		menuErr := runModalNoRestore(func(input io.Reader, output io.Writer) error {
 			var err error
 			updatedCfg, err = interactive.RunInteractiveSubagentsConfig(cfg, collectSkills(), *theme, input, output)
 			return err
 		})
+		if errors.Is(menuErr, interactive.ErrSelectionCancelled) {
+			ui.ShowTransientHint(w, a, kiReader, *theme, "Subagent changes discarded (Esc saves)")
+			ui.RestoreAfterModal(w, a, kiReader)
+			return
+		}
+		ui.RestoreAfterModal(w, a, kiReader)
 		if menuErr == nil && updatedCfg != nil {
 			if applyAndSave(updatedCfg) {
 				fmt.Fprintf(w, "subagents saved (mode=%s, max_parallel=%d, %d profiles).\n",
 					updatedCfg.Subagents.ExecutionMode, updatedCfg.Subagents.MaxParallel, len(updatedCfg.Subagents.Profiles))
 			}
-		} else if errors.Is(menuErr, interactive.ErrSelectionCancelled) {
-			fmt.Fprintln(w, "subagent configuration cancelled (changes were not saved; press Esc or Ctrl+S to save).")
 		} else if menuErr != nil {
 			fmt.Fprintf(w, "subagent menu error: %v\n", menuErr)
 		}
@@ -115,11 +120,15 @@ func handleAgentCommand(
 			})
 			if err != nil {
 				if !errors.Is(err, interactive.ErrSelectionCancelled) {
-					fmt.Fprintf(w, "subagents execution_mode: %s (use /agent mode sequential|parallel)\n", curMode)
+					fmt.Fprintf(w, "subagent mode menu failed: %v\n", err)
 				}
 				return
 			}
-			mode := config.SubagentExecutionModes()[chosen]
+			modes := config.SubagentExecutionModes()
+			if chosen < 0 || chosen >= len(modes) {
+				return
+			}
+			mode := modes[chosen]
 			next, err := a.Configuration()
 			if err != nil {
 				fmt.Fprintln(w, err)
@@ -232,8 +241,8 @@ func handleAgentCommand(
 				if applyAndSave(updatedCfg) {
 					fmt.Fprintf(w, "saved subagent profile '%s'.\n", createdName)
 				}
-			} else if !errors.Is(err, interactive.ErrSelectionCancelled) {
-				fmt.Fprintln(w, "usage: /agent add <name> <research|code|review|verify|custom> <system prompt...>")
+			} else if err != nil && !errors.Is(err, interactive.ErrSelectionCancelled) {
+				fmt.Fprintf(w, "add subagent menu failed: %v\n", err)
 			}
 			return
 		}
@@ -394,8 +403,11 @@ func handleAgentCommand(
 			})
 			if selErr != nil {
 				if !errors.Is(selErr, interactive.ErrSelectionCancelled) {
-					fmt.Fprintln(w, "usage: /agent remove <name>")
+					fmt.Fprintf(w, "remove subagent menu failed: %v\n", selErr)
 				}
+				return
+			}
+			if chosen < 0 || chosen >= len(names) {
 				return
 			}
 			target = names[chosen]
@@ -442,8 +454,11 @@ func handleAgentCommand(
 			})
 			if selErr != nil {
 				if !errors.Is(selErr, interactive.ErrSelectionCancelled) {
-					fmt.Fprintln(w, "usage: /agent inspect <run_id|name>")
+					fmt.Fprintf(w, "inspect subagent menu failed: %v\n", selErr)
 				}
+				return
+			}
+			if chosen < 0 || chosen >= len(runs) {
 				return
 			}
 			target = runs[chosen].ID

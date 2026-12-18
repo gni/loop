@@ -31,16 +31,21 @@ func handleConfigCommand(
 	kiReader *interceptor.KeyInterceptorReader,
 	calcHistoryTokens func() (int, int, bool),
 ) {
+	cur, err := a.Configuration()
+	if err != nil {
+		fmt.Fprintln(w, err)
+		return
+	}
 	if len(parts) > 1 && cmdName == "/config" && parts[1] == "show" {
 		if len(parts) > 2 {
-			if render.RenderConfigCategory(w, a.Config, parts[2], *theme) {
+			if render.RenderConfigCategory(w, cur, parts[2], *theme) {
 				return
 			}
 		}
-		render.RenderConfig(w, a.Config, *theme)
+		render.RenderConfig(w, cur, *theme)
 		return
 	}
-	next, err := a.Configuration()
+	next, err := config.Clone(cur)
 	if err != nil {
 		fmt.Fprintln(w, err)
 		return
@@ -58,18 +63,19 @@ func handleConfigCommand(
 		input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
 		defer cleanup()
 		ui.ShutdownStatusBar(os.Stderr)
-		next, err = isettings.RunInteractiveConfigCategory(a.Config, *theme, input, output, initialCat)
+		next, err = isettings.RunInteractiveConfigCategory(cur, *theme, input, output, initialCat)
 		ui.InitStatusBar(os.Stderr)
 		if err != nil {
-			ui.RestoreAfterModal(w, a, kiReader)
 			if errors.Is(err, interactive.ErrSelectionCancelled) {
-				fmt.Fprintln(w, "settings cancelled (changes were not saved; press Esc or Ctrl+S to save).")
+				ui.ShowTransientHint(w, a, kiReader, *theme, "Settings changes discarded (Esc saves)")
+				ui.RestoreAfterModal(w, a, kiReader)
 			} else {
+				ui.RestoreAfterModal(w, a, kiReader)
 				fmt.Fprintf(w, "settings menu failed: %v\n", err)
 			}
 			return
 		}
-		if next == nil || reflect.DeepEqual(a.Config, next) {
+		if next == nil || reflect.DeepEqual(cur, next) {
 			ui.RestoreAfterModal(w, a, kiReader)
 			return
 		}
@@ -90,7 +96,7 @@ func handleConfigCommand(
 			return
 		}
 	}
-	previous := *a.Config
+	previous := *cur
 	applyErr := a.UpdateConfig(next)
 	if !agent.ConfigApplied(applyErr) {
 		if modal {
@@ -99,10 +105,14 @@ func handleConfigCommand(
 		fmt.Fprintf(w, "settings update failed: %v\n", applyErr)
 		return
 	}
-	limits.Set(a.Config.Limits)
+	appliedCfg, cfgErr := a.Configuration()
+	if cfgErr != nil || appliedCfg == nil {
+		appliedCfg = next
+	}
+	limits.Set(appliedCfg.Limits)
 	ui.SetCollapseStatus(a.LiveSettings().CollapseResults)
 	if history := ui.GetUI().GetChatHistory(); history != nil {
-		history.SetPageSize(a.Config.HistoryPageSize)
+		history.SetPageSize(appliedCfg.HistoryPageSize)
 	}
 	saveErr := saveConfigUpdate(a, w)
 	savePath := a.SaveConfigPath()
@@ -111,15 +121,19 @@ func handleConfigCommand(
 		notice += "\n" + applyErr.Error()
 	}
 	syncConfigTheme(a, theme, w, kiReader)
-	if previous.NativeScroll && !a.Config.NativeScroll {
+	if previous.NativeScroll && !appliedCfg.NativeScroll {
 		if history := ui.GetUI().GetChatHistory(); history != nil && messages != nil {
 			history.SetNotice(notice)
-			_ = history.ResetSession(a.ActiveSessionID(), *messages)
-			syncCommandStatus(a, messages, *theme, os.Stderr, kiReader, calcHistoryTokens, true)
-			return
+			if resetErr := history.ResetSession(a.ActiveSessionID(), *messages); resetErr != nil {
+				history.SetNotice("")
+				fmt.Fprintf(w, "could not redraw chat history: %v\n", resetErr)
+			} else {
+				syncCommandStatus(a, messages, *theme, os.Stderr, kiReader, calcHistoryTokens, true)
+				return
+			}
 		}
 	}
-	if a.Config.NativeScroll {
+	if appliedCfg.NativeScroll {
 		// Force-reset mouse tracking and full-screen margins even when native_scroll
 		// was already true, so "/config native_scroll true" always unsticks terminals.
 		if rawW := agent.UnwrapWriter(w); rawW != nil {
@@ -128,7 +142,7 @@ func handleConfigCommand(
 			ui.TerminalMu.Unlock()
 		}
 	}
-	if redrawConfigIfNeeded(previous, a, theme, w, kiReader, notice, modal) {
+	if redrawConfigIfNeeded(previous, *appliedCfg, a, theme, w, kiReader, notice, modal) {
 		syncCommandStatus(a, messages, *theme, os.Stderr, kiReader, calcHistoryTokens, false)
 		return
 	}
@@ -155,9 +169,9 @@ func syncConfigTheme(a *agent.Agent, theme *style.UITheme, w io.Writer, kiReader
 
 // redrawConfigIfNeeded redraws history only for settings that affect its appearance.
 // The active renderer is never modified mid-turn; subsequent turns use the new config.
-func redrawConfigIfNeeded(previous config.Config, a *agent.Agent, theme *style.UITheme, w io.Writer, kiReader *interceptor.KeyInterceptorReader, notice string, force bool) bool {
+func redrawConfigIfNeeded(previous, current config.Config, a *agent.Agent, theme *style.UITheme, w io.Writer, kiReader *interceptor.KeyInterceptorReader, notice string, force bool) bool {
 	syncConfigTheme(a, theme, w, kiReader)
-	if kiReader == nil || (!force && !configAppearanceChanged(previous, *a.Config)) {
+	if kiReader == nil || (!force && !configAppearanceChanged(previous, current)) {
 		return false
 	}
 	ui.RedrawScreenWithNotice(w, a, kiReader, notice)
@@ -204,8 +218,11 @@ func ApplyActiveTurnConfigSet(a *agent.Agent, parts []string) (applied bool, str
 		return false, false, ""
 	}
 	next, err := a.Configuration()
-	if err != nil || next == nil {
-		return false, false, ""
+	if err != nil {
+		return false, false, fmt.Sprintf("could not read configuration: %v", err)
+	}
+	if next == nil {
+		return false, false, "configuration is unavailable"
 	}
 	key, value := parts[index], strings.Join(parts[index+1:], " ")
 	var errBuf strings.Builder

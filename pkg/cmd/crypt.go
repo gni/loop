@@ -13,7 +13,10 @@ import (
 	"loop/pkg/config"
 	"loop/pkg/crypt"
 	"loop/pkg/resources"
+	"loop/pkg/storage"
 )
+
+const maxPassphraseLineBytes = 4096
 
 func readStdinLineUnbuffered() (string, error) {
 	var buf []byte
@@ -23,6 +26,9 @@ func readStdinLineUnbuffered() (string, error) {
 		if n > 0 {
 			if b[0] == '\n' {
 				break
+			}
+			if len(buf) >= maxPassphraseLineBytes {
+				return "", fmt.Errorf("passphrase input exceeds %d bytes", maxPassphraseLineBytes)
 			}
 			buf = append(buf, b[0])
 		}
@@ -67,7 +73,7 @@ func configFileEnablesPQC(path string) bool {
 	if path == "" {
 		path = config.DefaultConfigPath()
 	}
-	data, err := os.ReadFile(path)
+	data, err := storage.ReadFile(path, 8<<20)
 	if err != nil {
 		return false
 	}
@@ -79,13 +85,18 @@ func configFileEnablesPQC(path string) bool {
 	return json.Unmarshal(data, &partial) == nil && partial.Crypt.Enabled
 }
 
-func hasAnySealedSensitiveFile(configDir string) bool {
+func hasAnySealedSensitiveFile(configDir string, stderr io.Writer) bool {
+	sealed := false
 	for _, st := range crypt.SensitiveFileStatuses(configDir) {
+		if st.Err != nil && stderr != nil {
+			fmt.Fprintf(stderr, "warning: could not inspect %s: %v\n", st.Name, st.Err)
+			continue
+		}
 		if st.Exists && st.Sealed {
-			return true
+			sealed = true
 		}
 	}
-	return false
+	return sealed
 }
 
 // prepareStartupPQC unlocks the hybrid PQC vault before config sidecars
@@ -94,7 +105,7 @@ func prepareStartupPQC(cmd *cobra.Command, configDir string, noninteractive bool
 	noop := func() {}
 	pqcRequested := pqcFlag || pqcUpperFlag || pqcStrictFlag
 	vaultExists := crypt.VaultExists(configDir)
-	needsVault := pqcRequested || hasAnySealedSensitiveFile(configDir) || configFileEnablesPQC(configPath)
+	needsVault := pqcRequested || hasAnySealedSensitiveFile(configDir, cmd.ErrOrStderr()) || configFileEnablesPQC(configPath)
 	if !needsVault {
 		return noop, nil
 	}
@@ -199,7 +210,9 @@ func newCryptCommand() *cobra.Command {
 				fmt.Fprintf(cmd.OutOrStdout(), "PQC-sealed existing sensitive files: %s\n", strings.Join(sealed, ", "))
 			}
 
-			if cfg, loadErr := config.LoadConfigContext(cmd.Context(), configPath); loadErr == nil {
+			if cfg, loadErr := config.LoadConfigContext(cmd.Context(), configPath); loadErr != nil {
+				fmt.Fprintf(cmd.ErrOrStderr(), "warning: vault ready, but could not load config.json: %v\n", loadErr)
+			} else {
 				cfg.Crypt.Enabled = true
 				cfg.Crypt.Suite = string(suite)
 				if saveErr := config.SaveConfigContext(cmd.Context(), configPath, cfg); saveErr != nil {
@@ -237,7 +250,9 @@ func newCryptCommand() *cobra.Command {
 			fmt.Fprintln(w, "Sensitive files:")
 			for _, f := range crypt.SensitiveFileStatuses(configDir) {
 				state := "absent"
-				if f.Exists {
+				if f.Err != nil {
+					state = fmt.Sprintf("ERROR (%v)", f.Err)
+				} else if f.Exists {
 					if f.Sealed {
 						state = "PQC-sealed (loop-pqc-v1)"
 					} else {

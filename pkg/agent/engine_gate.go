@@ -12,7 +12,10 @@ import (
 	"loop/pkg/ui/style"
 )
 
-var errToolApprovalRejected = errors.New("tool execution rejected by user")
+var (
+	errToolApprovalRejected = errors.New("tool execution rejected by user")
+	errGuidedPlanAborted    = errors.New("guided plan aborted by user")
+)
 
 func (e *TurnEngine) verifyGuidedGate(ctx context.Context, sr StreamRenderer, loader EngineLoader, call db.ToolCall) error {
 	toolName := call.Function.Name
@@ -59,7 +62,7 @@ func (e *TurnEngine) verifyGuidedGate(ctx context.Context, sr StreamRenderer, lo
 		return nil
 	}
 	if strings.EqualFold(trimmed, "Abort turn") || strings.EqualFold(trimmed, "operation cancelled by user") {
-		return fmt.Errorf("guided plan aborted by user")
+		return errGuidedPlanAborted
 	}
 
 	return fmt.Errorf("user requested plan revision before executing '%s': %s. Update the plan with 'todo' or adjust your approach", toolName, trimmed)

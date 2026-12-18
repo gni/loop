@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"loop/pkg/domain/evidence"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/render/syntax"
@@ -158,8 +159,11 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 					status = render.ToolStatusError
 				}
 			}
+			normName := domaintool.NormalizeName(call.name)
 			path := call.path
-			if path == "" {
+			if normName == "ask_user" {
+				path = ""
+			} else if path == "" {
 				path = "…"
 			}
 			if call.name == "bash" {
@@ -193,10 +197,10 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 				for _, line := range render.FormatEditDiffLines(call.editDiff, theme) {
 					fmt.Fprintln(w, line)
 				}
-			} else if !call.failed && ((collapsed && call.name != "bash" && call.name != "todo" && (call.name == "write" || call.bytes > 0)) || call.name == "edit") {
+			} else if !call.failed && ((collapsed && normName != "bash" && normName != "todo" && (normName == "write" || call.bytes > 0)) || normName == "edit" || normName == "ask_user") {
 				var label string
 				if call.streamComplete {
-					label = formatQueuedLiveCallLabel(call.name, call.index, call.bytes, call.editDiff)
+					label = formatQueuedLiveCallLabel(normName, call.index, call.bytes, call.editDiff)
 				} else {
 					// Match the compact live progress format while receiving.
 					clean := safeLiveLabel(strings.Join(strings.Fields(call.content), " "))
@@ -205,9 +209,16 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 						maxExcerpt = max(0, viewportWidth-28)
 					}
 					clean = render.TailCells(clean, maxExcerpt)
-					label = fmt.Sprintf("↳ receiving %s #%d (%d bytes)", call.name, call.index+1, call.bytes)
-					if clean != "" && maxExcerpt > 0 {
-						label = fmt.Sprintf("↳ receiving %s #%d: %s", call.name, call.index+1, clean)
+					if normName == "ask_user" {
+						label = "↳ drafting question…"
+						if clean != "" && maxExcerpt > 0 {
+							label = "↳ drafting question: " + clean
+						}
+					} else {
+						label = fmt.Sprintf("↳ receiving %s #%d (%d bytes)", normName, call.index+1, call.bytes)
+						if clean != "" && maxExcerpt > 0 {
+							label = fmt.Sprintf("↳ receiving %s #%d: %s", normName, call.index+1, clean)
+						}
 					}
 				}
 				if !call.completed {

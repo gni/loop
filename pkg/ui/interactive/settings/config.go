@@ -288,6 +288,10 @@ func RunInteractiveConfigCategory(cfg *config.Config, theme style.UITheme, rlInp
 		return nil, err
 	}
 	cloned := *copied
+	before, err := interactive.ConfigSnapshot(&cloned)
+	if err != nil {
+		return nil, err
+	}
 	isTTY, err := interactive.WithAltScreenTerminal(rlInput, rlOutput, func() error {
 		sr := interactive.NewSessionReader(rlInput)
 		defer sr.Close()
@@ -296,7 +300,8 @@ func RunInteractiveConfigCategory(cfg *config.Config, theme style.UITheme, rlInp
 	if !isTTY {
 		return nil, fmt.Errorf("settings editor requires an interactive terminal")
 	}
-	if err != nil {
+	changed, err := interactive.FinalizeConfigModal(before, &cloned, err)
+	if err != nil || !changed {
 		return nil, err
 	}
 	cloned.NormalizeSafety()

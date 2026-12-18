@@ -663,8 +663,8 @@ func (h *ChatHistory) repaintTurnsLocked() {
 	live := h.a.LiveSettings()
 	theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 	cfgSnapshot, cfgErr := h.a.Configuration()
-	if cfgErr != nil && h.a != nil {
-		cfgSnapshot = h.a.Config
+	if cfgErr != nil {
+		h.historyErr = cfgErr
 	}
 	var replay func(io.Writer, bool, style.UITheme)
 	if h.active != nil {
@@ -688,7 +688,7 @@ func (h *ChatHistory) repaintTurnsLocked() {
 			visible := turn == h.active || (turn.end > viewTop && turn.start < viewTop+h.buffer.Height)
 			turnKey := h.turnAppearanceKey(turn)
 			if visible && turn.fragment == nil && turn.appearance != turnKey && !attempted[turn] {
-				if turn == h.active && h.reader.ActiveTurn.Load() && !h.allowActiveReplay {
+				if turn == h.active && h.reader != nil && h.reader.ActiveTurn.Load() && !h.allowActiveReplay {
 					h.replayPending = true
 					continue
 				}

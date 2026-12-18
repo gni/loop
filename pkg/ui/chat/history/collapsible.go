@@ -245,8 +245,8 @@ func (h *ChatHistory) renderTurnPageLocked(turn *displayTurn, overrides map[stri
 		return nil, nil, nil
 	}
 	cfgSnapshot, cfgErr := h.a.Configuration()
-	if cfgErr != nil && h.a != nil {
-		cfgSnapshot = h.a.Config
+	if cfgErr != nil {
+		return nil, nil, fmt.Errorf("read configuration: %w", cfgErr)
 	}
 	live := h.a.LiveSettings()
 	theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)

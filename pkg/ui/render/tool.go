@@ -42,6 +42,9 @@ func RenderToolHeaderWithOptions(w io.Writer, theme style.UITheme, toolName stri
 	toolName = domaintool.NormalizeName(toolName)
 	symbol := RenderToolSymbol(toolName, ToolStatusPending, theme)
 	pathVal := ExtractToolTarget(toolName, argsJSON)
+	if toolName == "ask_user" {
+		pathVal = ""
+	}
 	if pathVal == "" && IsCommandLikeTool(toolName) && strings.TrimSpace(argsJSON) != "" && strings.TrimSpace(argsJSON) != "{}" {
 		pathVal = strings.TrimSpace(argsJSON)
 	}
@@ -145,6 +148,9 @@ func toolOutputIsCollapsible(toolName, argsJSON, output string, isError bool) bo
 		return strings.TrimSpace(output) != ""
 	}
 	switch toolName {
+	case "ask_user":
+		_, opts, _ := parseAskUserRenderArgs(argsJSON)
+		return len(opts) > 0
 	case "todo":
 		return strings.Contains(strings.TrimRight(output, "\r\n"), "\n")
 	case "write":
@@ -252,7 +258,8 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 	isJSON := false
 	if !isError {
 		if toolName == "ask_user" {
-			body = askUserSelectionSummary(body)
+			renderAskUserOutput(w, body, argsJSON, collapse, bodyWasStreamed, theme)
+			return
 		}
 		if (!collapse || (!isBashTool && !isCodeContentTool(toolName))) && (!isBashTool || bashSyntaxColor) {
 			trimmedBody := strings.TrimSpace(body)
@@ -386,25 +393,165 @@ func styleDiffOutputLine(line string, theme style.UITheme) (string, bool) {
 	return line, false
 }
 
-// The complete question and answer remain in model history. The question is
-// already visible in the menu or tool heading, so display only the answer here.
-func askUserSelectionSummary(output string) string {
-	rest, ok := strings.CutPrefix(output, "User response to question ")
-	if !ok {
-		return output
+// parseAskUserRenderArgs extracts the complete question, option list, and
+// recommended label from an ask_user tool call's JSON arguments.
+func parseAskUserRenderArgs(argsJSON string) (question string, options []domaintool.AskUserOption, recommended string) {
+	trimmed := strings.TrimSpace(argsJSON)
+	if trimmed == "" {
+		return "", nil, ""
 	}
-	question, err := strconv.QuotedPrefix(rest)
-	if err != nil {
-		return output
+	var raw struct {
+		Question    string          `json:"question"`
+		Prompt      string          `json:"prompt"`
+		Message     string          `json:"message"`
+		Options     json.RawMessage `json:"options"`
+		Recommended string          `json:"recommended"`
 	}
-	answer, ok := strings.CutPrefix(rest[len(question):], ": Selected ")
-	if !ok {
-		return output
+	if err := json.Unmarshal([]byte(trimmed), &raw); err != nil {
+		if err2 := json.Unmarshal([]byte(RepairArgsJSON(trimmed)), &raw); err2 != nil {
+			return ExtractToolTarget("ask_user", trimmed), nil, ""
+		}
 	}
-	if _, err := strconv.Unquote(answer); err != nil {
-		return output
+	question = strings.TrimSpace(domaintool.FirstNonEmpty(raw.Question, raw.Prompt, raw.Message))
+	recommended, _ = domaintool.StripRecommendedTag(strings.TrimSpace(raw.Recommended))
+	if len(raw.Options) == 0 || string(raw.Options) == "null" {
+		return question, nil, recommended
 	}
-	return "⎿  Selected " + answer
+	var strOpts []string
+	if json.Unmarshal(raw.Options, &strOpts) == nil {
+		for _, s := range strOpts {
+			lbl, tag := domaintool.StripRecommendedTag(s)
+			if lbl != "" {
+				options = append(options, domaintool.AskUserOption{Label: lbl, Recommended: tag})
+			}
+		}
+		return question, options, recommended
+	}
+	var objOpts []domaintool.AskUserOption
+	if json.Unmarshal(raw.Options, &objOpts) == nil {
+		for _, o := range objOpts {
+			lbl, tag := domaintool.StripRecommendedTag(o.Label)
+			if lbl != "" {
+				options = append(options, domaintool.AskUserOption{Label: lbl, Description: strings.TrimSpace(o.Description), Recommended: o.Recommended || tag})
+			}
+		}
+		return question, options, recommended
+	}
+	var mixed []json.RawMessage
+	if json.Unmarshal(raw.Options, &mixed) == nil {
+		for _, item := range mixed {
+			var s string
+			if json.Unmarshal(item, &s) == nil {
+				lbl, tag := domaintool.StripRecommendedTag(s)
+				if lbl != "" {
+					options = append(options, domaintool.AskUserOption{Label: lbl, Recommended: tag})
+				}
+				continue
+			}
+			var o domaintool.AskUserOption
+			if json.Unmarshal(item, &o) == nil {
+				lbl, tag := domaintool.StripRecommendedTag(o.Label)
+				if lbl != "" {
+					options = append(options, domaintool.AskUserOption{Label: lbl, Description: strings.TrimSpace(o.Description), Recommended: o.Recommended || tag})
+				}
+			}
+		}
+	}
+	return question, options, recommended
+}
+
+func extractAskUserAnswer(output string) (legacyQuestion, answer string) {
+	trimmed := strings.TrimSpace(output)
+	if rest, ok := strings.CutPrefix(trimmed, "User response to question "); ok {
+		if qQuoted, err := strconv.QuotedPrefix(rest); err == nil {
+			if aQuoted, ok := strings.CutPrefix(rest[len(qQuoted):], ": Selected "); ok {
+				if unqA, err := strconv.Unquote(aQuoted); err == nil {
+					unqQ, _ := strconv.Unquote(qQuoted)
+					return unqQ, strings.TrimSpace(unqA)
+				}
+			}
+		}
+	}
+	return "", trimmed
+}
+
+// renderAskUserOutput renders the completed ask_user Q&A cleanly:
+//   - On history/replay/non-interactive (!bodyWasStreamed), shows the COMPLETE
+//     soft-wrapped question inside an accented block, plus offered options when
+//     expanded (or a subtle expand hint when collapsed).
+//   - Always shows the user's selected answer (never hidden by collapse).
+func renderAskUserOutput(w io.Writer, output, argsJSON string, collapse, bodyWasStreamed bool, theme style.UITheme) {
+	question, options, recommended := parseAskUserRenderArgs(argsJSON)
+	legacyQ, answer := extractAskUserAnswer(output)
+	if question == "" {
+		question = legacyQ
+	}
+	width := markdown.RenderWidth(w)
+	if width <= 0 {
+		width = 80
+	}
+	bodyMax := min(max(24, width-6), 88)
+
+	bar := style.NewStyle().Foreground(theme.Primary).Render("│")
+	qStyle := style.NewStyle().Foreground(theme.Text)
+	mutedStyle := style.NewStyle().Foreground(theme.TextMuted)
+	chosenStyle := style.NewStyle().Foreground(theme.Success).Bold(true)
+	recStyle := style.NewStyle().Foreground(theme.Highlight)
+
+	if !bodyWasStreamed && question != "" {
+		for _, ql := range style.WrapPlainText(question, bodyMax) {
+			fmt.Fprintf(w, "  %s %s\n", bar, qStyle.Render(ql))
+		}
+		if len(options) > 0 {
+			if collapse {
+				unit := "options"
+				if len(options) == 1 {
+					unit = "option"
+				}
+				hint := fmt.Sprintf("⋮ %d %s · Ctrl+O to expand (or click)", len(options), unit)
+				fmt.Fprintf(w, "  %s   %s\n", bar, mutedStyle.Italic(true).Render(hint))
+			} else {
+				for _, opt := range options {
+					isSelected := answer != "" && strings.EqualFold(opt.Label, answer)
+					isRec := opt.Recommended || (recommended != "" && strings.EqualFold(opt.Label, recommended))
+					recBadge := ""
+					if isRec {
+						recBadge = " " + recStyle.Render("★")
+					}
+					if isSelected {
+						fmt.Fprintf(w, "  %s   %s %s%s\n", bar, chosenStyle.Render("✓"), chosenStyle.Render(SanitizeTerminalText(opt.Label)), recBadge)
+					} else {
+						fmt.Fprintf(w, "  %s   %s %s%s\n", bar, mutedStyle.Render("○"), mutedStyle.Render(SanitizeTerminalText(opt.Label)), recBadge)
+					}
+					if opt.Description != "" {
+						for _, dl := range style.WrapPlainText(opt.Description, max(16, bodyMax-6)) {
+							fmt.Fprintf(w, "  %s       %s\n", bar, mutedStyle.Render(dl))
+						}
+					}
+				}
+			}
+		}
+	}
+
+	if answer == "" {
+		return
+	}
+	switch {
+	case strings.EqualFold(answer, "operation cancelled by user"):
+		fmt.Fprintf(w, "  %s\n", mutedStyle.Italic(true).Render("⎿  × Cancelled"))
+	case strings.EqualFold(answer, "other: wrote nothing"):
+		fmt.Fprintf(w, "  %s\n", mutedStyle.Italic(true).Render("⎿  × Empty answer"))
+	default:
+		ansLines := style.WrapPlainText(answer, max(20, bodyMax-4))
+		if len(ansLines) == 0 {
+			ansLines = []string{SanitizeTerminalText(answer)}
+		}
+		ansStyle := style.NewStyle().Foreground(theme.Text).Bold(true)
+		fmt.Fprintf(w, "  %s%s\n", chosenStyle.Render("⎿  ✓ "), ansStyle.Render(ansLines[0]))
+		for _, extra := range ansLines[1:] {
+			fmt.Fprintf(w, "       %s\n", ansStyle.Render(extra))
+		}
+	}
 }
 
 func resolveAbsTargetPath(target string) string {

@@ -52,6 +52,7 @@ type SubagentRunRecord struct {
 	CacheReadTokens  int           `json:"cache_read_tokens,omitempty"`
 	CacheWriteTokens int           `json:"cache_write_tokens,omitempty"`
 	Cost             float64       `json:"cost,omitempty"`
+	Estimated        bool          `json:"estimated,omitempty"`
 	StartedAt        time.Time     `json:"started_at"`
 	CompletedAt      time.Time     `json:"completed_at,omitempty"`
 	Duration         time.Duration `json:"duration,omitempty"`
@@ -76,15 +77,15 @@ type ActiveSubagentInfo struct {
 }
 
 type subagentState struct {
-	subagentMu      sync.RWMutex
-	subagentSeq     atomic.Int64
-	subagentRuns    []*SubagentRunRecord
-	subagentActive  map[string]*ActiveSubagentInfo
-	subagentSlots   chan struct{}
-	subagentSlotCap int
-	subagentSeqSlot chan struct{}
-	subagentDepth   int
-	preloadedSkills []Skill
+	subagentMu             sync.RWMutex
+	subagentSeq            atomic.Int64
+	subagentRuns           []*SubagentRunRecord
+	subagentActive         map[string]*ActiveSubagentInfo
+	subagentSeqActive      bool
+	subagentParallelActive int
+	subagentNotify         chan struct{}
+	subagentDepth          int
+	preloadedSkills        []Skill
 }
 
 type SubagentRequest struct {
@@ -348,32 +349,55 @@ func (a *Agent) resolveSubagentSpec(req SubagentRequest) (resolvedSubagentSpec, 
 }
 
 func (a *Agent) acquireSubagentSlot(ctx context.Context, sequential bool, maxParallel int) (func(), error) {
-	var slots chan struct{}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if !sequential && maxParallel <= 0 {
+		maxParallel = 1
+	}
+
 	a.subagentMu.Lock()
-	if sequential {
-		if a.subagentSeqSlot == nil {
-			a.subagentSeqSlot = make(chan struct{}, 1)
+	for {
+		if sequential {
+			if !a.subagentSeqActive {
+				a.subagentSeqActive = true
+				break
+			}
+		} else if a.subagentParallelActive < maxParallel {
+			a.subagentParallelActive++
+			break
 		}
-		slots = a.subagentSeqSlot
-	} else {
-		if maxParallel <= 0 {
-			maxParallel = 1
+		if a.subagentNotify == nil {
+			a.subagentNotify = make(chan struct{})
 		}
-		if a.subagentSlots == nil || a.subagentSlotCap != maxParallel {
-			a.subagentSlots = make(chan struct{}, maxParallel)
-			a.subagentSlotCap = maxParallel
+		wait := a.subagentNotify
+		a.subagentMu.Unlock()
+
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil, ctx.Err()
 		}
-		slots = a.subagentSlots
+		a.subagentMu.Lock()
 	}
 	a.subagentMu.Unlock()
 
-	select {
-	case slots <- struct{}{}:
-		var once sync.Once
-		return func() { once.Do(func() { <-slots }) }, nil
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			a.subagentMu.Lock()
+			if sequential {
+				a.subagentSeqActive = false
+			} else if a.subagentParallelActive > 0 {
+				a.subagentParallelActive--
+			}
+			if a.subagentNotify != nil {
+				close(a.subagentNotify)
+				a.subagentNotify = nil
+			}
+			a.subagentMu.Unlock()
+		})
+	}, nil
 }
 
 func (a *Agent) resolveSubagentSkills(names []string) ([]Skill, error) {
@@ -382,9 +406,11 @@ func (a *Agent) resolveSubagentSkills(names []string) ([]Skill, error) {
 	}
 	available := a.GetActiveSkills()
 	if len(available) == 0 {
-		if reloaded, err := a.ReloadSkillsChecked(); err == nil {
-			available = reloaded
+		reloaded, err := a.ReloadSkillsChecked()
+		if err != nil {
+			return nil, fmt.Errorf("reload skills while resolving %s: %w", strings.Join(names, ", "), err)
 		}
+		available = reloaded
 	}
 	resolved := make([]Skill, 0, len(names))
 	for _, want := range names {
@@ -767,6 +793,18 @@ func (a *Agent) RunSubagent(ctx context.Context, req SubagentRequest) (*Subagent
 	publishStatus()
 
 	var trackedTokens atomic.Int64
+	activeTools := make(map[string]string)
+	var activeToolOrder []string
+	emptyIDSeq := 0
+	emptyIDQueues := make(map[string][]string)
+	syncSubagentToolLabel := func() {
+		if len(activeToolOrder) == 0 {
+			activeInfo.CurrentTool = ""
+			return
+		}
+		lastID := activeToolOrder[len(activeToolOrder)-1]
+		activeInfo.CurrentTool = activeTools[lastID]
+	}
 	child.EventSink = func(ev Event) error {
 		changed := false
 		a.subagentMu.Lock()
@@ -779,11 +817,44 @@ func (a *Agent) RunSubagent(ctx context.Context, req SubagentRequest) (*Subagent
 			}
 		case "tool_execution_start":
 			if ev.ToolCall != nil {
-				activeInfo.CurrentTool = ev.ToolCall.Function.Name
+				name := tool.NormalizeName(ev.ToolCall.Function.Name)
+				id := ev.ToolCall.ID
+				if id == "" {
+					emptyIDSeq++
+					id = fmt.Sprintf("\x00%s#%d", name, emptyIDSeq)
+					emptyIDQueues[name] = append(emptyIDQueues[name], id)
+				}
+				if _, exists := activeTools[id]; !exists {
+					activeToolOrder = append(activeToolOrder, id)
+				}
+				activeTools[id] = name
+				syncSubagentToolLabel()
 				changed = true
 			}
 		case "tool_execution_end":
-			activeInfo.CurrentTool = ""
+			if ev.ToolCall != nil {
+				id := ev.ToolCall.ID
+				if id == "" {
+					name := tool.NormalizeName(ev.ToolCall.Function.Name)
+					if q := emptyIDQueues[name]; len(q) > 0 {
+						id = q[0]
+						if len(q) == 1 {
+							delete(emptyIDQueues, name)
+						} else {
+							emptyIDQueues[name] = q[1:]
+						}
+					} else {
+						id = name
+					}
+				}
+				delete(activeTools, id)
+				activeToolOrder = slices.DeleteFunc(activeToolOrder, func(s string) bool { return s == id })
+			} else {
+				clear(activeTools)
+				clear(emptyIDQueues)
+				activeToolOrder = nil
+			}
+			syncSubagentToolLabel()
 			changed = true
 		case "message_end":
 			if ev.Message != nil && ev.Message.Role == "assistant" {
@@ -854,9 +925,28 @@ func (a *Agent) RunSubagent(ctx context.Context, req SubagentRequest) (*Subagent
 	if int(trackedTokens.Load()) > used {
 		used = int(trackedTokens.Load())
 	}
+	childSummary := child.summarizeMessagesUsage(childMsgs, false, true, allowlist)
 	a.subagentMu.Lock()
 	if result.Turns > rec.Step {
 		rec.Step = result.Turns
+	}
+	// Backfill usage from the child transcript when the subagent's provider
+	// omitted usage or when an internal compaction summary call was not emitted
+	// as a message_end event.
+	if childSummary.Input+childSummary.Output > rec.PromptTokens+rec.CompletionTokens {
+		rec.PromptTokens = max(rec.PromptTokens, childSummary.Input)
+		rec.CompletionTokens = max(rec.CompletionTokens, childSummary.Output)
+		rec.CacheReadTokens = max(rec.CacheReadTokens, childSummary.CacheRead)
+		rec.CacheWriteTokens = max(rec.CacheWriteTokens, childSummary.CacheWrite)
+		if childSummary.CostKnown && childSummary.Cost > rec.Cost {
+			rec.Cost = childSummary.Cost
+		}
+		if childSummary.Estimated {
+			rec.Estimated = true
+		}
+	}
+	if total := rec.PromptTokens + rec.CompletionTokens; total > used {
+		used = total
 	}
 	if used > rec.TokensUsed {
 		rec.TokensUsed = used
@@ -875,7 +965,7 @@ func (a *Agent) RunSubagent(ctx context.Context, req SubagentRequest) (*Subagent
 	a.finishSubagentRecord(rec, status, finalOutput, runErr, childMsgs)
 	if runErr != nil {
 		if finalOutput != "" {
-			return rec, fmt.Errorf("subagent %s (%s) stopped (%v): %s", rec.ID, rec.Name, runErr, finalOutput)
+			return rec, fmt.Errorf("subagent %s (%s) stopped (%w): %s", rec.ID, rec.Name, runErr, finalOutput)
 		}
 		return rec, fmt.Errorf("subagent %s (%s) failed: %w", rec.ID, rec.Name, runErr)
 	}

@@ -2,6 +2,7 @@ package scrollback
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -91,25 +92,28 @@ func (b *Scrollback) Err() error {
 	return b.archive.getErr()
 }
 
-func (a *scrollArchive) read(offset int64, size int) string {
+var errScrollArchiveClosed = errors.New("chat history cache closed")
+
+func (a *scrollArchive) read(offset int64, size int) (string, error) {
 	a.mu.Lock()
 	if text, ok := a.warm[offset]; ok {
 		a.mu.Unlock()
-		return text
+		return text, nil
 	}
 	file := a.file
 	a.mu.Unlock()
 	if file == nil {
-		return "[chat history cache closed]"
+		return "", errScrollArchiveClosed
 	}
 	data := make([]byte, size)
 	if _, err := file.ReadAt(data, offset); err != nil {
+		wrapped := fmt.Errorf("read chat history cache: %w", err)
 		a.mu.Lock()
-		a.err = fmt.Errorf("read chat history cache: %w", err)
+		a.err = wrapped
 		a.mu.Unlock()
-		return "[chat history cache unavailable]"
+		return "", wrapped
 	}
-	return string(data)
+	return string(data), nil
 }
 
 func (r *scrollRow) load() {
@@ -124,7 +128,11 @@ func (r *scrollRow) load() {
 	offset, size := r.offset, r.size
 	arch.mu.Unlock()
 	if size > 0 {
-		r.text = arch.read(offset, size)
+		text, err := arch.read(offset, size)
+		if err != nil {
+			return
+		}
+		r.text = text
 	}
 }
 
@@ -274,8 +282,9 @@ func (b *Scrollback) compactArchive() error {
 		}
 		text := r.text
 		if text == "" {
-			text = r.archive.read(r.offset, r.size)
-			if readErr := r.archive.getErr(); readErr != nil {
+			var readErr error
+			text, readErr = r.archive.read(r.offset, r.size)
+			if readErr != nil {
 				_ = newArch.release()
 				return readErr
 			}
@@ -386,7 +395,18 @@ func (b *Scrollback) adoptRows(src []*scrollRow) []*scrollRow {
 		}
 		cloned := *r
 		if cloned.text == "" && cloned.size > 0 {
-			cloned.text = r.archive.read(cloned.offset, cloned.size)
+			text, readErr := r.archive.read(cloned.offset, cloned.size)
+			if readErr != nil {
+				if b.archive != nil {
+					b.archive.mu.Lock()
+					if b.archive.err == nil {
+						b.archive.err = readErr
+					}
+					b.archive.mu.Unlock()
+				}
+			} else {
+				cloned.text = text
+			}
 		}
 		cloned.archive = nil
 		cloned.offset = 0
@@ -557,11 +577,19 @@ func (b *Scrollback) Prefetch(top, direction int) {
 	go func() {
 		defer a.release()
 		cache := make(map[int64]string, len(spans))
+		failed := false
 		for _, s := range spans {
-			cache[s.offset] = a.read(s.offset, s.size)
+			text, readErr := a.read(s.offset, s.size)
+			if readErr != nil {
+				failed = true
+				break
+			}
+			cache[s.offset] = text
 		}
 		a.mu.Lock()
-		a.warm = cache
+		if !failed {
+			a.warm = cache
+		}
 		a.warming = false
 		a.mu.Unlock()
 	}()

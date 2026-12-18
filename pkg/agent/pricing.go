@@ -2,6 +2,7 @@ package agent
 
 import (
 	"sort"
+	"strings"
 
 	"loop/pkg/config"
 	"loop/pkg/db"
@@ -65,10 +66,10 @@ func (a *Agent) CalculateSessionCost(messages []db.Message) (cost float64, known
 // (with prefix-cache accounting when cache_read pricing is configured) are used
 // and flagged via Estimated.
 func (a *Agent) SummarizeSessionUsage(messages []db.Message) SessionUsageSummary {
-	return a.summarizeMessagesUsage(messages, true)
+	return a.summarizeMessagesUsage(messages, true, true)
 }
 
-func (a *Agent) summarizeMessagesUsage(messages []db.Message, includeSubagents bool) SessionUsageSummary {
+func (a *Agent) summarizeMessagesUsage(messages []db.Message, includeSubagents, includeTools bool, allowedTools ...[]string) SessionUsageSummary {
 	var summary SessionUsageSummary
 	if a == nil {
 		return summary
@@ -131,19 +132,45 @@ func (a *Agent) summarizeMessagesUsage(messages []db.Message, includeSubagents b
 		return b
 	}
 
-	// Compact runtime messages (e.g. edit diffs -> summaries) so estimated
-	// token counts match what is actually sent to the model.
+	// Compact runtime messages (e.g. edit diffs -> summaries) and include active
+	// tool schema definitions so estimated token counts match everything sent to the API.
+	preserveReasoning := a.preserveReasoningEnabled()
+	toolTokens := 0
+	if includeTools {
+		var allowlist []string
+		if len(allowedTools) > 0 {
+			allowlist = allowedTools[0]
+		}
+		toolTokens = a.estimateActiveToolSchemaTokens(allowlist)
+	}
+
 	compacted := compactRuntimeMessages(messages)
-	runningContextEst := 0
+	systemTokens := 0
+	runningContextEst := toolTokens
 	prevPrefixEst := 0
+	compactionBoundary := -1
 	prevProvider, prevModel := "", ""
 
-	for _, m := range compacted {
-		msgEst := estimateDisplayMessageTokensFor(m, false)
+	sawNonSlash := false
+	for i, m := range compacted {
+		if strings.HasPrefix(m.Content, "[user manually executed slash command:") {
+			continue
+		}
+		isFirstMsg := !sawNonSlash
+		sawNonSlash = true
+		msgEst := estimateDisplayMessageTokensFor(m, preserveReasoning)
+		if !m.IsContextSummary() && ((isFirstMsg && m.Role == "system") || (compactionBoundary < 0 && isPinnedRequestContext(m))) {
+			systemTokens += msgEst
+		}
 		if m.IsContextSummary() {
-			runningContextEst = msgEst
+			runningContextEst = systemTokens + toolTokens + msgEst
 			prevPrefixEst = 0
 			prevProvider, prevModel = "", ""
+			if m.CompactionTailMessages > 0 {
+				compactionBoundary = max(compactionBoundary, i+m.CompactionTailMessages)
+			} else {
+				compactionBoundary = len(compacted)
+			}
 		}
 
 		inTok, outTok, crTok, cwTok := m.PromptTokens, m.CompletionTokens, m.CacheReadTokens, m.CacheWriteTokens
@@ -155,6 +182,7 @@ func (a *Agent) summarizeMessagesUsage(messages []db.Message, includeSubagents b
 		if recordedCost == nil {
 			recordedCost = m.Cost
 		}
+		inTokMeasured := inTok > 0
 		hasReportedTokens := inTok+outTok+crTok+cwTok > 0
 		hasRecordedCost := recordedCost != nil && (hasReportedTokens || *recordedCost > 0)
 
@@ -201,22 +229,31 @@ func (a *Agent) summarizeMessagesUsage(messages []db.Message, includeSubagents b
 			p = lookup(prov, mod)
 		}
 
-		if !hasReportedTokens && !hasRecordedCost {
-			if m.Role != "assistant" || messageContentChars(m, true) == 0 {
-				if !m.IsContextSummary() {
-					runningContextEst += msgEst
-				}
+		if m.Role == "assistant" && !hasRecordedCost {
+			hasContent := messageContentChars(m, true) > 0
+			if !hasReportedTokens && !hasContent {
+				runningContextEst += msgEst
 				continue
 			}
-			// Provider omitted usage on this assistant turn: estimate using
-			// realistic BPE ratios and unchanged-prefix cache hits when cached
-			// pricing is configured.
-			inTok = runningContextEst
-			outTok = DisplayTokensFromChars(messageContentChars(m, true))
-			if p != nil && p.CacheRead != nil && prevPrefixEst > 0 && prov == prevProvider && mod == prevModel {
-				crTok = min(prevPrefixEst, inTok)
+			// Provider omitted input and/or output usage on this assistant turn:
+			// estimate only the missing fields using realistic BPE ratios and
+			// unchanged-prefix cache hits when cached pricing is configured.
+			if inTok == 0 && (outTok > 0 || hasContent) {
+				inTok = runningContextEst
+				if crTok == 0 && p != nil && p.CacheRead != nil && prevPrefixEst > 0 && prov == prevProvider && mod == prevModel {
+					crTok = min(prevPrefixEst, inTok)
+				}
+				msgEstimated = true
 			}
-			msgEstimated = true
+			if outTok == 0 && hasContent {
+				outTok = DisplayTokensFromChars(messageContentChars(m, true))
+				msgEstimated = true
+			}
+		} else if !hasReportedTokens && !hasRecordedCost {
+			if !m.IsContextSummary() {
+				runningContextEst += msgEst
+			}
+			continue
 		}
 
 		b := getBucket(key)
@@ -239,7 +276,10 @@ func (a *Agent) summarizeMessagesUsage(messages []db.Message, includeSubagents b
 			}
 		}
 
-		if m.Role == "assistant" {
+		if m.Role == "assistant" && i > compactionBoundary {
+			if inTokMeasured {
+				runningContextEst = inTok
+			}
 			prevPrefixEst = runningContextEst
 			prevProvider, prevModel = prov, mod
 		}
@@ -272,6 +312,10 @@ func (a *Agent) summarizeMessagesUsage(messages []db.Message, includeSubagents b
 			b.output += r.CompletionTokens
 			b.cacheRead += r.CacheReadTokens
 			b.cacheWrite += r.CacheWriteTokens
+			if r.Estimated {
+				b.estimated = true
+				summary.Estimated = true
+			}
 			if r.Cost > 0 {
 				b.cost += r.Cost
 				b.costKnown = true
@@ -341,29 +385,60 @@ func (a *Agent) summarizeMessagesUsage(messages []db.Message, includeSubagents b
 // hit the provider's prompt cache when cache_read pricing is configured, avoiding
 // artificial full-input cost spikes during multi-step tool loops.
 func EstimateLivePromptCacheRead(messages []db.Message, promptEst int, provider, modelID string) int {
+	return estimateLivePromptCacheRead(messages, promptEst, 0, false, provider, modelID)
+}
+
+func (a *Agent) estimateLivePromptCacheRead(messages []db.Message, allowedTools []string, promptEst int, provider, modelID string) int {
+	return estimateLivePromptCacheRead(
+		messages,
+		promptEst,
+		a.estimateActiveToolSchemaTokens(allowedTools),
+		a.preserveReasoningEnabled(),
+		provider,
+		modelID,
+	)
+}
+
+func estimateLivePromptCacheRead(messages []db.Message, promptEst, toolTokens int, preserveReasoning bool, provider, modelID string) int {
 	if promptEst <= 0 {
 		return 0
 	}
 	compacted := compactRuntimeMessages(messages)
-	runningEst := 0
+	systemTokens := 0
+	runningEst := toolTokens
 	prevPrompt := 0
+	compactionBoundary := -1
 	assistantTurns := 0
 	measuredTurns := 0
 	sawCacheRead := false
 	lastProvider, lastModel := "", ""
 
-	for _, m := range compacted {
-		msgEst := estimateDisplayMessageTokensFor(m, false)
+	sawNonSlash := false
+	for i, m := range compacted {
+		if strings.HasPrefix(m.Content, "[user manually executed slash command:") {
+			continue
+		}
+		isFirstMsg := !sawNonSlash
+		sawNonSlash = true
+		msgEst := estimateDisplayMessageTokensFor(m, preserveReasoning)
+		if !m.IsContextSummary() && ((isFirstMsg && m.Role == "system") || (compactionBoundary < 0 && isPinnedRequestContext(m))) {
+			systemTokens += msgEst
+		}
 		if m.IsContextSummary() {
-			runningEst = msgEst
+			runningEst = systemTokens + toolTokens + msgEst
 			prevPrompt = 0
 			assistantTurns = 0
 			measuredTurns = 0
 			sawCacheRead = false
 			lastProvider, lastModel = "", ""
+			if m.CompactionTailMessages > 0 {
+				compactionBoundary = max(compactionBoundary, i+m.CompactionTailMessages)
+			} else {
+				compactionBoundary = len(compacted)
+			}
 			continue
 		}
-		if m.Role == "assistant" {
+		if m.Role == "assistant" && i > compactionBoundary {
 			prov := m.Provider
 			if prov == "" {
 				prov = provider
@@ -389,6 +464,7 @@ func EstimateLivePromptCacheRead(messages []db.Message, promptEst int, provider,
 			if inTok > 0 {
 				measuredTurns++
 				prevPrompt = inTok
+				runningEst = inTok
 				if crTok > 0 {
 					sawCacheRead = true
 				}

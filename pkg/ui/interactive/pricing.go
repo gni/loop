@@ -34,6 +34,10 @@ func RunInteractiveModelPricing(
 	if cloned.ModelPricing == nil {
 		cloned.ModelPricing = make(map[string]model.Pricing)
 	}
+	before, err := ConfigSnapshot(cloned)
+	if err != nil {
+		return nil, err
+	}
 
 	isTTY, runErr := WithAltScreenTerminal(rlInput, rlOutput, func() error {
 		sr := NewSessionReader(rlInput)
@@ -226,8 +230,9 @@ func RunInteractiveModelPricing(
 	if !isTTY {
 		return nil, fmt.Errorf("interactive model pricing menu requires a TTY")
 	}
-	if runErr != nil {
-		return nil, runErr
+	changed, err := FinalizeConfigModal(before, cloned, runErr)
+	if err != nil || !changed {
+		return nil, err
 	}
 	if err := cloned.ValidateSettings(); err != nil {
 		return nil, err

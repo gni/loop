@@ -1,6 +1,7 @@
 package commands
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -20,6 +21,11 @@ func shortEntryID(id string) string {
 	}
 	return id
 }
+
+var (
+	errAmbiguousEntryID = errors.New("ambiguous entry ID prefix")
+	errEntryIDNotFound  = errors.New("entry ID not found")
+)
 
 func resolveEntryID(entries []session.Record, target string) (string, error) {
 	target = strings.TrimSpace(target)
@@ -41,9 +47,9 @@ func resolveEntryID(entries []session.Record, target string) (string, error) {
 		return matches[0], nil
 	}
 	if len(matches) > 1 {
-		return "", fmt.Errorf("ambiguous entry ID prefix %q matches %d entries", target, len(matches))
+		return "", fmt.Errorf("%w %q matches %d entries", errAmbiguousEntryID, target, len(matches))
 	}
-	return "", fmt.Errorf("entry ID %q not found", target)
+	return "", fmt.Errorf("%w: %q", errEntryIDNotFound, target)
 }
 
 func handleBranchCommand(

@@ -36,7 +36,12 @@ func handleNostopCommand(a *agent.Agent, parts []string, theme *style.UITheme, w
 
 	mode := strings.ToLower(strings.TrimSpace(args[0]))
 	if mode == "status" && len(args) == 1 {
-		printNostopStatus(w, a.Config.Nostop)
+		cfg, err := a.Configuration()
+		if err != nil {
+			fmt.Fprintln(w, err)
+			return
+		}
+		printNostopStatus(w, cfg.Nostop)
 		return
 	}
 	seconds := 0

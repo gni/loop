@@ -8,7 +8,12 @@ import (
 	"sync"
 )
 
-const toolProgressMemoryBytes = 256 << 10
+const (
+	toolProgressMemoryBytes    = 256 << 10
+	toolProgressMaxMemoryBytes = 1 << 20
+	toolProgressMaxDiskBytes   = 16 << 20
+	toolProgressCollapsedCap   = 256 << 10
+)
 
 // toolProgressBuffer keeps small outputs in memory and larger replays in an
 // append-only temporary file. A snapshot sees only its committed prefix.
@@ -17,6 +22,7 @@ type toolProgressBuffer struct {
 	memory                     bytes.Buffer
 	file                       *os.File
 	diskBytes, size            int64
+	diskCapped                 bool
 	newlines, trailingNewlines int
 	readers                    int
 	closed                     bool
@@ -73,10 +79,29 @@ func (b *toolProgressBuffer) append(p []byte) {
 			}
 		}
 	}
+	if b.file != nil && b.diskCapped {
+		return
+	}
 	if b.file != nil && b.err == nil {
-		n, err := b.file.Write(p)
+		if b.diskBytes >= toolProgressMaxDiskBytes {
+			b.diskCapped = true
+			b.err = fmt.Errorf("live output cache capped at %d bytes", toolProgressMaxDiskBytes)
+			return
+		}
+		remaining := toolProgressMaxDiskBytes - b.diskBytes
+		toWrite := p
+		truncated := false
+		if int64(len(toWrite)) > remaining {
+			toWrite = toWrite[:remaining]
+			truncated = true
+		}
+		n, err := b.file.Write(toWrite)
 		b.diskBytes += int64(n)
-		if err == nil && n == len(p) {
+		if err == nil && n == len(toWrite) {
+			if truncated {
+				b.diskCapped = true
+				b.err = fmt.Errorf("live output cache capped at %d bytes", toolProgressMaxDiskBytes)
+			}
 			return
 		}
 		if err == nil {
@@ -86,8 +111,17 @@ func (b *toolProgressBuffer) append(p []byte) {
 		p = p[n:]
 	}
 	// Cache failures must not fail a command or discard presented output.
-	// Retain the unwritten tail in memory and expose the cache error on replay.
-	_, _ = b.memory.Write(p)
+	// Retain a bounded unwritten tail in memory and expose the cache error on replay.
+	if b.memory.Len() < toolProgressMaxMemoryBytes {
+		avail := toolProgressMaxMemoryBytes - b.memory.Len()
+		if len(p) > avail {
+			p = p[:avail]
+			if b.err == nil {
+				b.err = fmt.Errorf("live output buffer capped at %d bytes", toolProgressMaxMemoryBytes)
+			}
+		}
+		_, _ = b.memory.Write(p)
+	}
 }
 
 func (b *toolProgressBuffer) snapshot() toolProgressSnapshot {

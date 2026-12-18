@@ -144,8 +144,12 @@ func (a *Agent) Dispose(ctx context.Context) error {
 	}
 	a.KillAllTasks()
 	a.StopMCPServers()
-	if a.DebugLogger != nil {
-		a.DebugLogger.Close()
+	a.stateMu.Lock()
+	logger := a.DebugLogger
+	a.DebugLogger = nil
+	a.stateMu.Unlock()
+	if logger != nil {
+		logger.Close()
 	}
 	if a.HTTPClient != nil {
 		a.HTTPClient.CloseIdleConnections()

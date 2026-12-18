@@ -63,7 +63,10 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 	if err != nil {
 		cwd = "."
 	}
-	absWorkspace, _ := filepath.Abs(cwd)
+	absWorkspace, err := filepath.Abs(cwd)
+	if err != nil {
+		absWorkspace = cwd
+	}
 
 	debugPath := ""
 	debugPayloads := false
@@ -381,6 +384,9 @@ func (a *Agent) askUserInteractively(question string, options []tool.AskUserOpti
 		defer loader.Resume()
 	}
 
+	if rich, ok := a.UI.(RichQuestionPresenter); ok {
+		return rich.AskUserOptionsQuestion(w, theme, question, options, recommended)
+	}
 	return a.UI.AskUserQuestion(w, theme, question, optStrings, recommended)
 }
 

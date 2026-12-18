@@ -257,7 +257,7 @@ func (s *toolStreamSequencer) feedIndexed(chunk StreamChunk) {
 	}
 	if s.livePreview {
 		s.presentLive(false)
-		if index > s.active && s.onProgress != nil {
+		if s.onProgress != nil {
 			s.progress(index, state)
 		}
 		return
@@ -366,7 +366,6 @@ func (s *toolStreamSequencer) presentLiveCall(index int, state *toolStreamState)
 			}
 		}
 	}
-	s.progress(index, state)
 }
 
 func (s *toolStreamSequencer) notifyReady(index int, state *toolStreamState) {

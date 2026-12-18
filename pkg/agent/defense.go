@@ -10,6 +10,9 @@ import (
 
 // FormatDefensiveError turns tool errors into concise, actionable error messages.
 func FormatDefensiveError(toolName string, err error) string {
+	if err == nil {
+		return ""
+	}
 	errStr := err.Error()
 	if isRepetitionError(err) || toolName == "todo" {
 		return errStr

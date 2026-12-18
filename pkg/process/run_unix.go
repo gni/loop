@@ -25,7 +25,11 @@ func SetupProcessGroup(cmd *exec.Cmd) {
 			if cmd.Process == nil {
 				return os.ErrProcessDone
 			}
-			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			err := syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+			if err == syscall.ESRCH {
+				return os.ErrProcessDone
+			}
+			return err
 		}
 	}
 }

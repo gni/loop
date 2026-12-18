@@ -2,6 +2,7 @@ package agent
 
 import (
 	"io"
+	"loop/pkg/agent/tool"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/ui/style"
 	"strings"
@@ -30,7 +31,7 @@ type AgentUI interface {
 	DrawPromptSeparator(w io.Writer, showThinking bool, reasoningEffort string, theme style.UITheme, spinnerFrame string)
 	NewStreamRenderer(w io.Writer, theme style.UITheme, showThinking bool, streamWrites bool, agentName string) StreamRenderer
 	SetCollapseStatus(collapsed bool)
-	UpdateStatus(model string, promptTokens, completionTokens, currentCompletionTokens int, contextLimit int, isGenerating bool, tps float64, activeTasks int, showTokens bool)
+	UpdateStatus(model string, promptTokens, completionTokens, currentCompletionTokens int, contextLimit int, isGenerating bool, tps float64, activeTasks int, showTokens bool, tokenEstimate ...bool)
 	UpdatePlanStatus(completed, total int)
 	DrawStatsLine(w io.Writer, theme style.UITheme, spinnerFrame string, statsText string)
 	AskForApproval(w io.Writer, theme style.UITheme, allowSession bool) (bool, bool)
@@ -67,6 +68,9 @@ type ToolResultLineChangesRecorder interface {
 }
 type ToolOutputStatsPresenter interface {
 	RenderToolOutputWithStats(w io.Writer, output string, isError bool, collapseResults bool, theme style.UITheme, toolName string, toolArgs string, bodyWasStreamed bool, lineChanges *evidence.LineChanges)
+}
+type RichQuestionPresenter interface {
+	AskUserOptionsQuestion(w io.Writer, theme style.UITheme, question string, options []tool.AskUserOption, recommended string) (string, error)
 }
 
 func (a *Agent) ShouldShowThinking() bool {

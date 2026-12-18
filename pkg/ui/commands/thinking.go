@@ -42,5 +42,5 @@ func handleThinkingCommand(a *agent.Agent, parts []string, w io.Writer) {
 	}
 
 	saveConfigUpdate(a, w)
-	fmt.Fprintf(w, "Reasoning effort set to: %s (show thinking: %v)\n", level, a.Config.ShowThinking)
+	fmt.Fprintf(w, "Reasoning effort set to: %s (show thinking: %v)\n", level, a.LiveSettings().ShowThinking)
 }

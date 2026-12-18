@@ -45,14 +45,20 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 	}
 	if currentSessionID == "" && !a.Ephemeral {
 		currentSessionID = db.NewUUID()
-		_ = db.SetLatestSessionIDContext(a.Context(), currentSessionID)
+		if err := db.SetLatestSessionIDContext(a.Context(), currentSessionID); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not record active session: %v\n", err)
+		}
 	}
 
 	var messages []db.Message
+	var resumeLoadErr error
 	if snap, ok := a.SessionMessagesSnapshot(); ok && len(snap) > 0 {
 		messages = snap
 	} else {
-		if dbHistory, err := a.LoadSessionMessages(currentSessionID); err == nil && len(dbHistory) > 0 {
+		dbHistory, err := a.LoadSessionMessages(currentSessionID)
+		if err != nil {
+			resumeLoadErr = err
+		} else if len(dbHistory) > 0 {
 			messages = dbHistory
 		}
 		a.SyncSessionSystemPrompt(&messages, currentSessionID)
@@ -145,6 +151,11 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 	}
 
 	render.RenderMCPStartupErrors(ppWriter, a.MCPStartupErrors(), theme)
+	if resumeLoadErr != nil && currentSessionID != "" {
+		fmt.Fprintf(ppWriter, "%s\n", style.NewStyle().Foreground(theme.Warning).Italic(true).Render(
+			fmt.Sprintf("warning: could not load session %s: %v", currentSessionID, resumeLoadErr),
+		))
+	}
 	chatHistory.PrintInitialHistory()
 	if !a.Ephemeral {
 		go func() {
@@ -222,8 +233,8 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 
 			oldState, errRaw := term.MakeRaw(fd)
 			if errRaw != nil {
-				fmt.Printf("Error setting terminal raw mode: %v\n", errRaw)
-				os.Exit(1)
+				fmt.Fprintf(os.Stderr, "Error setting terminal raw mode: %v\n", errRaw)
+				break
 			}
 
 			kiReader.IsAtMainPrompt.Store(true)
@@ -231,7 +242,9 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 			kiReader.IsAtMainPrompt.Store(false)
 			kiReader.SetPromptDraft("", 0)
 			chatHistory.CloseSlashMenu()
-			term.Restore(fd, oldState)
+			if restoreErr := term.Restore(fd, oldState); restoreErr != nil {
+				fmt.Fprintf(os.Stderr, "warning: could not restore terminal mode: %v\n", restoreErr)
+			}
 			if ctx.Err() != nil {
 				break
 			}
@@ -275,7 +288,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 					if ui.GetUI().CheckCtrlDConfirmation(3 * time.Second) {
 						break
 					}
-					ui.GetUI().SetPromptHint("(Press Ctrl+D again to exit)", 3*time.Second, func() {
+					ui.GetUI().SetCtrlDHint("(Press Ctrl+D again to exit)", 3*time.Second, func() {
 						ui.RefreshConsoleAfterPromptCancellation(os.Stderr, a, kiReader)
 					})
 					continue
@@ -464,6 +477,8 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 	}
 
 	if !a.Ephemeral {
-		_ = db.SetLatestSessionIDContext(a.Context(), currentSessionID)
+		if err := db.SetLatestSessionIDContext(a.Context(), currentSessionID); err != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not save latest session: %v\n", err)
+		}
 	}
 }

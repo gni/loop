@@ -13,6 +13,7 @@ import (
 	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/lifecycle"
 	"loop/pkg/terminal"
 	"loop/pkg/ui/render"
@@ -94,6 +95,8 @@ type AgentUIImpl struct {
 	StatusTasksHitbox    *render.Hitbox
 	LastCtrlD            time.Time
 	CtrlDTimer           *time.Timer
+	promptHintTimer      *time.Timer
+	promptHintSeq        uint64
 
 	StateMu sync.Mutex
 }
@@ -507,10 +510,8 @@ func (ui *AgentUIImpl) NewStreamRenderer(w io.Writer, theme style.UITheme, showT
 	return sr
 }
 
-func (ui *AgentUIImpl) UpdateStatus(model string, promptTokens, completionTokens, currentCompletionTokens int, contextLimit int, isGenerating bool, tps float64, activeTasks int, showTokens bool) {
-	// The post-turn context occupancy is inferred from provider usage and
-	// retained history; only the provider's per-request usage is exact.
-	UpdateStatus(model, promptTokens, completionTokens, currentCompletionTokens, contextLimit, isGenerating, tps, activeTasks, showTokens, true)
+func (ui *AgentUIImpl) UpdateStatus(model string, promptTokens, completionTokens, currentCompletionTokens int, contextLimit int, isGenerating bool, tps float64, activeTasks int, showTokens bool, tokenEstimate ...bool) {
+	UpdateStatus(model, promptTokens, completionTokens, currentCompletionTokens, contextLimit, isGenerating, tps, activeTasks, showTokens, tokenEstimate...)
 }
 
 func (ui *AgentUIImpl) UpdateSessionCost(cost float64, known bool) {
@@ -610,6 +611,10 @@ func (ui *AgentUIImpl) AskForScopedApproval(w io.Writer, theme style.UITheme, sc
 
 func (ui *AgentUIImpl) AskUserQuestion(w io.Writer, theme style.UITheme, question string, options []string, recommended string) (string, error) {
 	return AskUserQuestion(w, theme, question, options, recommended)
+}
+
+func (ui *AgentUIImpl) AskUserOptionsQuestion(w io.Writer, theme style.UITheme, question string, options []domaintool.AskUserOption, recommended string) (string, error) {
+	return AskUserOptionsQuestion(w, theme, question, options, recommended)
 }
 
 func (ui *AgentUIImpl) RenderToolHeader(w io.Writer, theme style.UITheme, toolName string, toolArgs string) {
@@ -758,15 +763,46 @@ func (ui *AgentUIImpl) SetActiveCancel(cancel context.CancelFunc) {
 	ui.StateMu.Unlock()
 }
 
-// SetPromptHint sets a transient hint message to be displayed at the prompt,
-// optionally scheduling a timer to clear the hint and call onExpire if not cancelled.
+// SetPromptHint sets a transient hint message to be displayed at the prompt
+// without arming Ctrl+D exit confirmation.
 func (ui *AgentUIImpl) SetPromptHint(hint string, d time.Duration, onExpire func()) {
+	ui.StateMu.Lock()
+	defer ui.StateMu.Unlock()
+	if ui.promptHintTimer != nil {
+		ui.promptHintTimer.Stop()
+		ui.promptHintTimer = nil
+	}
+	ui.promptHintSeq++
+	seq := ui.promptHintSeq
+	ui.PromptHint = hint
+	if d > 0 && onExpire != nil {
+		ui.promptHintTimer = time.AfterFunc(d, func() {
+			ui.StateMu.Lock()
+			if ui.promptHintSeq == seq {
+				ui.PromptHint = ""
+				ui.promptHintTimer = nil
+				ui.StateMu.Unlock()
+				onExpire()
+			} else {
+				ui.StateMu.Unlock()
+			}
+		})
+	}
+}
+
+// SetCtrlDHint shows the exit confirmation hint and arms CheckCtrlDConfirmation.
+func (ui *AgentUIImpl) SetCtrlDHint(hint string, d time.Duration, onExpire func()) {
 	ui.StateMu.Lock()
 	defer ui.StateMu.Unlock()
 	if ui.CtrlDTimer != nil {
 		ui.CtrlDTimer.Stop()
 		ui.CtrlDTimer = nil
 	}
+	if ui.promptHintTimer != nil {
+		ui.promptHintTimer.Stop()
+		ui.promptHintTimer = nil
+	}
+	ui.promptHintSeq++
 	ui.PromptHint = hint
 	ui.LastCtrlD = time.Now()
 	if d > 0 && onExpire != nil {
@@ -786,14 +822,19 @@ func (ui *AgentUIImpl) SetPromptHint(hint string, d time.Duration, onExpire func
 	}
 }
 
-// ClearPromptHint cancels any active prompt hint and timer immediately.
+// ClearPromptHint cancels any active prompt hint and Ctrl+D confirmation timer.
 func (ui *AgentUIImpl) ClearPromptHint() {
 	ui.StateMu.Lock()
 	defer ui.StateMu.Unlock()
+	if ui.promptHintTimer != nil {
+		ui.promptHintTimer.Stop()
+		ui.promptHintTimer = nil
+	}
 	if ui.CtrlDTimer != nil {
 		ui.CtrlDTimer.Stop()
 		ui.CtrlDTimer = nil
 	}
+	ui.promptHintSeq++
 	ui.PromptHint = ""
 	ui.LastCtrlD = time.Time{}
 }
@@ -808,6 +849,11 @@ func (ui *AgentUIImpl) CheckCtrlDConfirmation(timeout time.Duration) bool {
 			ui.CtrlDTimer.Stop()
 			ui.CtrlDTimer = nil
 		}
+		if ui.promptHintTimer != nil {
+			ui.promptHintTimer.Stop()
+			ui.promptHintTimer = nil
+		}
+		ui.promptHintSeq++
 		ui.PromptHint = ""
 		ui.LastCtrlD = time.Time{}
 		return true

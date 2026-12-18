@@ -60,8 +60,12 @@ func handleCryptCommand(a *agent.Agent, parts []string, w io.Writer) {
 			fmt.Fprintf(w, "PQC authentication failed: %v\n", err)
 			return
 		}
+		digest := bundle.DigestSHA3
+		if len(digest) > 16 {
+			digest = digest[:16]
+		}
 		fmt.Fprintf(w, "OK: hybrid PQC challenge-response verified (suite=%s key_id=%s digest=%s)\n",
-			bundle.Suite, bundle.KeyID, bundle.DigestSHA3[:16])
+			bundle.Suite, bundle.KeyID, digest)
 	default:
 		fmt.Fprintln(w, "usage: /crypt [status | auth | seal | lock]")
 	}
@@ -72,13 +76,15 @@ func renderCryptStatus(a *agent.Agent, configDir string, w io.Writer) {
 	strictTLS := false
 	cfgSuite := string(crypt.SuiteStandard)
 	encryptSessions := false
-	if a.Config != nil {
-		cfgEnabled = a.Config.Crypt.Enabled
-		strictTLS = a.Config.Crypt.StrictTLS
-		if a.Config.Crypt.Suite != "" {
-			cfgSuite = a.Config.Crypt.Suite
+	if cfg, err := a.Configuration(); err == nil && cfg != nil {
+		cfgEnabled = cfg.Crypt.Enabled
+		strictTLS = cfg.Crypt.StrictTLS
+		if cfg.Crypt.Suite != "" {
+			cfgSuite = cfg.Crypt.Suite
 		}
-		encryptSessions = a.Config.Crypt.EncryptSessions
+		encryptSessions = cfg.Crypt.EncryptSessions
+	} else if err != nil {
+		fmt.Fprintf(w, "warning: could not read active configuration: %v\n", err)
 	}
 
 	fmt.Fprintf(w, "PQC mode:          %s (suite=%s, strict_tls=%v, encrypt_sessions=%v)\n",
@@ -112,7 +118,9 @@ func renderCryptStatus(a *agent.Agent, configDir string, w io.Writer) {
 	fmt.Fprintln(w, "Sensitive files:")
 	for _, f := range crypt.SensitiveFileStatuses(configDir) {
 		state := "absent"
-		if f.Exists {
+		if f.Err != nil {
+			state = fmt.Sprintf("ERROR (%v)", f.Err)
+		} else if f.Exists {
 			if f.Sealed {
 				state = "PQC-sealed (loop-pqc-v1)"
 			} else {

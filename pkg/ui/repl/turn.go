@@ -159,6 +159,19 @@ func executeREPLTurn(
 	}
 
 	restore, err := ui.SetNonCanonical(fd)
+	if err != nil {
+		fmt.Fprintf(ppWriter, "warning: could not set non-canonical terminal mode: %v\n", err)
+	}
+	defer func() {
+		ui.GetUI().WaitModalClosed()
+		if err == nil && restore != nil {
+			restore()
+		}
+		cancel()
+		ui.GetUI().StateMu.Lock()
+		ui.GetUI().ActiveCancelFunc = nil
+		ui.GetUI().StateMu.Unlock()
+	}()
 
 	if a.RunSession != nil {
 		if _, runErr := a.RunSession(ctx, ppWriter, messages, line, allowedTools, theme, currentSessionID); runErr != nil && ctx.Err() == nil {
@@ -192,21 +205,13 @@ func executeREPLTurn(
 		a.RunAgentLoop(ctx, ppWriter, messages, line, allowedTools, theme, false, currentSessionID)
 	}
 
-	ui.GetUI().WaitModalClosed()
-	if err == nil && restore != nil {
-		restore()
-	}
 	wasCancelled := ctx.Err() != nil
-	cancel()
-	ui.GetUI().StateMu.Lock()
-	ui.GetUI().ActiveCancelFunc = nil
 	if wasCancelled {
+		ui.GetUI().StateMu.Lock()
 		// Ctrl+C can arrive as SIGINT in noncanonical mode rather than as
 		// an input byte. Apply the same cleanup as the keyboard dispatcher.
 		ui.GetUI().State.QueuedPromptsCount = 0
-	}
-	ui.GetUI().StateMu.Unlock()
-	if wasCancelled {
+		ui.GetUI().StateMu.Unlock()
 		kiReader.ResetTypeAhead()
 		cleared := kiReader.ClearQueue()
 		kiReader.NotifyQueueChanged()

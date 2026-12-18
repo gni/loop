@@ -43,8 +43,12 @@ func (h *ChatHistory) refreshHistoryPage(job *historyPageJob, old *preparedHisto
 		_ = seed.Close()
 	}
 	hooks := render.HistoryRenderHooks{}
-	if !cfg.MarkdownRender {
-		hooks.RenderMarkdown = render.RenderRawMarkdownContent
+	collapse := false
+	if cfg != nil {
+		collapse = cfg.CollapseResults
+		if !cfg.MarkdownRender {
+			hooks.RenderMarkdown = render.RenderRawMarkdownContent
+		}
 	}
 	for i := len(old.turns) - 1; i >= 0; i-- {
 		select {
@@ -82,7 +86,7 @@ func (h *ChatHistory) refreshHistoryPage(job *historyPageJob, old *preparedHisto
 		rec := newCollapsibleRecorder(chunk, nil)
 		chunkHooks := hooks
 		chunkHooks.OnCollapsibleSection = rec.onSection
-		render.PrintSessionHistory(historyPageWriter{chunk, job.stop}, messages, theme, cfg, false, cfg.CollapseResults, chunkHooks)
+		render.PrintSessionHistory(historyPageWriter{chunk, job.stop}, messages, theme, cfg, false, collapse, chunkHooks)
 		chunk.FinishHistoryPage()
 		if err := chunk.Err(); err != nil {
 			p.err = err

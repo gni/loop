@@ -61,7 +61,9 @@ func runRoot(cmd *cobra.Command, args []string) (runErr error) {
 	if cfg.Crypt.Enabled {
 		crypt.SetSessionEncryption(configDir, cfg.Crypt.EncryptSessions)
 		if v := crypt.ActiveVault(configDir); v != nil && v.Unlocked() {
-			_, _ = crypt.SealSensitiveFiles(configDir, v)
+			if _, sealErr := crypt.SealSensitiveFiles(configDir, v); sealErr != nil {
+				return fmt.Errorf("seal sensitive files: %w", sealErr)
+			}
 		}
 	}
 	if cmd.Flags().Changed("nostop-interval") && !cmd.Flags().Changed("nostop") {

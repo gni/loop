@@ -29,6 +29,9 @@ type Usage struct {
 		CacheWriteTokens    int `json:"cache_write_tokens"`
 		CacheCreationTokens int `json:"cache_creation_tokens"`
 	} `json:"prompt_tokens_details"`
+	InputTokensDetails struct {
+		CachedTokens int `json:"cached_tokens"`
+	} `json:"input_tokens_details"`
 }
 
 // Timings reports llama.cpp token generation and KV-cache counts.

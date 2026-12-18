@@ -106,8 +106,12 @@ func (h *ChatHistory) prepareOlderPage(job *historyPageJob, source displayHistor
 	}
 	p := &preparedHistoryPage{rows: page, more: true, appearance: appearance, pendingTurn: job.pendingTurn}
 	hooks := render.HistoryRenderHooks{}
-	if !cfg.MarkdownRender {
-		hooks.RenderMarkdown = render.RenderRawMarkdownContent
+	collapse := false
+	if cfg != nil {
+		collapse = cfg.CollapseResults
+		if !cfg.MarkdownRender {
+			hooks.RenderMarkdown = render.RenderRawMarkdownContent
+		}
 	}
 	targetPageSize := render.HistoryPageSize
 	if cfg != nil && cfg.HistoryPageSize > 0 {
@@ -178,7 +182,7 @@ func (h *ChatHistory) prepareOlderPage(job *historyPageJob, source displayHistor
 		rec := newCollapsibleRecorder(chunk, nil)
 		chunkHooks := hooks
 		chunkHooks.OnCollapsibleSection = rec.onSection
-		render.PrintSessionHistory(historyPageWriter{chunk, job.stop}, messages, theme, cfg, false, cfg.CollapseResults, chunkHooks)
+		render.PrintSessionHistory(historyPageWriter{chunk, job.stop}, messages, theme, cfg, false, collapse, chunkHooks)
 		select {
 		case <-job.stop:
 			p.err = io.ErrClosedPipe

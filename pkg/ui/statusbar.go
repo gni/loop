@@ -4,6 +4,7 @@ import (
 	"io"
 
 	"loop/pkg/agent"
+	"loop/pkg/config"
 	"loop/pkg/terminal"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/style"
@@ -115,7 +116,7 @@ func DrawStatusBarLocked(w io.Writer, theme UITheme) {
 	if ui.Config != nil {
 		stateSnapshot.HideWorkspace = !ui.Config.ShowWorkspace
 		stateSnapshot.HideSession = !ui.Config.ShowSession
-		stateSnapshot.Currency = ui.Config.Currency
+		stateSnapshot.Currency = config.NormalizeCurrency(ui.Config.Currency)
 		if !ui.Config.ShowCost {
 			stateSnapshot.HasSessionCost = false
 		}

@@ -540,16 +540,22 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 		}
 
 		if chunk.Usage != nil {
-			if in := max(chunk.Usage.PromptTokens, chunk.Usage.InputTokens); in > 0 {
-				promptTokens = in
+			// OpenAI/OpenRouter/xAI/vLLM report cached input in prompt_tokens_details.cached_tokens;
+			// OpenAI Responses-compat proxies use input_tokens_details.cached_tokens;
+			// DeepSeek uses prompt_cache_hit_tokens; Anthropic-compat uses cache_read_input_tokens.
+			cacheReadTokens = max(cacheReadTokens, chunk.Usage.CacheReadTokens, chunk.Usage.PromptCacheHitTokens, chunk.Usage.CachedTokens, chunk.Usage.PromptTokensDetails.CachedTokens, chunk.Usage.InputTokensDetails.CachedTokens)
+			cacheWriteTokens = max(cacheWriteTokens, chunk.Usage.CacheWriteTokens, chunk.Usage.PromptTokensDetails.CacheWriteTokens, chunk.Usage.PromptTokensDetails.CacheCreationTokens)
+			in := max(chunk.Usage.PromptTokens, chunk.Usage.InputTokens)
+			if chunk.Usage.PromptTokens == 0 && (chunk.Usage.CacheReadTokens > 0 || chunk.Usage.CacheWriteTokens > 0) {
+				// Anthropic-style usage reports input_tokens exclusive of cache read/creation tokens.
+				in = chunk.Usage.InputTokens + chunk.Usage.CacheReadTokens + chunk.Usage.CacheWriteTokens
+			}
+			if in > 0 {
+				promptTokens = max(promptTokens, in)
 			}
 			if out := max(chunk.Usage.CompletionTokens, chunk.Usage.OutputTokens); out > 0 {
-				completionTokens = out
+				completionTokens = max(completionTokens, out)
 			}
-			// OpenAI/OpenRouter/xAI/vLLM report cached input in prompt_tokens_details.cached_tokens;
-			// DeepSeek uses prompt_cache_hit_tokens; Anthropic-compat uses cache_read_input_tokens.
-			cacheReadTokens = max(cacheReadTokens, chunk.Usage.CacheReadTokens, chunk.Usage.PromptCacheHitTokens, chunk.Usage.CachedTokens, chunk.Usage.PromptTokensDetails.CachedTokens)
-			cacheWriteTokens = max(cacheWriteTokens, chunk.Usage.CacheWriteTokens, chunk.Usage.PromptTokensDetails.CacheWriteTokens, chunk.Usage.PromptTokensDetails.CacheCreationTokens)
 		}
 		if chunk.Timings != nil {
 			if chunk.Timings.CacheN > 0 {

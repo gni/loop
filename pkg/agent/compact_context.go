@@ -107,7 +107,7 @@ func compactionSegment(msg db.Message, maxBytes int) string {
 	}
 	switch msg.Role {
 	case "user":
-		if msg.ContextKind == "runtime" {
+		if msg.ContextKind == "runtime" || strings.HasPrefix(msg.Content, "[user manually executed slash command:") {
 			return ""
 		}
 		return "User: " + truncateTranscriptSegment(msg.Content, maxBytes)

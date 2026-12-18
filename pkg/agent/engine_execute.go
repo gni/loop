@@ -8,10 +8,60 @@ import (
 	"sync"
 	"time"
 
+	"loop/pkg/agent/tool"
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/ui/style"
 )
+
+func formatRunningToolsLabel(plans []callPlan, completed []bool) string {
+	type toolCount struct {
+		name  string
+		count int
+	}
+	var order []toolCount
+	indexByName := make(map[string]int, len(plans))
+	for i := range plans {
+		if i < len(completed) && completed[i] {
+			continue
+		}
+		p := &plans[i]
+		if p.skipped || p.guardHit || p.duplicateOf != "" {
+			continue
+		}
+		name := tool.NormalizeName(p.call.Function.Name)
+		if name == "" {
+			continue
+		}
+		if idx, exists := indexByName[name]; exists {
+			order[idx].count++
+		} else {
+			indexByName[name] = len(order)
+			order = append(order, toolCount{name: name, count: 1})
+		}
+	}
+	if len(order) == 0 {
+		return ""
+	}
+	formatEntry := func(tc toolCount) string {
+		if tc.count > 1 {
+			return fmt.Sprintf("%s (%d)", tc.name, tc.count)
+		}
+		return tc.name
+	}
+	switch len(order) {
+	case 1:
+		return "running " + formatEntry(order[0])
+	case 2:
+		return "running " + formatEntry(order[0]) + ", " + formatEntry(order[1])
+	default:
+		remaining := 0
+		for _, tc := range order[2:] {
+			remaining += tc.count
+		}
+		return fmt.Sprintf("running %s, %s +%d", formatEntry(order[0]), formatEntry(order[1]), remaining)
+	}
+}
 
 func (e *TurnEngine) ExecuteToolCalls(
 	ctx context.Context,
@@ -152,11 +202,12 @@ func (e *TurnEngine) ExecuteToolCallAt(
 			plan.rich.Evidence = &evidence.Record{Kind: "tool", Target: tc.Function.Name, Outcome: evidence.NotExecuted}
 		} else {
 			if loader != nil {
-				if tc.Function.Name == "bash" && !e.agent.LiveSettings().CollapseResults {
-					loader.PauseDots()
+				if name := tool.NormalizeName(tc.Function.Name); name != "" {
+					loader.SetStatusLabel("running " + name)
 				} else {
 					loader.ShowDots()
 				}
+				defer loader.ShowDots()
 			}
 			var repaintedDuringExec bool
 			plan.rich, plan.toolErr, repaintedDuringExec = e.executeToolWithProgress(plan.executor, tc, sr, repaintSingle)
@@ -250,7 +301,12 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 	a.SetSuppressLiveWriter(true)
 	defer a.SetSuppressLiveWriter(false)
 	if loader != nil {
-		loader.ShowDots()
+		if label := formatRunningToolsLabel(plans, nil); label != "" {
+			loader.SetStatusLabel(label)
+		} else {
+			loader.ShowDots()
+		}
+		defer loader.ShowDots()
 	}
 
 	liveRepaint := e.policy.AgentName == "" && a.OnRepaintActiveTurn != nil && !a.LiveSettings().NativeScroll
@@ -388,6 +444,13 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 		}
 		for _, idx := range batchReady {
 			completed[idx] = true
+		}
+		if loader != nil {
+			if label := formatRunningToolsLabel(plans, completed); label != "" {
+				loader.SetStatusLabel(label)
+			} else {
+				loader.ShowDots()
+			}
 		}
 
 		if liveRepaint {

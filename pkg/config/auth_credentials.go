@@ -64,7 +64,10 @@ func hydrateProviderAuthKeys(ctx context.Context, dir string, providers map[stri
 	defer release()
 
 	entries, exists, err := readAuthEntriesLocked(ctx, authPath)
-	if err != nil || !exists {
+	if err != nil {
+		return err
+	}
+	if !exists {
 		return nil
 	}
 	for name, profile := range providers {

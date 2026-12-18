@@ -402,12 +402,9 @@ func handleModelPriceCommand(
 			fmt.Fprintf(w, "model price update failed: %v\n", err)
 			return false
 		}
-		if err := saveConfigUpdate(a, w); err != nil {
-			fmt.Fprintf(w, "model price applied in memory, but could not save: %v\n", err)
-			return false
-		}
+		saveErr := saveConfigUpdate(a, w)
 		syncCommandStatus(a, messages, activeTheme, os.Stderr, kiReader, calcHistoryTokens, false)
-		return true
+		return saveErr == nil
 	}
 
 	next, err := a.Configuration()
@@ -422,13 +419,16 @@ func handleModelPriceCommand(
 		ui.ShutdownStatusBar(os.Stderr)
 		updatedCfg, menuErr := interactive.RunInteractiveModelPricing(next, collectPricingCandidateModels(a, next, messages), activeTheme, input, output)
 		ui.InitStatusBar(os.Stderr)
+		if errors.Is(menuErr, interactive.ErrSelectionCancelled) {
+			ui.ShowTransientHint(w, a, kiReader, activeTheme, "Pricing changes discarded (Esc saves)")
+			ui.RestoreAfterModal(w, a, kiReader)
+			return
+		}
 		ui.RestoreAfterModal(w, a, kiReader)
 		if menuErr == nil && updatedCfg != nil {
 			if applyAndSave(updatedCfg) {
 				fmt.Fprintf(w, "model pricing saved (%d model(s) configured).\n", len(updatedCfg.ModelPricing))
 			}
-		} else if errors.Is(menuErr, interactive.ErrSelectionCancelled) {
-			fmt.Fprintln(w, "model pricing cancelled (changes were not saved; press Esc or Ctrl+S to save).")
 		} else if menuErr != nil {
 			fmt.Fprintf(w, "model pricing menu error: %v\n", menuErr)
 		}
@@ -478,6 +478,12 @@ func handleModelPriceCommand(
 			ui.InitStatusBar(os.Stderr)
 			ui.RestoreAfterModal(w, a, kiReader)
 			if selErr != nil {
+				if !errors.Is(selErr, interactive.ErrSelectionCancelled) {
+					fmt.Fprintf(w, "remove model price menu failed: %v\n", selErr)
+				}
+				return
+			}
+			if chosen < 0 || chosen >= len(ids) {
 				return
 			}
 			target = ids[chosen]

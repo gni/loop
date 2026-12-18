@@ -60,7 +60,7 @@ func isRecoverableInferenceError(err error) bool {
 		return true
 	}
 	text := strings.ToLower(err.Error())
-	for _, marker := range []string{"http request failed:", "rate limit", "temporarily unavailable", "overloaded"} {
+	for _, marker := range []string{"rate limit", "temporarily unavailable", "overloaded"} {
 		if strings.Contains(text, marker) {
 			return true
 		}

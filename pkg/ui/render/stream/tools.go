@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"loop/pkg/agent"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/render/syntax"
@@ -138,7 +139,7 @@ func (sr *StreamRenderer) DidStreamToolBody(index int) bool {
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
 
-	if view := sr.liveCallViews[index]; view != nil && (view.name == "write" || view.name == "edit" || view.name == "todo") && (view.bytes > 0 || view.compactLine != -1 || view.diffRendered) {
+	if view := sr.liveCallViews[index]; view != nil && ((view.name == "write" || view.name == "edit" || view.name == "todo") && (view.bytes > 0 || view.compactLine != -1 || view.diffRendered) || (domaintool.NormalizeName(view.name) == "ask_user" && sr.interactiveQuestions && view.headerShown && view.completed && !view.failed)) {
 		return true
 	}
 	return sr.parser != nil && index >= 0 && index < len(sr.parser.ToolBodyStreamed) && sr.parser.ToolBodyStreamed[index]
@@ -163,10 +164,25 @@ func (sr *StreamRenderer) CompleteToolCall(index int, toolName string, toolArgs 
 		if target == "" {
 			target = view.path
 		}
-		if toolName == "ask_user" {
-			// The menu owns the visible question. Keep it for semantic
-			// history without rewriting its generic heading after the menu.
-			view.path = target
+		normTool := domaintool.NormalizeName(toolName)
+		if normTool == "ask_user" {
+			// The question card / Q&A body owns the complete question text.
+			// Update the heading icon status and compact status row cleanly.
+			view.path = safeLiveLabel(target)
+			status := render.ToolStatusSuccess
+			if isError {
+				status = render.ToolStatusError
+			}
+			if view.titleLine >= 0 {
+				_ = ReplaceTrackedStreamLine(sr.w, view.titleLine, render.FormatToolTitleForWidth(render.RenderToolSymbol(normTool, status, sr.theme), normTool, "", sr.theme, width))
+			}
+			if view.compactLine >= 0 && sr.interactiveQuestions {
+				note := "↳ answered"
+				if isError {
+					note = "↳ failed"
+				}
+				_ = ReplaceTrackedStreamLine(sr.w, view.compactLine, style.NewStyle().Foreground(sr.theme.TextMuted).Render(note))
+			}
 			return
 		}
 		status := render.ToolStatusSuccess

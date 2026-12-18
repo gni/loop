@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"loop/pkg/agent/run"
+	"loop/pkg/agent/tool"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 	"loop/pkg/ui/style"
@@ -127,7 +128,9 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 		*messages = repaired
 		a.MessagesMu.Unlock()
 	}
+	a.MessagesMu.RLock()
 	startedAt := len(*messages)
+	a.MessagesMu.RUnlock()
 	a.stateMu.Lock()
 	a.persistenceErr = nil
 	a.persistenceFirstErr = nil
@@ -306,6 +309,9 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			return err
 		},
 		Infer: func(ctx context.Context, iter int) (*db.Message, error) {
+			if loader != nil {
+				loader.ShowDots()
+			}
 			a.MessagesMu.RLock()
 			requestMessages := message.CloneAll(*messages)
 			a.MessagesMu.RUnlock()
@@ -353,7 +359,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			if cfg := a.configForRun(ctx); cfg != nil {
 				activeProvider = cfg.ActiveProvider
 			}
-			estLiveCacheRead := EstimateLivePromptCacheRead(requestMessages, globalPromptTokensEst, activeProvider, a.LiveSettings().Model)
+			estLiveCacheRead := a.estimateLivePromptCacheRead(requestMessages, allowlist, globalPromptTokensEst, activeProvider, a.LiveSettings().Model)
 
 			updateStreamStatus := func(generating bool, liveTokens int, tps float64) {
 				if a.UI != nil && !isNonInteractive {
@@ -374,7 +380,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 						}
 						updater.UpdateSessionCost(liveCost, liveKnown)
 					}
-					a.UI.UpdateStatus(live.Model, globalPromptTokensEst, priorCompletionTokens+liveTokens, liveTokens, a.CompactionLimit(effectiveLimit), generating, tps, a.CountActiveTasks(), live.ShowTokens)
+					a.UI.UpdateStatus(live.Model, globalPromptTokensEst, priorCompletionTokens+liveTokens, liveTokens, a.CompactionLimit(effectiveLimit), generating, tps, a.CountActiveTasks(), live.ShowTokens, true)
 					a.UI.DrawStatusBar(rawW, liveTheme())
 				}
 			}
@@ -435,7 +441,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 						if len(fields) == 0 {
 							return
 						}
-						toolName := fields[0]
+						toolName := tool.NormalizeName(fields[0])
 						label := "streaming " + toolName
 						if index > 0 {
 							label = fmt.Sprintf("streaming %s (%d calls)", toolName, index+1)
@@ -454,15 +460,17 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			lastStreamTokens = liveTokens
 			timer.Time("llm", "end")
 
-			if loader != nil {
-				loader.ShowDots()
-			}
-
+			// Detach streaming progress before Finish/Replay so neither finalization
+			// nor deferred execution replays can resurrect a stale "streaming <tool>" label.
+			toolStream.SetProgressCallback(nil)
 			toolStream.Finish()
 			if presenter, ok := sr.(interface{ EndLiveToolContent() }); ok {
 				presenter.EndLiveToolContent()
 			}
 			sr.Flush()
+			if loader != nil {
+				loader.ShowDots()
+			}
 			// Handle a toggle received with the last provider chunk before
 			// the live stream snapshot is released.
 			a.refreshStreamPresentation(sr)
@@ -490,8 +498,13 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			a.MessagesMu.RLock()
 			postRecordSnapshot := append([]db.Message(nil), (*messages)...)
 			a.MessagesMu.RUnlock()
-			globalPromptTokens, postEffectiveLimit := a.estimateTurnContext(postRecordSnapshot, allowlist)
+			globalPromptTokens, _, postPromptEstimated := a.GetGlobalTokenUsage(postRecordSnapshot, allowlist)
+			postEffectiveLimit := a.GetEffectiveContextLimit(globalPromptTokens)
 			globalCompletionTokens := a.GetSessionTotalCompletionTokens(postRecordSnapshot)
+			postCurrentCompletion := 0
+			if !postPromptEstimated {
+				postCurrentCompletion = assistantMsg.CompletionTokens
+			}
 
 			var finalTps float64
 			if dur := a.LastGenerationDuration(); dur > 0 {
@@ -509,7 +522,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 						postCost, postKnown := a.CalculateSessionCost(postRecordSnapshot)
 						updater.UpdateSessionCost(postCost, postKnown)
 					}
-					a.UI.UpdateStatus(live.Model, globalPromptTokens, globalCompletionTokens, assistantMsg.CompletionTokens, a.CompactionLimit(postEffectiveLimit), false, finalTps, a.CountActiveTasks(), live.ShowTokens)
+					a.UI.UpdateStatus(live.Model, globalPromptTokens, globalCompletionTokens, postCurrentCompletion, a.CompactionLimit(postEffectiveLimit), false, finalTps, a.CountActiveTasks(), live.ShowTokens, postPromptEstimated)
 					a.UI.DrawStatusBar(rawW, liveTheme())
 				}
 			}

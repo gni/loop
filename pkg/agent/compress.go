@@ -6,6 +6,8 @@ import (
 	"io"
 	"sort"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"loop/pkg/agent/run"
@@ -337,7 +339,9 @@ func (a *Agent) CompressHistoryWithOutcome(
 		}
 		chunkChan := make(chan StreamChunk, 100)
 		drained := make(chan struct{})
-		attemptStreamed := false
+		var attemptStreamed atomic.Bool
+		var writeMu sync.Mutex
+		var abandoned atomic.Bool
 		atLineStart := true
 		inThinking := false
 		var streamChars int
@@ -370,7 +374,7 @@ func (a *Agent) CompressHistoryWithOutcome(
 		go func() {
 			defer close(drained)
 			for chunk := range chunkChan {
-				if chunk.Content == "" {
+				if chunk.Content == "" || abandoned.Load() {
 					continue
 				}
 				if genStart.IsZero() {
@@ -379,40 +383,52 @@ func (a *Agent) CompressHistoryWithOutcome(
 				}
 				streamChars += len(chunk.Content)
 				if streamToTerminal {
-					switch chunk.Type {
-					case "reasoning":
-						if showThinking {
-							if !inThinking && !attemptStreamed {
-								inThinking = true
+					writeMu.Lock()
+					if !abandoned.Load() {
+						switch chunk.Type {
+						case "reasoning":
+							if showThinking {
+								if !inThinking && !attemptStreamed.Load() {
+									inThinking = true
+								}
+								if inThinking {
+									writeSanitized(chunk.Content, thinkStyle)
+								}
 							}
+						case "text":
 							if inThinking {
-								writeSanitized(chunk.Content, thinkStyle)
+								if !atLineStart {
+									fmt.Fprint(w, "\n")
+									atLineStart = true
+								}
+								inThinking = false
 							}
+							writeSanitized(chunk.Content, mutedStyle)
+							attemptStreamed.Store(true)
 						}
-					case "text":
-						if inThinking {
-							if !atLineStart {
-								fmt.Fprint(w, "\n")
-								atLineStart = true
-							}
-							inThinking = false
-						}
-						writeSanitized(chunk.Content, mutedStyle)
-						attemptStreamed = true
 					}
+					writeMu.Unlock()
 				}
-				if streamToTerminal && a != nil && a.UI != nil {
+				if streamToTerminal && a != nil && a.UI != nil && !abandoned.Load() {
 					if now := time.Now(); now.Sub(lastDraw) >= 100*time.Millisecond {
 						live := a.LiveSettings()
 						toks := DisplayTokensFromChars(streamChars)
-						a.UI.UpdateStatus(live.Model, -1, -1, toks, a.CompactionLimit(ceilingLimit), true, CalcStreamTPS(toks, genStart, now), a.CountActiveTasks(), live.ShowTokens)
-						a.UI.DrawStatusBar(rawW, theme)
+						writeMu.Lock()
+						if !abandoned.Load() {
+							a.UI.UpdateStatus(live.Model, -1, -1, toks, a.CompactionLimit(ceilingLimit), true, CalcStreamTPS(toks, genStart, now), a.CountActiveTasks(), live.ShowTokens)
+							a.UI.DrawStatusBar(rawW, theme)
+						}
+						writeMu.Unlock()
 						lastDraw = now
 					}
 				}
 			}
-			if streamToTerminal && !atLineStart {
-				fmt.Fprint(w, "\n")
+			if streamToTerminal && !abandoned.Load() {
+				writeMu.Lock()
+				if !abandoned.Load() && !atLineStart {
+					fmt.Fprint(w, "\n")
+				}
+				writeMu.Unlock()
 			}
 		}()
 		msg, _, _, callErr := a.StreamChatCompletionsIsolated(run.WithoutTaskInstructions(ctx), summaryMsgs, []string{}, chunkChan)
@@ -420,11 +436,12 @@ func (a *Agent) CompressHistoryWithOutcome(
 		select {
 		case <-drained:
 		case <-time.After(2 * time.Second):
+			abandoned.Store(true)
 		}
 		if callErr == nil && (!hasUsableAssistantResponse(msg) || strings.TrimSpace(msg.Content) == "" || len(msg.ToolCalls) > 0) {
 			callErr = ErrEmptyResponse
 		}
-		if callErr == nil && attemptStreamed {
+		if callErr == nil && attemptStreamed.Load() {
 			streamedText = true
 		}
 		return msg, callErr
@@ -469,8 +486,8 @@ func (a *Agent) CompressHistoryWithOutcome(
 		// Preserve cumulative tokens and spend from all condensed turns (including
 		// retroactive model prices, prior compaction summaries, and estimated usage
 		// when a server omitted usage), excluding subagents tracked separately.
-		condensed := a.summarizeMessagesUsage(snapshot[:keepIdx], false)
-		sumCall := a.summarizeMessagesUsage([]db.Message{summaryMsgs[0], *summaryAssistantMsg}, false)
+		condensed := a.summarizeMessagesUsage(snapshot[:keepIdx], false, true)
+		sumCall := a.summarizeMessagesUsage([]db.Message{summaryMsgs[0], *summaryAssistantMsg}, false, false)
 		usage.Input = condensed.Input + sumCall.Input
 		usage.Output = condensed.Output + sumCall.Output
 		usage.CacheRead = condensed.CacheRead + sumCall.CacheRead

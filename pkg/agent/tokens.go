@@ -265,16 +265,28 @@ func ResolveAdaptiveContextLimit(cfg *config.Config, serverLimit, currentTokens 
 }
 
 func CalculateHistoryTokens(history []db.Message) (int, int) {
-	var totalPrompt, totalCompletion, chars int
+	var totalPrompt, totalCompletion, chars, systemChars int
+	sawNonSlash := false
 	for _, m := range history {
+		if strings.HasPrefix(m.Content, "[user manually executed slash command:") {
+			continue
+		}
+		isFirstMsg := !sawNonSlash
+		sawNonSlash = true
 		contentChars := messageContentChars(m, false)
+		if isFirstMsg && m.Role == "system" && !m.IsContextSummary() {
+			systemChars = contentChars
+		}
+		if m.IsContextSummary() {
+			chars = systemChars
+		}
 		if m.Usage != nil {
 			totalPrompt += m.Usage.Input
 			totalCompletion += m.Usage.Output
-		} else if m.Role == "assistant" && (contentChars > 0 || m.ReasoningContent != "") {
+		} else if m.Role == "assistant" && (m.PromptTokens > 0 || m.CompletionTokens > 0 || contentChars > 0 || m.ReasoningContent != "") {
 			prompt := m.PromptTokens
 			if prompt == 0 {
-				prompt = TokensFromChars(chars)
+				prompt = DisplayTokensFromChars(chars)
 			}
 			comp := m.CompletionTokens
 			if comp == 0 {
@@ -286,6 +298,24 @@ func CalculateHistoryTokens(history []db.Message) (int, int) {
 		chars += contentChars
 	}
 	return totalPrompt, totalCompletion
+}
+
+func (a *Agent) preserveReasoningEnabled() bool {
+	if a == nil {
+		return false
+	}
+	a.LLMProviderMu.RLock()
+	defer a.LLMProviderMu.RUnlock()
+	pr, ok := a.LLMProvider.(interface{ PreserveReasoningEnabled() bool })
+	return ok && pr.PreserveReasoningEnabled()
+}
+
+func (a *Agent) estimateActiveToolSchemaTokens(allowedTools []string) int {
+	if a == nil || a.Registry == nil {
+		return 0
+	}
+	tools := a.inferenceTools(a.Context(), allowedTools)
+	return estimateDisplayToolSchemaTokens(prepareToolDefinitions(tools))
 }
 
 func (a *Agent) GetGlobalTokens(messages []db.Message, allowedTools []string) (int, int) {
@@ -321,14 +351,11 @@ func (a *Agent) GetGlobalTokenUsage(messages []db.Message, allowedTools []string
 	// assistant turn (when no post-turn compaction summary invalidated it),
 	// adding a calibrated estimate only for unsent messages appended afterward.
 	var activeModel string
-	var preserveReasoning bool
+	preserveReasoning := a.preserveReasoningEnabled()
 	if a != nil {
 		a.LLMProviderMu.RLock()
 		if a.Config != nil {
 			activeModel = a.Config.Model
-		}
-		if pr, ok := a.LLMProvider.(interface{ PreserveReasoningEnabled() bool }); ok {
-			preserveReasoning = pr.PreserveReasoningEnabled()
 		}
 		a.LLMProviderMu.RUnlock()
 		messages = inferenceMessages(a.Context(), messages)
@@ -356,12 +383,7 @@ func (a *Agent) GetGlobalTokenUsage(messages []db.Message, allowedTools []string
 		messageTokens += estimateDisplayMessageTokensFor(msg, preserveReasoning)
 	}
 
-	toolTokens := 0
-	if a != nil && a.Registry != nil {
-		tools := a.inferenceTools(a.Context(), allowedTools)
-		toolTokens = estimateDisplayToolSchemaTokens(prepareToolDefinitions(tools))
-	}
-
+	toolTokens := a.estimateActiveToolSchemaTokens(allowedTools)
 	if estimate := messageTokens + toolTokens; estimate > 0 {
 		return estimate, 0, true
 	}
@@ -370,6 +392,11 @@ func (a *Agent) GetGlobalTokenUsage(messages []db.Message, allowedTools []string
 
 func (a *Agent) GetSessionTotalCompletionTokens(messages []db.Message) int {
 	_, totalCompletion := CalculateHistoryTokens(messages)
+	if a != nil {
+		for _, r := range a.SubagentRuns() {
+			totalCompletion += r.CompletionTokens
+		}
+	}
 	return totalCompletion
 }
 

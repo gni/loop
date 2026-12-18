@@ -117,14 +117,19 @@ func formatCompactCost(currency string, cost float64) string {
 	if utf8.RuneCountInString(sym) > 1 {
 		sep = " "
 	}
+	var num string
 	switch {
-	case cost >= 10:
-		return fmt.Sprintf("%s%s%.2f", sym, sep, cost)
+	case cost >= 1:
+		num = fmt.Sprintf("%.2f", cost)
 	case cost >= 0.01:
-		return fmt.Sprintf("%s%s%.3f", sym, sep, cost)
+		num = fmt.Sprintf("%.3f", cost)
 	default:
-		return fmt.Sprintf("%s%s%.4f", sym, sep, cost)
+		num = fmt.Sprintf("%.4f", cost)
 	}
+	if sym == "€" {
+		num = strings.Replace(num, ".", ",", 1)
+	}
+	return sym + sep + num
 }
 
 // contextGaugeBar returns a progress bar of barCells cells and its threshold style.

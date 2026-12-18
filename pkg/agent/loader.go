@@ -137,6 +137,10 @@ func (tl *turnLoader) ShowDots() {
 	tl.hasDots = true
 	tl.statusLabel = ""
 	tl.lastFeed = time.Now()
+	if tl.paused {
+		tl.mu.Unlock()
+		return
+	}
 	frame := tl.currentFrame()
 	tl.frameIndex++
 	tl.mu.Unlock()
@@ -144,16 +148,33 @@ func (tl *turnLoader) ShowDots() {
 }
 
 // SetStatusLabel updates the live spinner label while streaming tool arguments
-// or waiting on deferred calls.
+// or executing tools, immediately repainting whenever the label changes.
 func (tl *turnLoader) SetStatusLabel(label string) {
 	if tl == nil {
 		return
 	}
 	tl.mu.Lock()
+	changed := tl.statusLabel != label || (label != "" && !tl.hasDots)
 	tl.statusLabel = label
 	tl.receivedContent = true
 	tl.lastFeed = time.Now()
+	if label != "" {
+		tl.hasDots = true
+	}
+	paused := tl.paused
+	hasDots := tl.hasDots
+	var frame string
+	if changed && !paused && hasDots {
+		frame = tl.currentFrame()
+	}
 	tl.mu.Unlock()
+	if changed && !paused {
+		if hasDots {
+			tl.renderFrame(frame, label)
+		} else {
+			tl.renderFrame("", "")
+		}
+	}
 }
 
 func (tl *turnLoader) Feed() {
@@ -173,6 +194,8 @@ func (tl *turnLoader) Pause() {
 	tl.mu.Lock()
 	tl.paused = true
 	tl.mu.Unlock()
+	tl.renderMu.Lock()
+	defer tl.renderMu.Unlock()
 	tl.agent.UI.DrawStatsLine(tl.w, tl.theme, "", "")
 }
 

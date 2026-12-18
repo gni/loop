@@ -423,7 +423,9 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 	if modal {
 		return key
 	}
-	if !approval && !h.reader.ActiveTurn.Load() && !h.reader.IsAtMainPrompt.Load() {
+	activeTurn := h.reader != nil && h.reader.ActiveTurn.Load()
+	atPrompt := h.reader != nil && h.reader.IsAtMainPrompt.Load()
+	if !approval && !activeTurn && !atPrompt {
 		if mouse {
 			return nil
 		}
@@ -548,11 +550,11 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 				return emit
 			}
 		case "\x1b[A", "\x1bOA", "\x1b[[A":
-			if h.reader.ActiveTurn.Load() && h.StepSlashMenu(-1) {
+			if h.reader != nil && h.reader.ActiveTurn.Load() && h.StepSlashMenu(-1) {
 				return nil
 			}
 		case "\x1b[B", "\x1bOB", "\x1b[[B":
-			if h.reader.ActiveTurn.Load() && h.StepSlashMenu(1) {
+			if h.reader != nil && h.reader.ActiveTurn.Load() && h.StepSlashMenu(1) {
 				return nil
 			}
 		case "\t":
@@ -859,7 +861,7 @@ func approvalHistoryNavigation(key string) bool {
 
 // Search input stays out of the prompt so an unfinished message survives.
 func (h *ChatHistory) filterSearchInput(key []byte) bool {
-	if !h.reader.IsAtMainPrompt.Load() {
+	if h.reader == nil || !h.reader.IsAtMainPrompt.Load() {
 		return false
 	}
 	ui.TerminalMu.Lock()
@@ -881,7 +883,12 @@ func (h *ChatHistory) filterSearchInput(key []byte) bool {
 			if action == "\x10" {
 				direction = -1
 			}
-			_ = h.Find("", direction)
+			if err := h.Find("", direction); err != nil {
+				ui.TerminalMu.Lock()
+				h.searchNotice = err.Error()
+				h.paintLocked()
+				ui.TerminalMu.Unlock()
+			}
 			return true
 		}
 		return false
@@ -893,7 +900,12 @@ func (h *ChatHistory) filterSearchInput(key []byte) bool {
 		h.paintLocked()
 		ui.TerminalMu.Unlock()
 		if query != "" {
-			_ = h.Find(query, 0)
+			if err := h.Find(query, 0); err != nil {
+				ui.TerminalMu.Lock()
+				h.searchNotice = err.Error()
+				h.paintLocked()
+				ui.TerminalMu.Unlock()
+			}
 		} else {
 			ui.TerminalMu.Lock()
 			h.searchQuery, h.searchNotice = "", ""

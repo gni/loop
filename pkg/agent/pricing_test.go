@@ -456,9 +456,9 @@ func TestResumeReloadPreservesTokensAndCostAcrossCompaction(t *testing.T) {
 	}
 
 	a1 := newConfiguredAgent()
-	body := strings.Repeat("Detailed session history text for compaction test. ", 60)
+	body := strings.Repeat("Detailed session history text for compaction test. ", 100)
 	msgs := []db.Message{{Role: "system", Content: "System prompt."}}
-	for i := range 8 {
+	for i := range 12 {
 		msgs = append(msgs,
 			db.Message{Role: "user", Content: fmt.Sprintf("Turn %d: %s", i, body)},
 			db.Message{
@@ -525,5 +525,218 @@ func TestResumeReloadPreservesTokensAndCostAcrossCompaction(t *testing.T) {
 	}
 	if gotPrompt != wantPrompt || gotEst != wantEst {
 		t.Fatalf("resumed active prompt = (%d, est=%v), want (%d, est=%v)", gotPrompt, gotEst, wantPrompt, wantEst)
+	}
+}
+
+func TestSummarizeSessionUsageIncludesSystemToolsAndRetainsThemAfterCompaction(t *testing.T) {
+	a := testAgent(t)
+	a.Config.ActiveProvider = "default"
+	a.Config.Model = "dev"
+	a.Config.Providers["default"] = config.ProviderConfig{Name: "default", Endpoint: "https://api.example.com/v1", Model: "dev"}
+	cr := 0.10
+	_ = a.Config.SetModelPricing("default:dev", model.Pricing{Input: 2.0, Output: 10.0, CacheRead: &cr})
+
+	toolTokens := a.estimateActiveToolSchemaTokens(nil)
+	if toolTokens <= 0 {
+		t.Fatalf("expected positive active tool schema tokens, got %d", toolTokens)
+	}
+
+	sysMsg := db.Message{Role: "system", Content: strings.Repeat("System prompt rule. ", 200)}
+	userMsg := db.Message{Role: "user", Content: "Explain the architecture."}
+	slashMsg := db.Message{Role: "user", Content: "[user manually executed slash command: /tokens]"}
+	asstMsg := db.Message{Role: "assistant", Content: "Here is the architecture."}
+
+	sysTokens := estimateDisplayMessageTokensFor(sysMsg, false)
+	userTokens := estimateDisplayMessageTokensFor(userMsg, false)
+
+	// Estimated prompt must equal system + active tool schemas + user (excluding manual slash logs).
+	msgs := []db.Message{sysMsg, slashMsg, userMsg, asstMsg}
+	summary := a.SummarizeSessionUsage(msgs)
+	wantInput := sysTokens + toolTokens + userTokens
+	if summary.Input != wantInput {
+		t.Fatalf("estimated input = %d, want %d (sys=%d tools=%d user=%d)", summary.Input, wantInput, sysTokens, toolTokens, userTokens)
+	}
+
+	// After compaction, a post-compaction estimated turn must retain BOTH system prompt
+	// and active tool schemas, and must NOT inherit pre-compaction PromptTokens or cache hits
+	// from retained tail assistant turns inside CompactionTailMessages.
+	summaryMsg := db.Message{
+		Role:                   "user",
+		ContextKind:            "summary",
+		Content:                "[System: Below is a summary of earlier conversation history:\nDone.]",
+		CompactionTailMessages: 2,
+	}
+	keptUser := db.Message{Role: "user", Content: "Earlier question."}
+	keptAsst := db.Message{
+		Role:             "assistant",
+		Provider:         "default",
+		Model:            "dev",
+		Content:          "Earlier answer.",
+		PromptTokens:     150_000,
+		CompletionTokens: 500,
+		CacheReadTokens:  140_000,
+	}
+	postUser := db.Message{Role: "user", Content: "Follow-up after compaction."}
+	postAsst := db.Message{Role: "assistant", Provider: "default", Model: "dev", Content: "Post-compaction reply."}
+
+	compacted := []db.Message{sysMsg, summaryMsg, keptUser, keptAsst, postUser}
+	if cacheHit := a.estimateLivePromptCacheRead(compacted, nil, 8_000, "default", "dev"); cacheHit != 0 {
+		t.Fatalf("first turn after compaction must not assume cache hit from pre-compaction tail, got %d", cacheHit)
+	}
+
+	compacted = append(compacted, postAsst)
+	postSummary := a.SummarizeSessionUsage(compacted)
+	wantPostAsstIn := sysTokens + toolTokens +
+		estimateDisplayMessageTokensFor(summaryMsg, false) +
+		estimateDisplayMessageTokensFor(keptUser, false) +
+		estimateDisplayMessageTokensFor(keptAsst, false) +
+		estimateDisplayMessageTokensFor(postUser, false)
+	wantTotalIn := 150_000 + wantPostAsstIn
+	if postSummary.Input != wantTotalIn {
+		t.Fatalf("post-compaction total input = %d, want %d (kept=150000 + postAsst=%d)", postSummary.Input, wantTotalIn, wantPostAsstIn)
+	}
+	// keptAsst retains its pre-compaction recorded CacheReadTokens (140000);
+	// the estimated post-compaction turn must add 0 cache reads across the boundary.
+	if postSummary.CacheRead != 140_000 {
+		t.Fatalf("post-compaction total cache read = %d, want 140000 (0 from post-compaction turn)", postSummary.CacheRead)
+	}
+}
+
+func TestSummarizeSessionUsagePartialUsageAndHiddenReasoningOutput(t *testing.T) {
+	a := testAgent(t)
+	a.Config.ActiveProvider = "default"
+	a.Config.Model = "dev"
+	_ = a.Config.SetModelPricing("default:dev", model.Pricing{Input: 2.0, Output: 10.0})
+
+	msgs := []db.Message{
+		{Role: "system", Content: "System."},
+		{Role: "user", Content: "Step 1"},
+		// Server returned only prompt_tokens, omitted completion_tokens.
+		{Role: "assistant", Provider: "default", Model: "dev", Content: strings.Repeat("reply ", 50), PromptTokens: 12_000},
+		{Role: "user", Content: "Step 2"},
+		// Server returned only completion_tokens, omitted prompt_tokens.
+		{Role: "assistant", Provider: "default", Model: "dev", Content: "ok", CompletionTokens: 321},
+		{Role: "user", Content: "Step 3"},
+		// Hidden-reasoning turn with empty visible text/reasoning but exact server usage.
+		{Role: "assistant", Provider: "default", Model: "dev", PromptTokens: 15_000, CompletionTokens: 450},
+	}
+
+	summary := a.SummarizeSessionUsage(msgs)
+	if !summary.Estimated {
+		t.Fatal("expected summary.Estimated=true when turns omit half of usage")
+	}
+	wantStep1Out := DisplayTokensFromChars(messageContentChars(msgs[2], true))
+	wantOut := wantStep1Out + 321 + 450
+	if summary.Output != wantOut {
+		t.Fatalf("summary.Output = %d, want %d", summary.Output, wantOut)
+	}
+	if gotOut := a.GetSessionTotalCompletionTokens(msgs); gotOut != wantOut {
+		t.Fatalf("GetSessionTotalCompletionTokens = %d, want %d", gotOut, wantOut)
+	}
+	// Step 2's estimated prompt anchors to Step 1's measured 12_000 + delta (> 12_000).
+	if summary.Input <= 12_000+12_000+15_000 {
+		t.Fatalf("expected Step 2 input to anchor to Step 1 measured prompt (12000+delta), got total input=%d", summary.Input)
+	}
+}
+
+func TestStreamChatCompletionsAnthropicAndResponsesUsageSchemas(t *testing.T) {
+	cases := []struct {
+		name           string
+		usageJSON      string
+		wantPrompt     int
+		wantCompletion int
+		wantCacheRead  int
+		wantCacheWrite int
+	}{
+		{
+			name:           "anthropic_exclusive_input_tokens_proxy",
+			usageJSON:      `{"input_tokens":500,"output_tokens":300,"cache_read_input_tokens":120000,"cache_creation_input_tokens":2000}`,
+			wantPrompt:     122500,
+			wantCompletion: 300,
+			wantCacheRead:  120000,
+			wantCacheWrite: 2000,
+		},
+		{
+			name:           "responses_input_tokens_details_proxy",
+			usageJSON:      `{"input_tokens":80000,"output_tokens":400,"input_tokens_details":{"cached_tokens":65000}}`,
+			wantPrompt:     80000,
+			wantCompletion: 400,
+			wantCacheRead:  65000,
+			wantCacheWrite: 0,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", "text/event-stream")
+				fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"done\"},\"finish_reason\":\"stop\"}]}\n\n")
+				fmt.Fprintf(w, "data: {\"choices\":[],\"usage\":%s}\n\n", tc.usageJSON)
+				fmt.Fprint(w, "data: [DONE]\n\n")
+			}))
+			defer srv.Close()
+
+			cfg := config.DefaultConfig()
+			cfg.Endpoint = srv.URL + "/v1"
+			cfg.ActiveProvider = "default"
+			cfg.Model = "dev"
+			prov := &OpenAICompatibleProvider{Config: cfg, HTTPClient: srv.Client()}
+
+			chunks := make(chan StreamChunk, 16)
+			msg, err := prov.StreamChatCompletions(context.Background(), []db.Message{{Role: "user", Content: "hi"}}, nil, chunks)
+			if err != nil {
+				t.Fatalf("StreamChatCompletions: %v", err)
+			}
+			if msg.PromptTokens != tc.wantPrompt || msg.CompletionTokens != tc.wantCompletion ||
+				msg.CacheReadTokens != tc.wantCacheRead || msg.CacheWriteTokens != tc.wantCacheWrite {
+				t.Fatalf("got (in=%d out=%d cr=%d cw=%d), want (in=%d out=%d cr=%d cw=%d)",
+					msg.PromptTokens, msg.CompletionTokens, msg.CacheReadTokens, msg.CacheWriteTokens,
+					tc.wantPrompt, tc.wantCompletion, tc.wantCacheRead, tc.wantCacheWrite)
+			}
+		})
+	}
+}
+
+func TestSubagentOmittedUsageBackfilledIntoSessionTotals(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		// Omit usage completely to test transcript-based subagent backfill.
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Subagent audit complete with findings.\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	a := testAgent(t)
+	a.Config.Endpoint = srv.URL + "/v1"
+	a.Config.ActiveProvider = "default"
+	a.Config.Model = "dev"
+	a.Config.Providers["default"] = config.ProviderConfig{Name: "default", Endpoint: a.Config.Endpoint, Model: "dev"}
+	_ = a.Config.SetModelPricing("default:dev", model.Pricing{Input: 2.0, Output: 10.0})
+	a.LLMProvider = &OpenAICompatibleProvider{Config: a.Config, HTTPClient: srv.Client()}
+
+	rec, err := a.RunSubagent(context.Background(), SubagentRequest{
+		Name:   "auditor",
+		Prompt: "Inspect token handling.",
+	})
+	if err != nil {
+		t.Fatalf("RunSubagent: %v", err)
+	}
+	if rec.PromptTokens <= 0 || rec.CompletionTokens <= 0 || !rec.Estimated {
+		t.Fatalf("expected backfilled estimated subagent tokens, got in=%d out=%d est=%v", rec.PromptTokens, rec.CompletionTokens, rec.Estimated)
+	}
+	summary := a.SummarizeSessionUsage(nil)
+	if summary.Input != rec.PromptTokens || summary.Output != rec.CompletionTokens || !summary.Estimated || !summary.CostKnown || summary.Cost <= 0 {
+		t.Fatalf("SummarizeSessionUsage missed backfilled subagent usage: %+v", summary)
+	}
+	if gotOut := a.GetSessionTotalCompletionTokens(nil); gotOut != rec.CompletionTokens {
+		t.Fatalf("GetSessionTotalCompletionTokens = %d, want subagent output %d", gotOut, rec.CompletionTokens)
 	}
 }

@@ -712,6 +712,7 @@ type SensitiveFileStatus struct {
 	Path   string
 	Exists bool
 	Sealed bool
+	Err    error
 }
 
 var sensitiveFileSpecs = []struct {
@@ -729,10 +730,16 @@ func SensitiveFileStatuses(configDir string) []SensitiveFileStatus {
 	for _, spec := range sensitiveFileSpecs {
 		p := filepath.Join(configDir, spec.name)
 		st := SensitiveFileStatus{Name: spec.name, Path: p}
-		if data, err := storage.ReadFile(p, 16<<20); err == nil {
-			st.Exists = true
-			st.Sealed = IsSealedEnvelope(data)
+		data, err := storage.ReadFile(p, 16<<20)
+		if err != nil {
+			if !errors.Is(err, os.ErrNotExist) {
+				st.Err = err
+			}
+			out = append(out, st)
+			continue
 		}
+		st.Exists = true
+		st.Sealed = IsSealedEnvelope(data)
 		out = append(out, st)
 	}
 	return out

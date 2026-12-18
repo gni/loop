@@ -84,9 +84,16 @@ func (e *TurnEngine) executeToolWithProgress(executor tool.ToolExecutor, tc db.T
 		}); collapsed && tc.Function.Name == "bash" && ok {
 			presenter.RenderShellOutputNotice(w, snapshot.lines, currentTheme)
 		} else if collapsed && a.UI != nil {
-			data, err := io.ReadAll(snapshot.Reader)
+			data, err := io.ReadAll(io.LimitReader(snapshot.Reader, toolProgressCollapsedCap+1))
+			truncated := len(data) > toolProgressCollapsedCap
+			if truncated {
+				data = data[:toolProgressCollapsedCap]
+			}
 			if err != nil {
 				fmt.Fprintf(w, "[Live output replay failed: %v]\n", err)
+			}
+			if truncated {
+				fmt.Fprintln(w, "[Live output replay truncated]")
 			}
 			a.UI.RenderToolOutput(w, string(data), false, true, currentTheme, tc.Function.Name, tc.Function.Arguments, false)
 		} else if presenter, ok := sr.(interface {

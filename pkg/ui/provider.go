@@ -83,16 +83,17 @@ func HandleProviderCommand(
 	}
 
 	switchProvider := func(name string, modelOverride string) {
+		resolvedName := name
 		if !applyMutation(func(next *config.Config) bool {
-			if name == "none" {
+			if resolvedName == "none" {
 				if _, ok := next.Providers["default"]; ok {
-					name = "default"
+					resolvedName = "default"
 				} else {
-					name = ""
+					resolvedName = ""
 				}
 			}
-			if name != "" {
-				if err := next.ActivateProvider(name); err != nil {
+			if resolvedName != "" {
+				if err := next.ActivateProvider(resolvedName); err != nil {
 					fmt.Fprintf(w, "error: %v\n", err)
 					return false
 				}
@@ -107,11 +108,18 @@ func HandleProviderCommand(
 		}) {
 			return
 		}
-		printProviderSwitchMessage(w, name, a.Config.Endpoint, a.Config.Model)
+		if cur, err := a.Configuration(); err == nil && cur != nil {
+			printProviderSwitchMessage(w, resolvedName, cur.Endpoint, cur.Model)
+		}
 		syncStatus()
 	}
 
 	if len(parts) < 2 {
+		cur, err := a.Configuration()
+		if err != nil {
+			fmt.Fprintf(w, "error: %v\n", err)
+			return
+		}
 		var inputReader io.Reader
 		if kiReader != nil {
 			inputReader = kiReader
@@ -120,7 +128,7 @@ func HandleProviderCommand(
 		defer cleanup()
 
 		ShutdownStatusBar(os.Stderr)
-		newConfig, errInteractive := RunInteractiveProviderConfig(a.Config, theme, input, output, a.ConfigPath)
+		newConfig, errInteractive := RunInteractiveProviderConfig(cur, theme, input, output, a.ConfigPath)
 		InitStatusBar(os.Stderr)
 		updated := false
 		if errInteractive == nil && newConfig != nil {
@@ -132,7 +140,7 @@ func HandleProviderCommand(
 			}
 		} else if errInteractive != nil {
 			if errors.Is(errInteractive, interactive.ErrSelectionCancelled) {
-				fmt.Fprintln(w, "provider configuration cancelled (changes were not saved; press Esc or Ctrl+S to save).")
+				ShowTransientHint(w, a, kiReader, theme, "Provider changes discarded (Esc saves)")
 			} else {
 				fmt.Fprintf(w, "error: provider configuration failed: %v\n", errInteractive)
 			}
@@ -148,7 +156,12 @@ func HandleProviderCommand(
 	sub := parts[1]
 	switch sub {
 	case "list":
-		listProviders(w, a.Config, theme)
+		cur, err := a.Configuration()
+		if err != nil {
+			fmt.Fprintf(w, "error: %v\n", err)
+			return
+		}
+		listProviders(w, cur, theme)
 	case "add":
 		if len(parts) < 4 {
 			fmt.Fprintln(w, "usage: /provider add <name> <endpoint> [api_key] [model]")
@@ -193,8 +206,12 @@ func HandleProviderCommand(
 			next.UpdateActiveProvider()
 			return true
 		}) {
-			if a.Config.ActiveProvider != "" {
-				fmt.Fprintf(w, "Updated model for provider '%s' to '%s'.\n", a.Config.ActiveProvider, model)
+			activeProvider := ""
+			if cur, err := a.Configuration(); err == nil && cur != nil {
+				activeProvider = cur.ActiveProvider
+			}
+			if activeProvider != "" {
+				fmt.Fprintf(w, "Updated model for provider '%s' to '%s'.\n", activeProvider, model)
 			} else {
 				fmt.Fprintf(w, "Updated model to '%s'.\n", model)
 			}
@@ -215,8 +232,12 @@ func HandleProviderCommand(
 			next.UpdateActiveProvider()
 			return true
 		}) {
-			if a.Config.ActiveProvider != "" {
-				fmt.Fprintf(w, "Updated timeout for provider '%s' to %ds.\n", a.Config.ActiveProvider, sec)
+			activeProvider := ""
+			if cur, err := a.Configuration(); err == nil && cur != nil {
+				activeProvider = cur.ActiveProvider
+			}
+			if activeProvider != "" {
+				fmt.Fprintf(w, "Updated timeout for provider '%s' to %ds.\n", activeProvider, sec)
 			} else {
 				fmt.Fprintf(w, "Updated default timeout to %ds.\n", sec)
 			}
@@ -248,13 +269,16 @@ func HandleProviderCommand(
 			syncStatus()
 		}
 	default:
-		if _, ok := a.Config.Providers[sub]; ok || sub == "default" || sub == "none" {
-			var modelOverride string
-			if len(parts) > 2 {
-				modelOverride = strings.Join(parts[2:], " ")
+		cur, err := a.Configuration()
+		if err == nil && cur != nil {
+			if _, ok := cur.Providers[sub]; ok || sub == "default" || sub == "none" {
+				var modelOverride string
+				if len(parts) > 2 {
+					modelOverride = strings.Join(parts[2:], " ")
+				}
+				switchProvider(sub, modelOverride)
+				return
 			}
-			switchProvider(sub, modelOverride)
-			return
 		}
 		fmt.Fprintf(w, "unknown subcommand or provider '%s'.\n", sub)
 		printProviderHelp(w, theme)
