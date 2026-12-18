@@ -35,7 +35,7 @@ var builtins = []Item{
 	{Name: "/skills", Args: "[list|load [name]|reload]", Description: "filter and pick a skill, list, or reload", HasSubs: true, aliases: []string{"/skill"}},
 	{Name: "/provider", Description: "manage AI endpoints, keys, and models", HasSubs: true, aliases: []string{"/providers", "/p"}},
 	{Name: "/model", Args: "[name|find|list|price]", Description: "view, discover, switch model, or configure per-model pricing", HasSubs: true},
-	{Name: "/price", Description: "configure USD per 1M token prices by model for cost tracking", HasSubs: true, aliases: []string{"/pricing"}},
+	{Name: "/price", Description: "configure per-model token prices and currency for cost tracking", HasSubs: true, aliases: []string{"/pricing"}},
 	{Name: "/session", Args: "[list|new|load|tree|branch|rename|clear]", Description: "manage persistent conversation sessions", HasSubs: true, aliases: []string{"/sessions"}},
 	{Name: "/resume", Args: "[id]", Description: "filter and resume a previous conversation"},
 	{Name: "/new", Description: "start a new conversation session"},
@@ -167,6 +167,7 @@ func builtinSubcommands(cmd string) []Item {
 	case "/price":
 		return []Item{
 			{Name: "/price", Description: "open interactive model pricing configurator"},
+			{Name: "/price currency", Args: "<$|€|£|¥|code>", Description: "set display currency ($, €, £, ¥, or custom code)", HasSubs: true},
 			{Name: "/price list", Description: "show all configured model prices"},
 			{Name: "/price remove", Args: "[model]", Description: "pick or remove a saved model price", HasSubs: true},
 		}

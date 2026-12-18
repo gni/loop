@@ -54,6 +54,7 @@ func DefaultConfig() *Config {
 			HistoryPageSize:    500,
 			ShowTokens:         true,
 			ShowCost:           true,
+			Currency:           "$",
 			ShowWorkspace:      true,
 			ShowSession:        true,
 			ShowReasoningBadge: true,
@@ -176,6 +177,7 @@ func (cfg *Config) applyDefaults() {
 	if cfg.SyntaxTheme == "" {
 		cfg.SyntaxTheme = "auto"
 	}
+	cfg.Currency = NormalizeCurrency(cfg.Currency)
 	if cfg.MaxCompletionTokens == 0 {
 		cfg.MaxCompletionTokens = defaultMaxCompletionTokens
 	}

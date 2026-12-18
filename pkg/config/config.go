@@ -56,6 +56,7 @@ type UIConfig struct {
 	HistoryPageSize    int    `json:"history_page_size,omitempty"`
 	ShowTokens         bool   `json:"show_tokens"`
 	ShowCost           bool   `json:"show_cost"`
+	Currency           string `json:"currency,omitempty"`
 	ShowWorkspace      bool   `json:"show_workspace"`
 	ShowSession        bool   `json:"show_session"`
 	ShowMicroseconds   bool   `json:"show_microseconds"`

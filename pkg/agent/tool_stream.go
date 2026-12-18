@@ -165,7 +165,7 @@ func (s *toolStreamSequencer) progress(index int, state *toolStreamState) {
 		return
 	}
 	preview := ""
-	if state.name != "edit" {
+	if tool.NormalizeName(state.name) != "edit" {
 		preview = state.draft.livePreview()
 	}
 	name := state.name
@@ -251,7 +251,7 @@ func (s *toolStreamSequencer) feedIndexed(chunk StreamChunk) {
 	if chunk.Type == "tool_name" {
 		state.name = chunk.Content
 		state.draft.toolName = chunk.Content
-		state.draft.edit = chunk.Content == "edit"
+		state.draft.edit = tool.NormalizeName(chunk.Content) == "edit"
 	} else if chunk.Type == "tool_call" {
 		state.appendArguments(chunk.Content)
 	}
@@ -347,7 +347,8 @@ func (s *toolStreamSequencer) presentLiveCall(index int, state *toolStreamState)
 	if path == "" && tool.NormalizeName(state.name) == "todo" {
 		path = state.draft.todoTargetLabel()
 	}
-	if (state.name == "write" || state.name == "edit") && state.draft.readingPath {
+	normName := tool.NormalizeName(state.name)
+	if (normName == "write" || normName == "edit") && state.draft.readingPath {
 		// Wait for the complete filename instead of rewriting a split path.
 		path = ""
 	}
@@ -355,7 +356,7 @@ func (s *toolStreamSequencer) presentLiveCall(index int, state *toolStreamState)
 	// see immediate progress in both collapsed and uncollapsed modes, then
 	// replace that progress row with the full diff once complete.
 	s.onLiveContent(index, state.name, path, delta)
-	if state.name == "edit" && s.editDiffPreview != nil && state.complete && !state.editDiffShown {
+	if normName == "edit" && s.editDiffPreview != nil && state.complete && !state.editDiffShown {
 		if diff := s.editDiffPreview(state.name, state.arguments.String()); diff != "" {
 			state.editDiffShown = true
 			if presenter, ok := s.renderer.(EditPreviewPresenter); ok {

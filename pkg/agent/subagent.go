@@ -19,7 +19,6 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/message"
-	"loop/pkg/domain/model"
 	transporthttp "loop/pkg/transport/http"
 	"loop/pkg/ui/style"
 )
@@ -993,110 +992,4 @@ func (a *Agent) subagentPromptSummary() string {
 		}
 	}
 	return b.String()
-}
-
-// PricingForModel returns the configured USD-per-1M pricing for a model ID.
-func (a *Agent) PricingForModel(providerName, modelID string) *model.Pricing {
-	if a == nil {
-		return nil
-	}
-	a.LLMProviderMu.RLock()
-	cfg := a.Config
-	a.LLMProviderMu.RUnlock()
-	if cfg == nil {
-		return nil
-	}
-	return cfg.PricingForModel(providerName, modelID)
-}
-
-// CalculateSessionCost sums total USD cost across main conversation messages
-// and subagent runs, using persisted message costs when present and falling
-// back to live configured model prices so retroactive price edits apply immediately.
-func (a *Agent) CalculateSessionCost(messages []db.Message) (cost float64, known bool) {
-	if a == nil {
-		return 0, false
-	}
-	a.LLMProviderMu.RLock()
-	cfg := a.Config
-	a.LLMProviderMu.RUnlock()
-	defaultModel := ""
-	defaultProvider := ""
-	if cfg != nil {
-		defaultModel = cfg.Model
-		defaultProvider = cfg.ActiveProvider
-	}
-	lookup := func(prov, mod string) *model.Pricing {
-		if cfg == nil {
-			return nil
-		}
-		if mod == "" {
-			mod = defaultModel
-		}
-		if prov == "" {
-			prov = defaultProvider
-		}
-		return cfg.PricingForModel(prov, mod)
-	}
-
-	if lookup(defaultProvider, defaultModel) != nil {
-		known = true
-	}
-
-	runningContextEst := 0
-	for _, m := range messages {
-		msgEst := EstimateMessageTokens(m)
-		if m.Usage != nil && m.Usage.Cost != nil && (m.Usage.Input+m.Usage.Output+m.Usage.CacheRead+m.Usage.CacheWrite > 0 || *m.Usage.Cost > 0) {
-			cost += *m.Usage.Cost
-			known = true
-			runningContextEst += msgEst
-			continue
-		}
-		if m.Cost != nil && (m.PromptTokens+m.CompletionTokens+m.CacheReadTokens+m.CacheWriteTokens > 0 || *m.Cost > 0) {
-			cost += *m.Cost
-			known = true
-			runningContextEst += msgEst
-			continue
-		}
-		inTok, outTok, crTok, cwTok := m.PromptTokens, m.CompletionTokens, m.CacheReadTokens, m.CacheWriteTokens
-		if m.Usage != nil {
-			inTok, outTok, crTok, cwTok = m.Usage.Input, m.Usage.Output, m.Usage.CacheRead, m.Usage.CacheWrite
-		}
-		if inTok+outTok+crTok+cwTok == 0 {
-			if m.Role == "assistant" {
-				inTok = runningContextEst
-				outTok = msgEst
-			} else {
-				runningContextEst += msgEst
-				continue
-			}
-		}
-		modelID := m.Model
-		if modelID == "" && m.Role == "assistant" {
-			modelID = m.Name
-		}
-		if p := lookup(m.Provider, modelID); p != nil {
-			if c := p.Cost(inTok, outTok, crTok, cwTok); c != nil {
-				cost += *c
-				known = true
-			}
-		}
-		runningContextEst += msgEst
-	}
-
-	for _, r := range a.SubagentRuns() {
-		if r.Cost > 0 {
-			cost += r.Cost
-			known = true
-			continue
-		}
-		if r.PromptTokens+r.CompletionTokens > 0 {
-			if p := lookup(r.Provider, r.Model); p != nil {
-				if c := p.Cost(r.PromptTokens, r.CompletionTokens, r.CacheReadTokens, r.CacheWriteTokens); c != nil {
-					cost += *c
-					known = true
-				}
-			}
-		}
-	}
-	return cost, known
 }

@@ -453,7 +453,7 @@ func handleAgentCommand(
 			fmt.Fprintf(w, "subagent run %q not found.\n", target)
 			return
 		}
-		fmt.Fprintln(w, agent.FormatSubagentTranscript(rec))
+		fmt.Fprintln(w, agent.FormatSubagentTranscriptIn(rec, a.LiveSettings().Currency))
 
 	default:
 		fmt.Fprintln(w, "usage: /agent [list | mode <sequential|parallel> | add <name> <kind> <prompt> | endpoint <profile> <url|provider|clear> [model] [api_key] | remove <name> | runs | inspect <id>]")

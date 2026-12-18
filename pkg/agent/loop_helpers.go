@@ -222,8 +222,9 @@ func (a *Agent) consumeTurnChunks(
 
 // refreshStreamPresentation runs only on the foreground presentation goroutine.
 // Semantic replays preserve incomplete lines; legacy renderers wait for a safe
-// boundary before their terminal-byte snapshot is used.
-func (a *Agent) refreshStreamPresentation(sr StreamRenderer) {
+// boundary before their terminal-byte snapshot is used. Returns true when an
+// active-turn repaint occurred.
+func (a *Agent) refreshStreamPresentation(sr StreamRenderer) bool {
 	syncLive := func() {
 		live := a.LiveSettings()
 		if view, ok := sr.(LiveCollapsePresenter); ok {
@@ -235,7 +236,7 @@ func (a *Agent) refreshStreamPresentation(sr StreamRenderer) {
 	}
 	syncLive()
 	if view, ok := sr.(ReplaySafety); ok && !view.SafeToReplay() {
-		return
+		return false
 	}
 	if a.OnStreamProgress != nil && a.OnStreamProgress() {
 		// OnStreamProgress may apply queued Ctrl+O / navbar collapse or theme
@@ -246,7 +247,9 @@ func (a *Agent) refreshStreamPresentation(sr StreamRenderer) {
 		if view, ok := sr.(TrackedRowInvalidator); ok {
 			view.InvalidateTrackedRows()
 		}
+		return true
 	}
+	return false
 }
 
 func (a *Agent) runTurnToolCalls(ctx context.Context, engine *TurnEngine, batch *ToolBatch, toolStream *toolStreamSequencer, assistantMsg *db.Message, sequentialDisplay bool, sink HistorySink, sr StreamRenderer, loader *turnLoader, ncw *NewlineCounterWriter, theme style.UITheme, sessionID string, iter int) (halted, aborted bool) {

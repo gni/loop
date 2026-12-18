@@ -126,17 +126,21 @@ func copyProviderCapabilities(destination, source *OpenAICompatibleProvider) {
 	supported, checked, probedCaps := source.ThinkingSupported, source.ThinkingSupportChecked, source.ProbedCapabilities
 	preserveReasoning := source.PreserveReasoningSupported
 	visionKnown, visionSupported := source.ProbedVisionKnown, source.ProbedVisionSupported
+	streamOptsDisabled := source.streamOptionsDisabled
 	var probedEfforts map[string]bool
 	if len(source.ProbedEfforts) > 0 {
 		probedEfforts = maps.Clone(source.ProbedEfforts)
 	}
 	source.thinkingMu.Unlock()
-	if checked {
+	if checked || streamOptsDisabled {
 		destination.thinkingMu.Lock()
-		destination.ThinkingSupported, destination.ThinkingSupportChecked, destination.ProbedCapabilities = supported, checked, probedCaps
-		destination.PreserveReasoningSupported = preserveReasoning
-		destination.ProbedVisionKnown, destination.ProbedVisionSupported = visionKnown, visionSupported
-		destination.ProbedEfforts = probedEfforts
+		if checked {
+			destination.ThinkingSupported, destination.ThinkingSupportChecked, destination.ProbedCapabilities = supported, checked, probedCaps
+			destination.PreserveReasoningSupported = preserveReasoning
+			destination.ProbedVisionKnown, destination.ProbedVisionSupported = visionKnown, visionSupported
+			destination.ProbedEfforts = probedEfforts
+		}
+		destination.streamOptionsDisabled = streamOptsDisabled
 		destination.thinkingMu.Unlock()
 	}
 	source.ContextLimitMu.RLock()

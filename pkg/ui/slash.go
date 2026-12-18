@@ -123,11 +123,16 @@ func slashOptions(a *agent.Agent, cmd, rest string) []slash.Item {
 		if a == nil {
 			return nil
 		}
-		if nested && (sub == "remove" || sub == "delete" || sub == "rm" || sub == "clear") {
+		if nested && sub == "currency" {
+			for _, sym := range config.CurrencyPresets() {
+				add(sym, "currency symbol")
+			}
+			add("CHF", "custom currency code example")
+		} else if nested && (sub == "remove" || sub == "delete" || sub == "rm" || sub == "clear") {
 			a.LLMProviderMu.RLock()
 			if a.Config != nil {
 				for _, id := range slices.Sorted(maps.Keys(a.Config.ModelPricing)) {
-					add(id, config.FormatPricingSummary(a.Config.ModelPricing[id]))
+					add(id, config.FormatPricingSummaryIn(a.Config.Currency, a.Config.ModelPricing[id]))
 				}
 			}
 			a.LLMProviderMu.RUnlock()

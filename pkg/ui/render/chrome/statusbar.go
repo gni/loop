@@ -5,6 +5,7 @@ import (
 	"math"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"loop/pkg/ui/style"
 )
@@ -32,6 +33,7 @@ type StatusBarState struct {
 	GitBranch               string
 	SessionCost             float64
 	HasSessionCost          bool
+	Currency                string
 }
 
 // formatCompactTokens formats a token count concisely without dead whitespace padding
@@ -103,17 +105,25 @@ func formatCompactTps(tps float64) string {
 	return fmt.Sprintf("%.1f", tps)
 }
 
-func formatCompactCost(cost float64) string {
+func formatCompactCost(currency string, cost float64) string {
 	if cost < 0 {
 		cost = 0
 	}
+	sym := strings.TrimSpace(currency)
+	if sym == "" {
+		sym = "$"
+	}
+	sep := ""
+	if utf8.RuneCountInString(sym) > 1 {
+		sep = " "
+	}
 	switch {
 	case cost >= 10:
-		return fmt.Sprintf("$%.2f", cost)
+		return fmt.Sprintf("%s%s%.2f", sym, sep, cost)
 	case cost >= 0.01:
-		return fmt.Sprintf("$%.3f", cost)
+		return fmt.Sprintf("%s%s%.3f", sym, sep, cost)
 	default:
-		return fmt.Sprintf("$%.4f", cost)
+		return fmt.Sprintf("%s%s%.4f", sym, sep, cost)
 	}
 }
 
@@ -175,7 +185,7 @@ func formatStatusBarLeftForBudget(state StatusBarState, theme style.UITheme, _ i
 	hasCost := state.HasSessionCost
 	costSeg := ""
 	if hasCost {
-		costSeg = div + style.NewStyle().Foreground(theme.Primary).Render(formatCompactCost(state.SessionCost))
+		costSeg = div + style.NewStyle().Foreground(theme.Primary).Render(formatCompactCost(state.Currency, state.SessionCost))
 	}
 
 	var candidates []string

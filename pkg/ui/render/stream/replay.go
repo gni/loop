@@ -54,6 +54,7 @@ type liveReplayCall struct {
 // writes come from semantic renderer state, never from ANSI output bytes.
 func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme style.UITheme) {
 	sr.mu.Lock()
+	sr.replayedSinceInvalidate = true
 	events := append([]liveReplayEvent(nil), sr.liveReplayEvents...)
 	calls := make(map[int]liveReplayCall, len(sr.liveCallViews))
 	for i, v := range sr.liveCallViews {

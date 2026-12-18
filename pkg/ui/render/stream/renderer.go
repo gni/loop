@@ -61,10 +61,11 @@ type StreamRenderer struct {
 	interactiveQuestions bool
 	// Recorded model-visible fragments for active-turn redraws. A full
 	// history replay uses these instead of the terminal write byte stream.
-	liveReplayEvents       []liveReplayEvent
-	liveReplayText         strings.Builder
-	liveReplayTextFlushed  bool
-	trackedRowsInvalidated bool
+	liveReplayEvents        []liveReplayEvent
+	liveReplayText          strings.Builder
+	liveReplayTextFlushed   bool
+	trackedRowsInvalidated  bool
+	replayedSinceInvalidate bool
 }
 
 func NewStreamRenderer(w io.Writer, theme style.UITheme, showThinking bool, streamWrites bool, options StreamOptions) *StreamRenderer {
@@ -138,6 +139,8 @@ func (sr *StreamRenderer) InvalidateTrackedRows() {
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
 	sr.trackedRowsInvalidated = true
+	replayed := sr.replayedSinceInvalidate
+	sr.replayedSinceInvalidate = false
 	sr.reasoningSummaryLine = -1
 	if sr.inThinking {
 		sr.reasoningCollapsed = sr.liveCollapse && sr.reasoningHasText
@@ -179,6 +182,26 @@ func (sr *StreamRenderer) InvalidateTrackedRows() {
 	}
 	_, compactResultPending := sr.writeResultLines[compactIndex]
 	clear(sr.writeResultLines)
+	if !replayed {
+		// An external history repaint replaced the active turn without calling
+		// ReplayActiveTurn (for example after stream replay closed). Unrecorded
+		// live previews are no longer on screen, so finalization must render
+		// full tool output instead of assuming a diff or compact row survived.
+		for _, view := range sr.liveCallViews {
+			view.titleLine = -1
+			if !view.resultRecorded {
+				view.diffRendered = false
+				view.compactLine = -1
+				view.bytes = 0
+			}
+		}
+		if sr.parser != nil {
+			for i := range sr.parser.ToolTitleLineNumbers {
+				sr.parser.ToolTitleLineNumbers[i] = -1
+			}
+		}
+		return
+	}
 	for _, view := range sr.liveCallViews {
 		view.titleLine = -1
 		view.diffRendered = !sr.liveCollapse && view.name == "edit" && view.editDiff != "" && !view.resultRecorded

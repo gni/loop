@@ -5,9 +5,59 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"loop/pkg/domain/model"
 )
+
+// CurrencyPresets returns the built-in cycleable currency symbols.
+func CurrencyPresets() []string {
+	return []string{"$", "€", "£", "¥"}
+}
+
+// NormalizeCurrency maps common currency names/codes to symbols and preserves
+// any custom short currency symbol or code (default "$").
+func NormalizeCurrency(raw string) string {
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return "$"
+	}
+	switch strings.ToLower(trimmed) {
+	case "$", "usd", "us$", "dollar", "dollars":
+		return "$"
+	case "€", "eur", "euro", "euros":
+		return "€"
+	case "£", "gbp", "pound", "pounds":
+		return "£"
+	case "¥", "jpy", "cny", "yen", "yuan":
+		return "¥"
+	}
+	runes := []rune(trimmed)
+	if len(runes) > 6 {
+		trimmed = string(runes[:6])
+	}
+	return trimmed
+}
+
+// FormatMoney formats an amount with the user's configured currency symbol or code.
+func FormatMoney(currency string, amount float64, decimals int) string {
+	sym := NormalizeCurrency(currency)
+	num := strconv.FormatFloat(amount, 'f', decimals, 64)
+	if utf8.RuneCountInString(sym) == 1 {
+		return sym + num
+	}
+	return sym + " " + num
+}
+
+// FormatPriceRateUnit formats a rate with currency symbol (e.g. "$2.50", "€2.50", "CHF 2.50").
+func FormatPriceRateUnit(currency string, v float64) string {
+	sym := NormalizeCurrency(currency)
+	rate := formatPriceRate(v)
+	if utf8.RuneCountInString(sym) == 1 {
+		return sym + rate
+	}
+	return sym + " " + rate
+}
 
 func ClonePricing(p *model.Pricing) *model.Pricing {
 	if p == nil {
@@ -62,15 +112,16 @@ func ValidatePricing(label string, p model.Pricing) error {
 	return nil
 }
 
-// ParsePriceValue parses a USD-per-1M-tokens price string such as "2.5" or "$10.00".
+// ParsePriceValue parses a per-1M-tokens price string such as "2.5", "$10.00", "€2.50", or "2.5€".
 func ParsePriceValue(raw string) (float64, error) {
-	cleaned := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "$"))
+	cleaned := strings.TrimSpace(raw)
+	cleaned = strings.Trim(cleaned, "$€£¥ \t")
 	if cleaned == "" {
 		return 0, fmt.Errorf("price cannot be empty")
 	}
 	v, err := strconv.ParseFloat(cleaned, 64)
 	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
-		return 0, fmt.Errorf("price %q must be a non-negative number (USD per 1M tokens)", raw)
+		return 0, fmt.Errorf("price %q must be a non-negative number (per 1M tokens)", raw)
 	}
 	return v, nil
 }
@@ -90,13 +141,17 @@ func ModelPricingKey(providerName, modelID string) string {
 }
 
 func FormatPricingSummary(p model.Pricing) string {
+	return FormatPricingSummaryIn("$", p)
+}
+
+func FormatPricingSummaryIn(currency string, p model.Pricing) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "in:$%s out:$%s", formatPriceRate(p.Input), formatPriceRate(p.Output))
+	fmt.Fprintf(&b, "in:%s out:%s", FormatPriceRateUnit(currency, p.Input), FormatPriceRateUnit(currency, p.Output))
 	if p.CacheRead != nil {
-		fmt.Fprintf(&b, " cache_r:$%s", formatPriceRate(*p.CacheRead))
+		fmt.Fprintf(&b, " cache_r:%s", FormatPriceRateUnit(currency, *p.CacheRead))
 	}
 	if p.CacheWrite != nil {
-		fmt.Fprintf(&b, " cache_w:$%s", formatPriceRate(*p.CacheWrite))
+		fmt.Fprintf(&b, " cache_w:%s", FormatPriceRateUnit(currency, *p.CacheWrite))
 	}
 	b.WriteString(" /1M")
 	return b.String()

@@ -38,15 +38,16 @@ type OpenAICompatibleProvider struct {
 	ContextLimitChecked        bool
 	ContextLimitMu             sync.RWMutex
 
-	thinkingMu        sync.Mutex
-	probeMu           sync.Mutex
-	tokenCounterMu    sync.Mutex
-	tokenCounter      *requestTokenCounter
-	contextBudgetMu   sync.RWMutex
-	contextBudget     *ContextBudget
-	ChunkDropObserver ChunkDropObserver
-	OnWireRequest     func(WireExchange) int
-	OnWireResponse    func(id int, statusCode int, duration time.Duration, err error, errorBody string, msg *db.Message)
+	thinkingMu            sync.Mutex
+	streamOptionsDisabled bool
+	probeMu               sync.Mutex
+	tokenCounterMu        sync.Mutex
+	tokenCounter          *requestTokenCounter
+	contextBudgetMu       sync.RWMutex
+	contextBudget         *ContextBudget
+	ChunkDropObserver     ChunkDropObserver
+	OnWireRequest         func(WireExchange) int
+	OnWireResponse        func(id int, statusCode int, duration time.Duration, err error, errorBody string, msg *db.Message)
 	// PostFinishGrace bounds how long a stream waits for trailing usage chunks
 	// or [DONE] after finish_reason has already arrived. Defaults to 5s.
 	PostFinishGrace time.Duration
@@ -103,7 +104,38 @@ func (p *OpenAICompatibleProvider) ResetThinkingCapabilities() {
 	p.ProbedVisionKnown = false
 	p.ProbedVisionSupported = false
 	p.ProbedEfforts = nil
+	p.streamOptionsDisabled = false
 	p.thinkingMu.Unlock()
+}
+
+func (p *OpenAICompatibleProvider) streamOptionsUnsupported() bool {
+	if p == nil {
+		return false
+	}
+	p.thinkingMu.Lock()
+	defer p.thinkingMu.Unlock()
+	return p.streamOptionsDisabled
+}
+
+func (p *OpenAICompatibleProvider) markStreamOptionsUnsupported() {
+	if p == nil {
+		return
+	}
+	p.thinkingMu.Lock()
+	p.streamOptionsDisabled = true
+	p.thinkingMu.Unlock()
+}
+
+func isStreamOptionsRejectedError(err error) bool {
+	var statusErr *transporthttp.StatusError
+	if !errors.As(err, &statusErr) {
+		return false
+	}
+	if statusErr.Code != http.StatusBadRequest && statusErr.Code != http.StatusUnprocessableEntity {
+		return false
+	}
+	lower := strings.ToLower(statusErr.Body)
+	return strings.Contains(lower, "stream_options") || strings.Contains(lower, "include_usage")
 }
 
 func (p *OpenAICompatibleProvider) ProbedChatCapabilities() config.ChatCapabilities {
@@ -416,6 +448,13 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	}
 
 	resp, wireID, err := p.doStreamPost(ctx, streamCtx, timedOut, "chat-completions", url, jsonData)
+	if err != nil && !p.streamOptionsUnsupported() && isStreamOptionsRejectedError(err) {
+		p.markStreamOptionsUnsupported()
+		if retryData, retryEst, prepErr := p.prepareChatCompletionRequestContext(streamCtx, messages, tools); prepErr == nil {
+			jsonData, estimatedInput = retryData, retryEst
+			resp, wireID, err = p.doStreamPost(ctx, streamCtx, timedOut, "chat-completions", url, jsonData)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -501,16 +540,16 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 		}
 
 		if chunk.Usage != nil {
-			if chunk.Usage.PromptTokens > 0 {
-				promptTokens = chunk.Usage.PromptTokens
+			if in := max(chunk.Usage.PromptTokens, chunk.Usage.InputTokens); in > 0 {
+				promptTokens = in
 			}
-			if chunk.Usage.CompletionTokens > 0 {
-				completionTokens = chunk.Usage.CompletionTokens
+			if out := max(chunk.Usage.CompletionTokens, chunk.Usage.OutputTokens); out > 0 {
+				completionTokens = out
 			}
-			// OpenAI reports cached input in prompt_tokens_details; other
-			// compatible servers may expose top-level cache token fields.
-			cacheReadTokens = max(cacheReadTokens, chunk.Usage.CacheReadTokens, chunk.Usage.PromptTokensDetails.CachedTokens)
-			cacheWriteTokens = max(cacheWriteTokens, chunk.Usage.CacheWriteTokens, chunk.Usage.PromptTokensDetails.CacheWriteTokens)
+			// OpenAI/OpenRouter/xAI/vLLM report cached input in prompt_tokens_details.cached_tokens;
+			// DeepSeek uses prompt_cache_hit_tokens; Anthropic-compat uses cache_read_input_tokens.
+			cacheReadTokens = max(cacheReadTokens, chunk.Usage.CacheReadTokens, chunk.Usage.PromptCacheHitTokens, chunk.Usage.CachedTokens, chunk.Usage.PromptTokensDetails.CachedTokens)
+			cacheWriteTokens = max(cacheWriteTokens, chunk.Usage.CacheWriteTokens, chunk.Usage.PromptTokensDetails.CacheWriteTokens, chunk.Usage.PromptTokensDetails.CacheCreationTokens)
 		}
 		if chunk.Timings != nil {
 			if chunk.Timings.CacheN > 0 {

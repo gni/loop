@@ -202,6 +202,8 @@ func (cfg *Config) SetValue(key, value string) error {
 			return cfg.ActivateProvider(value)
 		case "context_profile":
 			return cfg.ApplyContextProfile(value)
+		case "currency":
+			value = NormalizeCurrency(value)
 		}
 		target.Elem().SetString(value)
 	case reflect.Bool:

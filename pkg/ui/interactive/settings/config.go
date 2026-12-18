@@ -63,7 +63,7 @@ var configCategoryKeys = []struct {
 		keys: []string{
 			"theme", "syntax_theme", "bash_syntax_color", "markdown_render",
 			"collapse_results",
-			"prompt_max_lines", "native_scroll", "show_tokens", "show_cost", "show_workspace",
+			"prompt_max_lines", "native_scroll", "show_tokens", "show_cost", "currency", "show_workspace",
 			"show_session", "show_reasoning_badge", "show_collapse_badge",
 			"show_git_branch", "show_sticky_question", "show_auto_badge",
 			"hover_tooltips", "show_microseconds",

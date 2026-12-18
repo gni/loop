@@ -224,7 +224,7 @@ func (a *Agent) newInspectSubagentTool() tool.ToolExecutor {
 				if !ok {
 					return "", fmt.Errorf("subagent run %q not found", target)
 				}
-				return FormatSubagentTranscript(rec), nil
+				return FormatSubagentTranscriptIn(rec, a.LiveSettings().Currency), nil
 			}
 			return formatSubagentsOverview(a), nil
 		},
@@ -269,6 +269,10 @@ func formatSubagentsOverview(a *Agent) string {
 }
 
 func FormatSubagentTranscript(rec SubagentRunRecord) string {
+	return FormatSubagentTranscriptIn(rec, "")
+}
+
+func FormatSubagentTranscriptIn(rec SubagentRunRecord, currency string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Subagent run %s (%s)\n", rec.ID, rec.Name)
 	fmt.Fprintf(&b, "kind=%s mode=%s status=%s steps=%d tokens=%d/%d duration=%s\n",
@@ -286,7 +290,7 @@ func FormatSubagentTranscript(rec SubagentRunRecord) string {
 		fmt.Fprintf(&b, "model=%s\n", rec.Model)
 	}
 	if rec.Cost > 0 {
-		fmt.Fprintf(&b, "cost=$%.4f\n", rec.Cost)
+		fmt.Fprintf(&b, "cost=%s\n", config.FormatMoney(currency, rec.Cost, 4))
 	}
 	if rec.Error != "" {
 		fmt.Fprintf(&b, "error=%s\n", rec.Error)

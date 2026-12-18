@@ -353,6 +353,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			if cfg := a.configForRun(ctx); cfg != nil {
 				activeProvider = cfg.ActiveProvider
 			}
+			estLiveCacheRead := EstimateLivePromptCacheRead(requestMessages, globalPromptTokensEst, activeProvider, a.LiveSettings().Model)
 
 			updateStreamStatus := func(generating bool, liveTokens int, tps float64) {
 				if a.UI != nil && !isNonInteractive {
@@ -362,7 +363,11 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 						if pricing := a.PricingForModel(activeProvider, live.Model); pricing != nil {
 							liveKnown = true
 							if globalPromptTokensEst > 0 || liveTokens > 0 {
-								if delta := pricing.Cost(globalPromptTokensEst, liveTokens, 0, 0); delta != nil {
+								cacheRead := 0
+								if pricing.CacheRead != nil {
+									cacheRead = estLiveCacheRead
+								}
+								if delta := pricing.Cost(globalPromptTokensEst, liveTokens, cacheRead, 0); delta != nil {
 									liveCost += *delta
 								}
 							}

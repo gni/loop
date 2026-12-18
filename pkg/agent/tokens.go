@@ -276,8 +276,12 @@ func CalculateHistoryTokens(history []db.Message) (int, int) {
 			if prompt == 0 {
 				prompt = TokensFromChars(chars)
 			}
+			comp := m.CompletionTokens
+			if comp == 0 {
+				comp = DisplayTokensFromChars(messageContentChars(m, true))
+			}
 			totalPrompt += prompt
-			totalCompletion += m.CompletionTokens
+			totalCompletion += comp
 		}
 		chars += contentChars
 	}

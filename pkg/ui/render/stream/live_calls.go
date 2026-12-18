@@ -298,11 +298,14 @@ func (sr *StreamRenderer) ShowLiveEditDiff(index int, path, diff string) {
 	if sr.liveCollapse {
 		return
 	}
+	if sr.liveActiveCall != index {
+		return
+	}
 	styledLines := render.FormatEditDiffLines(diff, sr.theme)
 	if len(styledLines) == 0 {
 		return
 	}
-	sr.replaceCompactRowWithLinesLocked(view, styledLines)
+	sr.replaceCompactRowWithLinesLocked(view, styledLines, true)
 	view.diffRendered = true
 	view.bytes = len(diff)
 	view.endsWithNewline = true
@@ -334,31 +337,39 @@ func (sr *StreamRenderer) ReplaceCompactEditOutput(index int, rendered string) b
 		return false
 	}
 	if view.compactLine == -2 {
-		// Non-repaintable writer: emit the finalized diff + summary directly.
+		// Non-repaintable writer: emit the finalized output directly only if
+		// no later call preview sits beneath this call.
+		for idx, other := range sr.liveCallViews {
+			if idx > index && other != nil && other.headerShown && !other.resultRecorded {
+				return false
+			}
+		}
 		delete(sr.writeResultLines, index)
 		view.compactLine = -1
 		for _, line := range lines {
 			fmt.Fprintln(sr.w, line)
 		}
-		view.diffRendered = true
+		view.result = lines[len(lines)-1]
+		view.diffRendered = !sr.liveCollapse
 		view.endsWithNewline = true
 		return true
 	}
 	if GetNewlineCount(sr.w) != view.compactLine+1 {
 		return false
 	}
-	if !sr.replaceCompactRowWithLinesLocked(view, lines) {
+	if !sr.replaceCompactRowWithLinesLocked(view, lines, false) {
 		return false
 	}
 	delete(sr.writeResultLines, index)
-	view.diffRendered = true
+	view.result = lines[len(lines)-1]
+	view.diffRendered = !sr.liveCollapse
 	view.endsWithNewline = true
 	return true
 }
 
 // replaceCompactRowWithLinesLocked replaces view.compactLine with lines[0] when
 // it is the last rendered row and appends lines[1:] directly below it.
-func (sr *StreamRenderer) replaceCompactRowWithLinesLocked(view *liveCallView, lines []string) bool {
+func (sr *StreamRenderer) replaceCompactRowWithLinesLocked(view *liveCallView, lines []string, appendOnFailure bool) bool {
 	if len(lines) == 0 {
 		return false
 	}
@@ -385,6 +396,9 @@ func (sr *StreamRenderer) replaceCompactRowWithLinesLocked(view *liveCallView, l
 			}
 			return true
 		}
+	}
+	if !appendOnFailure {
+		return false
 	}
 	view.compactLine = -1
 	for _, line := range lines {

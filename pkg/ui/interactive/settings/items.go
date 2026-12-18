@@ -2,6 +2,7 @@ package settings
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -107,6 +108,24 @@ func buildConfigSettingItems(cloned *config.Config) []*interactive.SettingItem {
 		intConfigItem("history_page_size", "history page size", "Number of rendered terminal lines loaded per scroll chunk and kept resident in memory", cloned),
 		boolConfigItem("show_tokens", "show tokens", "Render token count diagnostics in the status bar and turn stats", cloned),
 		boolConfigItem("show_cost", "show cost", "Show estimated session cost in the status bar when model prices are configured", cloned),
+		{
+			ID:          "currency",
+			Name:        "currency",
+			Options:     config.CurrencyPresets(),
+			Value:       func() string { return config.NormalizeCurrency(cloned.Currency) },
+			EditValue:   func() string { return config.NormalizeCurrency(cloned.Currency) },
+			Description: "Currency symbol or code for model pricing and cost display ($, €, £, ¥, or any custom code like CHF)",
+			OnToggle: func() {
+				presets := config.CurrencyPresets()
+				cur := config.NormalizeCurrency(cloned.Currency)
+				idx := slices.Index(presets, cur)
+				cloned.Currency = presets[(idx+1)%len(presets)]
+			},
+			OnEdit: func(newVal string) error {
+				cloned.Currency = config.NormalizeCurrency(newVal)
+				return nil
+			},
+		},
 		boolConfigItem("show_workspace", "show workspace", "Show the workspace folder (⌂) in the status bar", cloned),
 		boolConfigItem("show_session", "show session", "Show the active session label (§) in the status bar", cloned),
 		boolConfigItem("show_reasoning_badge", "show reasoning badge", "Show the reasoning effort indicator on the prompt separator line", cloned),

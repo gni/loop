@@ -110,10 +110,11 @@ func (e *TurnEngine) emitRejectedToolCall(
 	dependencySkipped bool,
 ) {
 	msg := e.prepareRejectedToolResult(idx, tc, output, dependencySkipped, sr)
-	if (tc.Function.Name == "write" || tc.Function.Name == "edit") && bodyStreamed {
+	normName := tool.NormalizeName(tc.Function.Name)
+	if (normName == "write" || normName == "edit") && bodyStreamed {
 		if replacer, ok := sr.(WriteResultPresenter); ok {
 			label := "⎿  Not saved (details below)"
-			if tc.Function.Name == "edit" {
+			if normName == "edit" {
 				label = "⎿  Not applied (details below)"
 			}
 			_ = replacer.TryCompleteWriteResult(idx, label)
@@ -229,7 +230,7 @@ func (e *TurnEngine) prepareFinalizedToolResult(
 	if !preserveEditOutput || !tool.PolicyForName(tc.Function.Name, "").ReadOnly || !a.lastToolWasEdit || a.lastToolOutput == "" {
 		a.lastToolOutput = pruned
 		a.lastToolIsError = toolErr != nil
-		a.lastToolWasEdit = tc.Function.Name == "edit"
+		a.lastToolWasEdit = tool.NormalizeName(tc.Function.Name) == "edit"
 	}
 	a.stateMu.Unlock()
 
@@ -276,37 +277,52 @@ func (e *TurnEngine) finalizeToolCall(
 		if msg.Evidence != nil {
 			lineChanges = msg.Evidence.LineChanges
 		}
+		normName := tool.NormalizeName(tc.Function.Name)
 		livePreviewed := sr.DidStreamToolBody(idx)
 		hasPendingRow := false
 		if pending, ok := sr.(interface{ HasPendingWriteResult(int) bool }); ok {
 			hasPendingRow = pending.HasPendingWriteResult(idx)
+		}
+		hasPreviewAfter := false
+		if inspector, ok := sr.(PreviewTailInspector); ok {
+			hasPreviewAfter = inspector.HasPreviewAfter(idx)
 		}
 		bodyStreamed := livePreviewed || (preserveEditOutput && a.DidStreamLiveBody())
 		// The proposed edit was streamed as +/- lines. Render the verified
 		// one-line result beside that preview, not a duplicate full diff.
 		// On terminal resize, history intentionally shows the authoritative
 		// diff instead of the provisional argument preview.
-		if tc.Function.Name == "edit" {
+		if normName == "edit" {
 			bodyStreamed = false
 		}
 		resultHandled := false
-		if (livePreviewed || hasPendingRow) && (tc.Function.Name == "write" || tc.Function.Name == "edit") {
+		if (livePreviewed || hasPendingRow) && (normName == "write" || normName == "edit") {
 			if toolErr != nil {
 				if replacer, ok := sr.(WriteResultPresenter); ok {
 					_ = replacer.TryCompleteWriteResult(idx, "⎿  Error (details below)")
 				}
 			} else {
 				var rendered bytes.Buffer
-				renderToolOutput(render, &rendered, theme, pruned, false, tc.Function.Name, tc.Function.Arguments, tc.Function.Name == "write", lineChanges)
-				editDiffAlreadyShown := true
-				if tc.Function.Name == "edit" {
+				renderToolOutput(render, &rendered, theme, pruned, false, tc.Function.Name, tc.Function.Arguments, normName == "write", lineChanges)
+				editDiffAlreadyShown := false
+				if normName == "edit" {
 					if ep, ok := sr.(EditPreviewPresenter); ok {
 						editDiffAlreadyShown = ep.HasRenderedEditDiff(idx)
 					}
 				}
-				if tc.Function.Name == "edit" && !editDiffAlreadyShown && !a.LiveSettings().CollapseResults {
+				if normName == "edit" && !editDiffAlreadyShown {
 					if ep, ok := sr.(EditPreviewPresenter); ok && ep.ReplaceCompactEditOutput(idx, rendered.String()) {
 						resultHandled = true
+					} else if a.LiveSettings().CollapseResults {
+						if line := verifiedToolSummaryLine(rendered.String()); line != "" {
+							replaced := false
+							if replacer, ok := sr.(WriteResultPresenter); ok {
+								replaced = replacer.TryCompleteWriteResult(idx, line)
+							}
+							if replaced || hasPreviewAfter {
+								resultHandled = true
+							}
+						}
 					} else if replacer, ok := sr.(WriteResultPresenter); ok {
 						// Compact row could not be expanded in place; clear the
 						// receiving placeholder and let ToolOutput render the full diff.
@@ -314,12 +330,21 @@ func (e *TurnEngine) finalizeToolCall(
 					}
 				} else if !resultHandled {
 					if line := verifiedToolSummaryLine(rendered.String()); line != "" {
+						replaced := false
 						if replacer, ok := sr.(WriteResultPresenter); ok {
-							_ = replacer.TryCompleteWriteResult(idx, line)
+							replaced = replacer.TryCompleteWriteResult(idx, line)
 						}
-						// Old previews may have scrolled away; their result must
-						// not appear beneath an unrelated later file.
-						resultHandled = true
+						if replaced || hasPreviewAfter {
+							// Old previews may have scrolled away; their result must
+							// not appear beneath an unrelated later file.
+							resultHandled = true
+						} else {
+							if counter, ok := w.(*NewlineCounterWriter); ok {
+								counter.EnsureNewline()
+							}
+							fmt.Fprintln(w, line)
+							resultHandled = true
+						}
 					}
 				}
 			}

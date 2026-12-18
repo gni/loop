@@ -58,6 +58,7 @@ type LiveSettingsSnapshot struct {
 	ParallelToolCalls  bool
 	BatchFailFast      bool
 	ShowTokens         bool
+	Currency           string
 	ShowWorkspace      bool
 	ShowSession        bool
 	ShowReasoningBadge bool
@@ -98,6 +99,7 @@ func (a *Agent) LiveSettings() LiveSettingsSnapshot {
 		ParallelToolCalls:  cfg.ParallelToolCalls,
 		BatchFailFast:      cfg.BatchFailFast,
 		ShowTokens:         cfg.ShowTokens,
+		Currency:           config.NormalizeCurrency(cfg.Currency),
 		ShowWorkspace:      cfg.ShowWorkspace,
 		ShowSession:        cfg.ShowSession,
 		ShowReasoningBadge: cfg.ShowReasoningBadge,
@@ -230,6 +232,7 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	cur.MarkdownRender = normalizedNext.MarkdownRender
 	cur.ShowTokens = normalizedNext.ShowTokens
 	cur.ShowCost = normalizedNext.ShowCost
+	cur.Currency = config.NormalizeCurrency(normalizedNext.Currency)
 	cur.ShowWorkspace = normalizedNext.ShowWorkspace
 	cur.ShowSession = normalizedNext.ShowSession
 	cur.ShowReasoningBadge = normalizedNext.ShowReasoningBadge

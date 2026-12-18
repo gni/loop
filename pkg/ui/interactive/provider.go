@@ -100,15 +100,15 @@ func RunInteractiveProviderConfig(
 					},
 					&SettingItem{
 						ID:   "prov_price_" + pName,
-						Name: "  price ($/1M)",
+						Name: "  price (" + config.NormalizeCurrency(cloned.Currency) + "/1M)",
 						Value: func() string {
 							curr := cloned.Providers[pName]
 							if p := cloned.PricingForModel(pName, curr.Model); p != nil {
-								return config.FormatPricingSummary(*p)
+								return config.FormatPricingSummaryIn(cloned.Currency, *p)
 							}
 							return "(not set)"
 						},
-						Description: fmt.Sprintf("Set USD per 1M token pricing for '%s' (scoped to %s:<model>)", pName, pName),
+						Description: fmt.Sprintf("Set per-1M-token pricing for '%s' (scoped to %s:<model>)", pName, pName),
 						OnAction: MenuAction(func() error {
 							signals := make(chan os.Signal, 1)
 							terminal.NotifyResize(signals)

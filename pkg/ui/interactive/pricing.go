@@ -16,7 +16,7 @@ import (
 	"loop/pkg/ui/style"
 )
 
-const modelPricingMenuTitle = "model pricing (usd / 1m tokens)"
+const modelPricingMenuTitle = "model pricing (per 1m tokens)"
 
 // RunInteractiveModelPricing opens an interactive TUI for configuring per-model
 // USD-per-1M-token rates (input, output, optional cache read/write).
@@ -44,22 +44,40 @@ func RunInteractiveModelPricing(
 		defer signal.Stop(sigChan)
 
 		itemsProvider := func() []*SettingItem {
+			curSym := config.NormalizeCurrency(cloned.Currency)
+			currencyPresets := config.CurrencyPresets()
 			items := []*SettingItem{
 				{
 					ID:          "price_show_cost",
 					Name:        "show cost in status bar",
 					IsBool:      true,
 					Value:       func() string { return strconv.FormatBool(cloned.ShowCost) },
-					Description: "Display live estimated session cost ($0.00) in the bottom status bar (still visible in /tokens)",
+					Description: "Display live estimated session cost in the bottom status bar (still visible in /tokens)",
 					OnToggle: func() {
 						cloned.ShowCost = !cloned.ShowCost
+					},
+				},
+				{
+					ID:          "price_currency",
+					Name:        "currency",
+					Options:     currencyPresets,
+					Value:       func() string { return config.NormalizeCurrency(cloned.Currency) },
+					EditValue:   func() string { return config.NormalizeCurrency(cloned.Currency) },
+					Description: "Currency symbol or code (Space cycles $/€/£/¥; Enter lets you type any custom code like CHF)",
+					OnToggle: func() {
+						idx := slices.Index(currencyPresets, config.NormalizeCurrency(cloned.Currency))
+						cloned.Currency = currencyPresets[(idx+1)%len(currencyPresets)]
+					},
+					OnEdit: func(newVal string) error {
+						cloned.Currency = config.NormalizeCurrency(newVal)
+						return nil
 					},
 				},
 				{
 					ID:          "price_add",
 					Name:        "+ Add / set model price",
 					Value:       func() string { return fmt.Sprintf("%d priced", len(cloned.ModelPricing)) },
-					Description: "Set USD per 1M tokens (input, output, optional cache read/write) for a model",
+					Description: fmt.Sprintf("Set price per 1M tokens (%s: input, output, optional cache read/write) for a model", curSym),
 					OnAction: MenuAction(func() error {
 						return addModelPriceWizard(cloned, suggestedModels, sr, sigChan, rlOutput, theme)
 					}),
@@ -73,18 +91,18 @@ func RunInteractiveModelPricing(
 						ID:   "price_hdr_" + modelID,
 						Name: "model: " + modelID,
 						Value: func() string {
-							return config.FormatPricingSummary(cloned.ModelPricing[modelID])
+							return config.FormatPricingSummaryIn(cloned.Currency, cloned.ModelPricing[modelID])
 						},
-						Description: fmt.Sprintf("Pricing for '%s' (USD per 1M tokens). Edit fields below or delete.", modelID),
+						Description: fmt.Sprintf("Pricing for '%s' (%s per 1M tokens). Edit fields below or delete.", modelID, curSym),
 					},
 					&SettingItem{
 						ID:   "price_in_" + modelID,
-						Name: "  input ($/1M)",
+						Name: "  input (" + curSym + "/1M)",
 						Value: func() string {
-							return formatUSDField(cloned.ModelPricing[modelID].Input)
+							return formatPriceField(cloned.Currency, cloned.ModelPricing[modelID].Input)
 						},
 						EditValue:   func() string { return strconv.FormatFloat(cloned.ModelPricing[modelID].Input, 'f', -1, 64) },
-						Description: "Input prompt price in USD per 1M tokens",
+						Description: fmt.Sprintf("Input prompt price in %s per 1M tokens", curSym),
 						OnEdit: func(newVal string) error {
 							v, err := config.ParsePriceValue(newVal)
 							if err != nil {
@@ -98,12 +116,12 @@ func RunInteractiveModelPricing(
 					},
 					&SettingItem{
 						ID:   "price_out_" + modelID,
-						Name: "  output ($/1M)",
+						Name: "  output (" + curSym + "/1M)",
 						Value: func() string {
-							return formatUSDField(cloned.ModelPricing[modelID].Output)
+							return formatPriceField(cloned.Currency, cloned.ModelPricing[modelID].Output)
 						},
 						EditValue:   func() string { return strconv.FormatFloat(cloned.ModelPricing[modelID].Output, 'f', -1, 64) },
-						Description: "Output completion price in USD per 1M tokens",
+						Description: fmt.Sprintf("Output completion price in %s per 1M tokens", curSym),
 						OnEdit: func(newVal string) error {
 							v, err := config.ParsePriceValue(newVal)
 							if err != nil {
@@ -117,10 +135,10 @@ func RunInteractiveModelPricing(
 					},
 					&SettingItem{
 						ID:   "price_cr_" + modelID,
-						Name: "  cache read ($/1M)",
+						Name: "  cache read (" + curSym + "/1M)",
 						Value: func() string {
 							if cr := cloned.ModelPricing[modelID].CacheRead; cr != nil {
-								return formatUSDField(*cr)
+								return formatPriceField(cloned.Currency, *cr)
 							}
 							return "(same as input)"
 						},
@@ -130,7 +148,7 @@ func RunInteractiveModelPricing(
 							}
 							return ""
 						},
-						Description: "Optional cached-input read price per 1M tokens (leave empty to use input price)",
+						Description: fmt.Sprintf("Optional cached-input read price in %s per 1M tokens (leave empty to use input price)", curSym),
 						OnEdit: func(newVal string) error {
 							p := cloned.ModelPricing[modelID]
 							if strings.TrimSpace(newVal) == "" {
@@ -148,10 +166,10 @@ func RunInteractiveModelPricing(
 					},
 					&SettingItem{
 						ID:   "price_cw_" + modelID,
-						Name: "  cache write ($/1M)",
+						Name: "  cache write (" + curSym + "/1M)",
 						Value: func() string {
 							if cw := cloned.ModelPricing[modelID].CacheWrite; cw != nil {
-								return formatUSDField(*cw)
+								return formatPriceField(cloned.Currency, *cw)
 							}
 							return "(same as input)"
 						},
@@ -161,7 +179,7 @@ func RunInteractiveModelPricing(
 							}
 							return ""
 						},
-						Description: "Optional cache-creation write price per 1M tokens (leave empty to use input price)",
+						Description: fmt.Sprintf("Optional cache-creation write price in %s per 1M tokens (leave empty to use input price)", curSym),
 						OnEdit: func(newVal string) error {
 							p := cloned.ModelPricing[modelID]
 							if strings.TrimSpace(newVal) == "" {
@@ -195,10 +213,11 @@ func RunInteractiveModelPricing(
 			if len(cloned.ModelPricing) == 0 {
 				return
 			}
+			sym := config.NormalizeCurrency(cloned.Currency)
 			buf.WriteString("\n  " + style.NewStyle().Foreground(theme.Primary).Bold(true).Render("configured model prices:") + "\n")
 			for _, id := range slices.Sorted(maps.Keys(cloned.ModelPricing)) {
 				idStyled := style.NewStyle().Foreground(theme.Secondary).Bold(true).Render(fmt.Sprintf("%-26s", style.TruncateRunes(id, 26)))
-				buf.WriteString(fmt.Sprintf("  $ %s  %s\n", idStyled, config.FormatPricingSummary(cloned.ModelPricing[id])))
+				buf.WriteString(fmt.Sprintf("  %s %s  %s\n", sym, idStyled, config.FormatPricingSummaryIn(cloned.Currency, cloned.ModelPricing[id])))
 			}
 		}
 
@@ -216,8 +235,8 @@ func RunInteractiveModelPricing(
 	return cloned, nil
 }
 
-func formatUSDField(v float64) string {
-	return "$" + strconv.FormatFloat(v, 'f', -1, 64)
+func formatPriceField(currency string, v float64) string {
+	return config.FormatPriceRateUnit(currency, v)
 }
 
 func addModelPriceWizard(
@@ -240,7 +259,7 @@ func addModelPriceWizard(
 		ids = append(ids, id)
 		label := id
 		if p, ok := cloned.ModelPricing[id]; ok {
-			label = fmt.Sprintf("%-30s (%s)", style.TruncateRunes(id, 30), config.FormatPricingSummary(p))
+			label = fmt.Sprintf("%-30s (%s)", style.TruncateRunes(id, 30), config.FormatPricingSummaryIn(cloned.Currency, p))
 		} else if tag != "" {
 			label = fmt.Sprintf("%-30s (%s)", style.TruncateRunes(id, 30), tag)
 		}
@@ -312,7 +331,8 @@ func editModelPricingFields(
 		}
 	}
 
-	inRaw, err := ReadMenuField(sr, signals, w, theme, "Set price ("+modelID+") / Input", "Input price in USD per 1M tokens (e.g. 2.50, 0 for free/local; leave empty to clear price).", "Input ($/1M)", inDefault, func(v string) error {
+	sym := config.NormalizeCurrency(cloned.Currency)
+	inRaw, err := ReadMenuField(sr, signals, w, theme, "Set price ("+modelID+") / Input", fmt.Sprintf("Input price in %s per 1M tokens (e.g. 2.50, 0 for free/local; leave empty to clear price).", sym), fmt.Sprintf("Input (%s/1M)", sym), inDefault, func(v string) error {
 		if strings.TrimSpace(v) == "" {
 			return nil
 		}
@@ -328,7 +348,7 @@ func editModelPricingFields(
 	}
 	inPrice, _ := config.ParsePriceValue(inRaw)
 
-	outRaw, err := ReadMenuField(sr, signals, w, theme, "Set price ("+modelID+") / Output", "Output price in USD per 1M tokens (e.g. 10.00, 0 for free/local).", "Output ($/1M)", outDefault, func(v string) error {
+	outRaw, err := ReadMenuField(sr, signals, w, theme, "Set price ("+modelID+") / Output", fmt.Sprintf("Output price in %s per 1M tokens (e.g. 10.00, 0 for free/local).", sym), fmt.Sprintf("Output (%s/1M)", sym), outDefault, func(v string) error {
 		_, err := config.ParsePriceValue(v)
 		return err
 	})
@@ -337,7 +357,7 @@ func editModelPricingFields(
 	}
 	outPrice, _ := config.ParsePriceValue(outRaw)
 
-	crRaw, err := ReadMenuField(sr, signals, w, theme, "Set price ("+modelID+") / Cache read", "Optional cached input price in USD per 1M tokens (Enter = same as input).", "Cache read ($/1M)", crDefault, func(v string) error {
+	crRaw, err := ReadMenuField(sr, signals, w, theme, "Set price ("+modelID+") / Cache read", fmt.Sprintf("Optional cached input price in %s per 1M tokens (Enter = same as input).", sym), fmt.Sprintf("Cache read (%s/1M)", sym), crDefault, func(v string) error {
 		if strings.TrimSpace(v) == "" {
 			return nil
 		}
@@ -347,7 +367,7 @@ func editModelPricingFields(
 	if err != nil {
 		return err
 	}
-	cwRaw, err := ReadMenuField(sr, signals, w, theme, "Set price ("+modelID+") / Cache write", "Optional cache write price in USD per 1M tokens (Enter = same as input).", "Cache write ($/1M)", cwDefault, func(v string) error {
+	cwRaw, err := ReadMenuField(sr, signals, w, theme, "Set price ("+modelID+") / Cache write", fmt.Sprintf("Optional cache write price in %s per 1M tokens (Enter = same as input).", sym), fmt.Sprintf("Cache write (%s/1M)", sym), cwDefault, func(v string) error {
 		if strings.TrimSpace(v) == "" {
 			return nil
 		}

@@ -437,14 +437,25 @@ func handleModelPriceCommand(
 
 	sub := strings.ToLower(strings.TrimSpace(args[0]))
 	switch sub {
-	case "list", "ls", "show":
-		if len(next.ModelPricing) == 0 {
-			fmt.Fprintln(w, "no model prices configured yet. run /price (interactive) or /price <in> <out> (USD per 1M tokens).")
+	case "currency":
+		if len(args) < 2 {
+			fmt.Fprintf(w, "currency: %s (use /price currency $|€|£|¥|<code|eur|usd>)\n", config.NormalizeCurrency(next.Currency))
 			return
 		}
-		fmt.Fprintln(w, "configured model prices (USD per 1M tokens):")
+		next.Currency = config.NormalizeCurrency(args[1])
+		if applyAndSave(next) {
+			fmt.Fprintf(w, "currency set to %s.\n", next.Currency)
+		}
+		return
+
+	case "list", "ls", "show":
+		if len(next.ModelPricing) == 0 {
+			fmt.Fprintf(w, "no model prices configured yet (currency: %s). run /price (interactive) or /price <in> <out>.\n", config.NormalizeCurrency(next.Currency))
+			return
+		}
+		fmt.Fprintf(w, "configured model prices (%s per 1M tokens):\n", config.NormalizeCurrency(next.Currency))
 		for _, id := range slices.Sorted(maps.Keys(next.ModelPricing)) {
-			fmt.Fprintf(w, "  - %-28s %s\n", id, config.FormatPricingSummary(next.ModelPricing[id]))
+			fmt.Fprintf(w, "  - %-28s %s\n", id, config.FormatPricingSummaryIn(next.Currency, next.ModelPricing[id]))
 		}
 		return
 
@@ -458,7 +469,7 @@ func handleModelPriceCommand(
 			ids := slices.Sorted(maps.Keys(next.ModelPricing))
 			labels := make([]string, len(ids))
 			for i, id := range ids {
-				labels[i] = fmt.Sprintf("%-28s %s", id, config.FormatPricingSummary(next.ModelPricing[id]))
+				labels[i] = fmt.Sprintf("%-28s %s", id, config.FormatPricingSummaryIn(next.Currency, next.ModelPricing[id]))
 			}
 			input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
 			defer cleanup()
@@ -532,13 +543,13 @@ func handleModelPriceCommand(
 		return
 	}
 	if applyAndSave(next) {
-		fmt.Fprintf(w, "saved price for '%s': %s\n", modelID, config.FormatPricingSummary(pricing))
+		fmt.Fprintf(w, "saved price for '%s': %s\n", modelID, config.FormatPricingSummaryIn(next.Currency, pricing))
 		var msgs []db.Message
 		if messages != nil {
 			msgs = *messages
 		}
 		if cost, known := a.CalculateSessionCost(msgs); known && cost > 0 {
-			fmt.Fprintf(w, "current session estimated cost: $%.4f\n", cost)
+			fmt.Fprintf(w, "current session estimated cost: %s\n", config.FormatMoney(next.Currency, cost, 4))
 		}
 	}
 }

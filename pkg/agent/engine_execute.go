@@ -158,7 +158,11 @@ func (e *TurnEngine) ExecuteToolCallAt(
 					loader.ShowDots()
 				}
 			}
-			plan.rich, plan.toolErr = e.executeToolWithProgress(plan.executor, tc, sr, repaintSingle)
+			var repaintedDuringExec bool
+			plan.rich, plan.toolErr, repaintedDuringExec = e.executeToolWithProgress(plan.executor, tc, sr, repaintSingle)
+			if repaintedDuringExec && liveRepaint {
+				repaintedSingle = true
+			}
 			plan.output = plan.rich.Output
 			if ctx.Err() != nil {
 				retainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)

@@ -219,7 +219,7 @@ func (p *OpenAICompatibleProvider) chatCompletionRequest(messages []db.Message, 
 	if caps.Temperature {
 		reqBody.Temperature = &temperature
 	}
-	if caps.StreamOptions {
+	if !p.streamOptionsUnsupported() {
 		reqBody.StreamOptions = &StreamOptions{IncludeUsage: true}
 	}
 	// A backend can use one token-limit field, never both in the same request.
