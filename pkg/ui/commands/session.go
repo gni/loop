@@ -32,12 +32,19 @@ func resetConversationState(a *agent.Agent, reader *interceptor.KeyInterceptorRe
 	state.LastStatsText = ""
 	state.State.QueuedPromptsCount = 0
 	state.State.CompletionTokens = 0
+	state.State.LastTps = 0
+	state.State.HasLastTps = false
 	state.StateMu.Unlock()
 	if reader != nil {
 		reader.ResetTypeAhead()
 		reader.ClearQueue()
 	}
 	a.ClearTasks()
+	a.ClearSubagentRuns()
+	a.SetLastGenerationDuration(0)
+	if a.Timing != nil {
+		a.Timing.Reset()
+	}
 	ui.ResetTabTitleTopic()
 	a.CurrentStreamMu.Lock()
 	a.CurrentStreamBuffer = nil

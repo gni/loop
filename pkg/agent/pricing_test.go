@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +15,7 @@ import (
 	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/model"
+	"loop/pkg/ui/style"
 )
 
 func TestCalculateSessionCostRetroactiveAndSubagents(t *testing.T) {
@@ -292,5 +294,236 @@ func TestEstimateLivePromptCacheReadRespectsUncachedProvider(t *testing.T) {
 	}
 	if got := EstimateLivePromptCacheRead(cachedHistory, 25_000, "p", "m"); got != 20_000 {
 		t.Fatalf("expected 20000 live cache read, got %d", got)
+	}
+}
+
+func TestCompactionPreservesCumulativeSessionCostAndOutputTokens(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Concise summary of prior work.\"},\"finish_reason\":\"stop\"}]}\n\n")
+		// Summary call: 20k input ($0.04) + 1k output ($0.01) = $0.05
+		fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":20000,\"completion_tokens\":1000}}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	a := testAgent(t)
+	a.Config.Endpoint = srv.URL + "/v1"
+	a.Config.ActiveProvider = "default"
+	a.Config.Model = "dev"
+	a.Config.ContextWindowLimit = 128_000
+	a.Config.Providers["default"] = config.ProviderConfig{Name: "default", Endpoint: a.Config.Endpoint, Model: "dev"}
+	cr := 0.10
+	if err := a.Config.SetModelPricing("default:dev", model.Pricing{Input: 2.0, Output: 10.0, CacheRead: &cr}); err != nil {
+		t.Fatalf("SetModelPricing: %v", err)
+	}
+	a.LLMProvider = &OpenAICompatibleProvider{Config: a.Config, HTTPClient: srv.Client()}
+
+	// Add a subagent run ($0.10) to ensure compaction never double-counts subagents.
+	a.subagentMu.Lock()
+	a.subagentRuns = append(a.subagentRuns, &SubagentRunRecord{
+		ID:               "sub-1",
+		Name:             "audit",
+		Provider:         "default",
+		Model:            "dev",
+		PromptTokens:     10_000,
+		CompletionTokens: 8_000,
+		Cost:             0.10,
+	})
+	a.subagentMu.Unlock()
+
+	longReply := strings.Repeat("Detailed technical analysis of subsystem behavior and security boundaries. ", 80)
+	msgs := []db.Message{
+		{Role: "system", Content: "System instructions."},
+	}
+	// Mix of measured turns and omitted-usage turns before compaction.
+	for i := range 12 {
+		msgs = append(msgs, db.Message{Role: "user", Content: fmt.Sprintf("Task step %d: %s", i, longReply)})
+		if i%2 == 0 {
+			msgs = append(msgs, db.Message{
+				Role:             "assistant",
+				Provider:         "default",
+				Model:            "dev",
+				Content:          longReply,
+				PromptTokens:     50_000,
+				CompletionTokens: 2_000,
+				CacheReadTokens:  40_000,
+			})
+		} else {
+			// Omitted usage turn (estimated fallback).
+			msgs = append(msgs, db.Message{
+				Role:     "assistant",
+				Provider: "default",
+				Model:    "dev",
+				Content:  longReply,
+			})
+		}
+	}
+
+	beforeSummary := a.SummarizeSessionUsage(msgs)
+	beforeOut := a.GetSessionTotalCompletionTokens(msgs)
+	if !beforeSummary.CostKnown || beforeSummary.Cost <= 0.3 {
+		t.Fatalf("expected substantial pre-compaction cost, got %+v", beforeSummary)
+	}
+
+	// First compaction.
+	compacted, err := a.CompressHistoryWithOutcome(context.Background(), &msgs, "", style.GetTheme("tokyo-night"), io.Discard)
+	if err != nil || !compacted {
+		t.Fatalf("first CompressHistoryWithOutcome = (%v, %v), want (true, nil)", compacted, err)
+	}
+
+	afterSummary := a.SummarizeSessionUsage(msgs)
+	afterOut := a.GetSessionTotalCompletionTokens(msgs)
+	// Summary call added $0.05 and 1000 output tokens; cumulative cost & output must NOT drop!
+	if afterSummary.Cost < beforeSummary.Cost+0.04 {
+		t.Fatalf("compaction dropped session cost: before=$%.4f, after=$%.4f (expected >= $%.4f)", beforeSummary.Cost, afterSummary.Cost, beforeSummary.Cost+0.05)
+	}
+	// Ensure subagent ($0.10) was not double-counted (allow small tolerance for kept estimated turn delta).
+	if afterSummary.Cost > beforeSummary.Cost+0.09 {
+		t.Fatalf("compaction over-counted session cost (possible subagent double-count): before=$%.4f, after=$%.4f", beforeSummary.Cost, afterSummary.Cost)
+	}
+	if afterOut < beforeOut+1000 {
+		t.Fatalf("compaction dropped cumulative output tokens: before=%d, after=%d (expected >= %d)", beforeOut, afterOut, beforeOut+1000)
+	}
+
+	// Add more turns and compact a second time to verify multi-compaction preservation.
+	for i := range 8 {
+		msgs = append(msgs,
+			db.Message{Role: "user", Content: fmt.Sprintf("Follow-up %d: %s", i, longReply)},
+			db.Message{
+				Role:             "assistant",
+				Provider:         "default",
+				Model:            "dev",
+				Content:          longReply,
+				PromptTokens:     30_000,
+				CompletionTokens: 1_500,
+				CacheReadTokens:  20_000,
+			},
+		)
+	}
+	beforeSecond := a.SummarizeSessionUsage(msgs)
+	beforeSecondOut := a.GetSessionTotalCompletionTokens(msgs)
+
+	compacted, err = a.CompressHistoryWithOutcome(context.Background(), &msgs, "", style.GetTheme("tokyo-night"), io.Discard)
+	if err != nil || !compacted {
+		t.Fatalf("second CompressHistoryWithOutcome = (%v, %v), want (true, nil)", compacted, err)
+	}
+	afterSecond := a.SummarizeSessionUsage(msgs)
+	afterSecondOut := a.GetSessionTotalCompletionTokens(msgs)
+	if afterSecond.Cost < beforeSecond.Cost+0.045 || afterSecond.Cost > beforeSecond.Cost+0.055 {
+		t.Fatalf("second compaction cost mismatch: before=$%.4f, after=$%.4f (expected +$0.05)", beforeSecond.Cost, afterSecond.Cost)
+	}
+	if afterSecondOut != beforeSecondOut+1000 {
+		t.Fatalf("second compaction output tokens = %d, want %d", afterSecondOut, beforeSecondOut+1000)
+	}
+}
+
+func TestResumeReloadPreservesTokensAndCostAcrossCompaction(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"Summary after compaction.\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10000,\"completion_tokens\":500}}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	store, err := db.NewJSONLStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("NewJSONLStore: %v", err)
+	}
+	sessionID := db.NewUUID()
+
+	newConfiguredAgent := func() *Agent {
+		a := testAgent(t)
+		a.Store = store
+		a.Config.Endpoint = srv.URL + "/v1"
+		a.Config.ActiveProvider = "default"
+		a.Config.Model = "dev"
+		a.Config.ContextWindowLimit = 128_000
+		a.Config.Providers["default"] = config.ProviderConfig{Name: "default", Endpoint: a.Config.Endpoint, Model: "dev"}
+		cr := 0.10
+		_ = a.Config.SetModelPricing("default:dev", model.Pricing{Input: 2.0, Output: 10.0, CacheRead: &cr})
+		a.LLMProvider = &OpenAICompatibleProvider{Config: a.Config, HTTPClient: srv.Client()}
+		return a
+	}
+
+	a1 := newConfiguredAgent()
+	body := strings.Repeat("Detailed session history text for compaction test. ", 60)
+	msgs := []db.Message{{Role: "system", Content: "System prompt."}}
+	for i := range 8 {
+		msgs = append(msgs,
+			db.Message{Role: "user", Content: fmt.Sprintf("Turn %d: %s", i, body)},
+			db.Message{
+				Role:             "assistant",
+				Provider:         "default",
+				Model:            "dev",
+				Content:          body,
+				PromptTokens:     40_000,
+				CompletionTokens: 1_500,
+				CacheReadTokens:  30_000,
+			},
+		)
+	}
+	if err := a1.CheckpointSession(context.Background(), sessionID, msgs); err != nil {
+		t.Fatalf("CheckpointSession: %v", err)
+	}
+	compacted, err := a1.CompressHistoryWithOutcome(context.Background(), &msgs, sessionID, style.GetTheme("tokyo-night"), io.Discard)
+	if err != nil || !compacted {
+		t.Fatalf("CompressHistoryWithOutcome = (%v, %v), want (true, nil)", compacted, err)
+	}
+	// Append one post-compaction turn saved via SaveMessage.
+	postUser := db.Message{Role: "user", Content: "Post-compaction question."}
+	postAsst := db.Message{
+		Role:             "assistant",
+		Provider:         "default",
+		Model:            "dev",
+		Content:          "Post-compaction reply.",
+		PromptTokens:     12_000,
+		CompletionTokens: 400,
+		CacheReadTokens:  8_000,
+	}
+	msgs = append(msgs, postUser, postAsst)
+	if err := a1.SaveMessage(sessionID, postUser); err != nil {
+		t.Fatalf("SaveMessage user: %v", err)
+	}
+	if err := a1.SaveMessage(sessionID, postAsst); err != nil {
+		t.Fatalf("SaveMessage assistant: %v", err)
+	}
+
+	wantSummary := a1.SummarizeSessionUsage(msgs)
+	wantOut := a1.GetSessionTotalCompletionTokens(msgs)
+	wantPrompt, _, wantEst := a1.GetGlobalTokenUsage(msgs, nil)
+
+	// Simulate fresh process /resume on a brand-new Agent reading from disk.
+	a2 := newConfiguredAgent()
+	reloaded, err := a2.LoadSessionMessages(sessionID)
+	if err != nil {
+		t.Fatalf("LoadSessionMessages: %v", err)
+	}
+	gotSummary := a2.SummarizeSessionUsage(reloaded)
+	gotOut := a2.GetSessionTotalCompletionTokens(reloaded)
+	gotPrompt, _, gotEst := a2.GetGlobalTokenUsage(reloaded, nil)
+
+	if math.Abs(gotSummary.Cost-wantSummary.Cost) > 1e-9 || !gotSummary.CostKnown {
+		t.Fatalf("resumed cost = (%.6f, %v), want (%.6f, true)", gotSummary.Cost, gotSummary.CostKnown, wantSummary.Cost)
+	}
+	if gotSummary.Input != wantSummary.Input || gotSummary.Output != wantSummary.Output || gotSummary.CacheRead != wantSummary.CacheRead {
+		t.Fatalf("resumed usage = (%d,%d,%d), want (%d,%d,%d)",
+			gotSummary.Input, gotSummary.Output, gotSummary.CacheRead,
+			wantSummary.Input, wantSummary.Output, wantSummary.CacheRead)
+	}
+	if gotOut != wantOut {
+		t.Fatalf("resumed cumulative output tokens = %d, want %d", gotOut, wantOut)
+	}
+	if gotPrompt != wantPrompt || gotEst != wantEst {
+		t.Fatalf("resumed active prompt = (%d, est=%v), want (%d, est=%v)", gotPrompt, gotEst, wantPrompt, wantEst)
 	}
 }

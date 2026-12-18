@@ -21,9 +21,12 @@ func refreshREPLStatus(
 	latestTurnTokens := 0
 	var tps float64
 	if !isCancellation {
-		latestTurnTokens = a.GetLatestAssistantCompletionTokens(messages)
-		if dur := a.LastGenerationDuration(); dur > 0 && latestTurnTokens > 0 {
-			tps = float64(latestTurnTokens) / dur.Seconds()
+		lastOut := a.GetLatestAssistantCompletionTokens(messages)
+		if !estimated {
+			latestTurnTokens = lastOut
+		}
+		if dur := a.LastGenerationDuration(); dur > 0 && lastOut > 0 {
+			tps = float64(lastOut) / dur.Seconds()
 		}
 	}
 	statusLimit := a.GetStatusContextLimit(pTok)

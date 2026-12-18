@@ -139,7 +139,10 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 	editor := NewPromptEditor(a, hist, kiReader, chatHistory)
 
 	initialPromptTokens, initialCompletionTokens, initialTokensEstimated := interceptor.CalculateActiveTokenUsage(a, messages, allowedTools)
-	latestTurnTokens := a.GetLatestAssistantCompletionTokens(messages)
+	latestTurnTokens := 0
+	if !initialTokensEstimated {
+		latestTurnTokens = a.GetLatestAssistantCompletionTokens(messages)
+	}
 
 	render.RenderMCPStartupErrors(ppWriter, a.MCPStartupErrors(), theme)
 	chatHistory.PrintInitialHistory()

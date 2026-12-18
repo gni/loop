@@ -65,6 +65,10 @@ func (a *Agent) CalculateSessionCost(messages []db.Message) (cost float64, known
 // (with prefix-cache accounting when cache_read pricing is configured) are used
 // and flagged via Estimated.
 func (a *Agent) SummarizeSessionUsage(messages []db.Message) SessionUsageSummary {
+	return a.summarizeMessagesUsage(messages, true)
+}
+
+func (a *Agent) summarizeMessagesUsage(messages []db.Message, includeSubagents bool) SessionUsageSummary {
 	var summary SessionUsageSummary
 	if a == nil {
 		return summary
@@ -167,26 +171,27 @@ func (a *Agent) SummarizeSessionUsage(messages []db.Message) SessionUsageSummary
 		}
 
 		var key bucketKey
-		switch m.Role {
-		case "assistant":
+		switch {
+		case m.Role == "assistant":
 			labelMod := mod
 			if labelMod == "" {
 				labelMod = "unknown"
 			}
 			key = bucketKey{provider: prov, model: labelMod}
 			recordProvider(labelMod, prov)
-		case "tool", "toolResult", "system":
+		case m.IsContextSummary():
 			if !hasReportedTokens && !hasRecordedCost {
-				if !m.IsContextSummary() {
-					runningContextEst += msgEst
-				}
+				continue
+			}
+			key = bucketKey{model: "Compacted history"}
+		case m.Role == "tool" || m.Role == "toolResult" || m.Role == "system" || m.Usage != nil:
+			if !hasReportedTokens && !hasRecordedCost {
+				runningContextEst += msgEst
 				continue
 			}
 			key = bucketKey{model: "Tools/summaries"}
 		default:
-			if !m.IsContextSummary() {
-				runningContextEst += msgEst
-			}
+			runningContextEst += msgEst
 			continue
 		}
 
@@ -207,7 +212,7 @@ func (a *Agent) SummarizeSessionUsage(messages []db.Message) SessionUsageSummary
 			// realistic BPE ratios and unchanged-prefix cache hits when cached
 			// pricing is configured.
 			inTok = runningContextEst
-			outTok = estimateDisplayMessageTokensFor(m, true)
+			outTok = DisplayTokensFromChars(messageContentChars(m, true))
 			if p != nil && p.CacheRead != nil && prevPrefixEst > 0 && prov == prevProvider && mod == prevModel {
 				crTok = min(prevPrefixEst, inTok)
 			}
@@ -243,36 +248,38 @@ func (a *Agent) SummarizeSessionUsage(messages []db.Message) SessionUsageSummary
 		}
 	}
 
-	for _, r := range a.SubagentRuns() {
-		if r.PromptTokens+r.CompletionTokens == 0 && r.Cost == 0 {
-			continue
-		}
-		prov := r.Provider
-		if prov == "" {
-			prov = defaultProvider
-		}
-		mod := r.Model
-		if mod == "" {
-			mod = defaultModel
-		}
-		labelMod := mod
-		if labelMod == "" {
-			labelMod = "unknown"
-		}
-		key := bucketKey{provider: prov, model: labelMod, subagent: true}
-		recordProvider(labelMod, prov)
-		b := getBucket(key)
-		b.input += r.PromptTokens
-		b.output += r.CompletionTokens
-		b.cacheRead += r.CacheReadTokens
-		b.cacheWrite += r.CacheWriteTokens
-		if r.Cost > 0 {
-			b.cost += r.Cost
-			b.costKnown = true
-		} else if p := lookup(prov, mod); p != nil {
-			if c := p.Cost(r.PromptTokens, r.CompletionTokens, r.CacheReadTokens, r.CacheWriteTokens); c != nil {
-				b.cost += *c
+	if includeSubagents {
+		for _, r := range a.SubagentRuns() {
+			if r.PromptTokens+r.CompletionTokens == 0 && r.Cost == 0 {
+				continue
+			}
+			prov := r.Provider
+			if prov == "" {
+				prov = defaultProvider
+			}
+			mod := r.Model
+			if mod == "" {
+				mod = defaultModel
+			}
+			labelMod := mod
+			if labelMod == "" {
+				labelMod = "unknown"
+			}
+			key := bucketKey{provider: prov, model: labelMod, subagent: true}
+			recordProvider(labelMod, prov)
+			b := getBucket(key)
+			b.input += r.PromptTokens
+			b.output += r.CompletionTokens
+			b.cacheRead += r.CacheReadTokens
+			b.cacheWrite += r.CacheWriteTokens
+			if r.Cost > 0 {
+				b.cost += r.Cost
 				b.costKnown = true
+			} else if p := lookup(prov, mod); p != nil {
+				if c := p.Cost(r.PromptTokens, r.CompletionTokens, r.CacheReadTokens, r.CacheWriteTokens); c != nil {
+					b.cost += *c
+					b.costKnown = true
+				}
 			}
 		}
 	}
@@ -291,7 +298,7 @@ func (a *Agent) SummarizeSessionUsage(messages []db.Message) SessionUsageSummary
 			label += " (sub)"
 		}
 		rateLabel := ""
-		if key.model != "Tools/summaries" {
+		if key.model != "Tools/summaries" && key.model != "Compacted history" {
 			if p := lookup(key.provider, key.model); p != nil {
 				rateLabel = config.FormatPricingSummaryIn(currency, *p)
 			}

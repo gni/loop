@@ -166,6 +166,15 @@ func (a *Agent) ActiveSubagents() []ActiveSubagentInfo {
 	return out
 }
 
+func (a *Agent) ClearSubagentRuns() {
+	if a == nil {
+		return
+	}
+	a.subagentMu.Lock()
+	a.subagentRuns = nil
+	a.subagentMu.Unlock()
+}
+
 func (a *Agent) SubagentRuns() []SubagentRunRecord {
 	if a == nil {
 		return nil

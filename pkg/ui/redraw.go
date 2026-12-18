@@ -189,7 +189,10 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 	}
 
 	pTok, cTok, estimated := calculateActiveTokenUsage(a, activeMessages, activeToolAllowlist(kiReader))
-	latestTurnTokens := a.GetLatestAssistantCompletionTokens(activeMessages)
+	latestTurnTokens := 0
+	if !estimated {
+		latestTurnTokens = a.GetLatestAssistantCompletionTokens(activeMessages)
+	}
 	statusLimit := a.GetStatusContextLimit(pTok)
 
 	TerminalMu.Lock()

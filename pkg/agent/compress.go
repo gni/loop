@@ -465,6 +465,21 @@ func (a *Agent) CompressHistoryWithOutcome(
 	}
 
 	usage := message.MergeUsage(message.TotalUsage(toCompress), message.TotalUsage([]db.Message{*summaryAssistantMsg}))
+	if a != nil {
+		// Preserve cumulative tokens and spend from all condensed turns (including
+		// retroactive model prices, prior compaction summaries, and estimated usage
+		// when a server omitted usage), excluding subagents tracked separately.
+		condensed := a.summarizeMessagesUsage(snapshot[:keepIdx], false)
+		sumCall := a.summarizeMessagesUsage([]db.Message{summaryMsgs[0], *summaryAssistantMsg}, false)
+		usage.Input = condensed.Input + sumCall.Input
+		usage.Output = condensed.Output + sumCall.Output
+		usage.CacheRead = condensed.CacheRead + sumCall.CacheRead
+		usage.CacheWrite = condensed.CacheWrite + sumCall.CacheWrite
+		if condensed.CostKnown || sumCall.CostKnown {
+			totalCost := condensed.Cost + sumCall.Cost
+			usage.Cost = &totalCost
+		}
+	}
 	inherited := run.DelegationInstructions(ctx)
 	if len(inherited) == 0 {
 		inherited = delegationUserInstructions(snapshot)
@@ -473,6 +488,8 @@ func (a *Agent) CompressHistoryWithOutcome(
 		InheritedInstructions: inherited,
 		TaskState:             taskSnapshotForHistory(ctx, snapshot),
 		Usage:                 &usage,
+		Provider:              summaryAssistantMsg.Provider,
+		Model:                 summaryAssistantMsg.Model,
 		Role:                  "user",
 		ContextKind:           "summary",
 		Content:               fmt.Sprintf("[System: Below is a summary of the earlier conversation history:%s\n%s]", fileOpsHeader, summaryAssistantMsg.Content),

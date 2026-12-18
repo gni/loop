@@ -51,6 +51,16 @@ func (r *TimingRecorder) TotalMs(namespace string) int64 {
 	return r.namespaces[namespace].total.Milliseconds()
 }
 
+// Reset clears accumulated timing totals when switching or clearing sessions.
+func (r *TimingRecorder) Reset() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	clear(r.namespaces)
+	r.mu.Unlock()
+}
+
 // Snapshot returns completed duration totals without retaining individual traces.
 func (r *TimingRecorder) Snapshot() map[string]int64 {
 	r.mu.Lock()
