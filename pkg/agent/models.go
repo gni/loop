@@ -16,6 +16,7 @@ import (
 	"github.com/gni/loop/pkg/auth"
 	"github.com/gni/loop/pkg/config"
 	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/message"
 	"github.com/gni/loop/pkg/domain/model"
 	"github.com/gni/loop/pkg/resources"
 	transporthttp "github.com/gni/loop/pkg/transport/http"
@@ -205,9 +206,9 @@ func (p *OpenAICompatibleProvider) selectedModel() model.Model {
 	return selected
 }
 
-func (p *OpenAICompatibleProvider) validateCapabilities(ctx context.Context, messages []db.Message) error {
+func (p *OpenAICompatibleProvider) stripUnsupportedImages(ctx context.Context, messages []db.Message) []db.Message {
 	if p == nil || p.Config == nil {
-		return fmt.Errorf("provider config is nil")
+		return messages
 	}
 	hasImage := false
 	for _, msg := range messages {
@@ -222,22 +223,60 @@ func (p *OpenAICompatibleProvider) validateCapabilities(ctx context.Context, mes
 		}
 	}
 	if !hasImage {
-		return nil
+		return messages
 	}
 	selected := p.selectedModel()
+	unsupported := false
 	if len(selected.Input) > 0 {
-		if !selected.Supports("image") {
-			return fmt.Errorf("model %s does not support image input", selected.ID)
+		unsupported = !selected.Supports("image")
+	} else {
+		if ctx != nil && !p.ThinkingProbeChecked() && (p.api() == "chat-completions" || p.api() == "responses") {
+			p.ProbeServerCapabilities(ctx)
 		}
-		return nil
+		if vision, known := p.ProbedVisionSupport(); known && !vision {
+			unsupported = true
+		}
 	}
-	if ctx != nil && !p.ThinkingProbeChecked() && (p.api() == "chat-completions" || p.api() == "responses") {
-		p.ProbeServerCapabilities(ctx)
+	if !unsupported {
+		return messages
 	}
-	if vision, known := p.ProbedVisionSupport(); known && !vision {
-		return fmt.Errorf("model %s does not support image input", selected.ID)
+	placeholder := fmt.Sprintf("[image omitted: model %s does not support image input]", selected.ID)
+	out := slices.Clone(messages)
+	for i, msg := range out {
+		msgHasImage := false
+		for _, block := range msg.ContentBlocks {
+			if block.Type == "image" {
+				msgHasImage = true
+				break
+			}
+		}
+		if !msgHasImage {
+			continue
+		}
+		blocks := make([]message.ContentBlock, 0, len(msg.ContentBlocks))
+		addedToolNote := false
+		for _, block := range msg.ContentBlocks {
+			if block.Type != "image" {
+				blocks = append(blocks, block)
+				continue
+			}
+			if msg.Role == "tool" {
+				if !addedToolNote {
+					if msg.Content == "" {
+						msg.Content = placeholder
+					} else {
+						msg.Content += "\n" + placeholder
+					}
+					addedToolNote = true
+				}
+				continue
+			}
+			blocks = append(blocks, message.ContentBlock{Type: "text", Text: placeholder})
+		}
+		msg.ContentBlocks = blocks
+		out[i] = msg
 	}
-	return nil
+	return out
 }
 
 func (a *Agent) fetchRemoteModels(ctx context.Context) ([]model.Model, *config.Config, error) {

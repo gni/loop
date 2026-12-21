@@ -426,9 +426,7 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 			return nil, err
 		}
 	}
-	if err := p.validateCapabilities(ctx, messages); err != nil {
-		return nil, err
-	}
+	messages = p.stripUnsupportedImages(ctx, messages)
 	return p.streamNative(ctx, messages, tools, chunkChan)
 }
 
