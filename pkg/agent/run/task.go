@@ -9,11 +9,11 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/message"
-	"loop/pkg/domain/output"
-	"loop/pkg/domain/task"
-	"loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/output"
+	"github.com/gni/loop/pkg/domain/task"
+	"github.com/gni/loop/pkg/domain/tool"
 )
 
 type taskKey struct{}

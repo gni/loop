@@ -1,7 +1,7 @@
 package config
 
 import (
-	"loop/pkg/domain/model"
+	"github.com/gni/loop/pkg/domain/model"
 	"sort"
 )
 

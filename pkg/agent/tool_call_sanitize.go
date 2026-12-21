@@ -6,9 +6,9 @@ import (
 	"regexp"
 	"strings"
 
-	filetool "loop/pkg/agent/tool/file"
-	"loop/pkg/db"
-	domaintool "loop/pkg/domain/tool"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/db"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 var (

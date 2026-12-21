@@ -9,8 +9,8 @@ import (
 	"reflect"
 	"strings"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/domain/message"
 )
 
 type mcpResult struct {

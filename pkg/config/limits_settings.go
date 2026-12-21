@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/domain/limits"
 	"slices"
 )
 

@@ -5,7 +5,7 @@ import (
 	"image/color"
 	"strings"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // QueueMenuItem is a display snapshot of one entry in the inline overlay panel

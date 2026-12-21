@@ -7,11 +7,11 @@ import (
 	"slices"
 	"strings"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/agent/skills"
-	filetool "loop/pkg/agent/tool/file"
-	"loop/pkg/db"
-	"loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/agent/skills"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/message"
 )
 
 func isContextSummary(msg db.Message) bool {

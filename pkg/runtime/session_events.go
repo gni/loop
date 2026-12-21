@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"loop/pkg/agent"
+	"github.com/gni/loop/pkg/agent"
 )
 
 func (s *Session) event(event agent.Event) error {

@@ -7,10 +7,10 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/agent"
-	"loop/pkg/process"
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/process"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func handleChangesCommand(ctx context.Context, a *agent.Agent, showDiff bool, w io.Writer, theme style.UITheme) {

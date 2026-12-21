@@ -15,11 +15,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"loop/pkg/config"
-	"loop/pkg/domain/limits"
-	"loop/pkg/process"
-	transporthttp "loop/pkg/transport/http"
-	"loop/pkg/transport/sse"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/process"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/transport/sse"
 )
 
 type mcpTransportKind uint8

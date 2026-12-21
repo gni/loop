@@ -9,8 +9,8 @@ import (
 	"sync"
 	"testing"
 
-	"loop/pkg/db"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type singleReplyProvider struct{}

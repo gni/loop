@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	filetool "loop/pkg/agent/tool/file"
-	"loop/pkg/resources"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/resources"
 )
 
 func (a *Agent) emitOnceMemoryError(msg string) {

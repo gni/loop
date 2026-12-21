@@ -3,10 +3,10 @@ package repl
 import (
 	"os"
 
-	"loop/pkg/agent"
-	"loop/pkg/db"
-	"loop/pkg/ui"
-	"loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/interceptor"
 )
 
 func refreshREPLStatus(

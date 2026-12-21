@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"strings"
 
-	domaintool "loop/pkg/domain/tool"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 func argumentString(m map[string]any, keys []string) (string, bool, error) {

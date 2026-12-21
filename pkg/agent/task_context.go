@@ -4,11 +4,11 @@ import (
 	"context"
 	"strings"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/db"
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/task"
-	"loop/pkg/resources"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/task"
+	"github.com/gni/loop/pkg/resources"
 )
 
 func delegationUserInstructions(messages []db.Message) []string {

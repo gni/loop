@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 
-	"loop/pkg/config"
+	"github.com/gni/loop/pkg/config"
 )
 
 // Edit a candidate configuration; runtime effects happen only after validation.

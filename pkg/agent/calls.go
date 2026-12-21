@@ -5,7 +5,7 @@ import (
 	"sort"
 	"time"
 
-	"loop/pkg/db"
+	"github.com/gni/loop/pkg/db"
 )
 
 var streamSendTimeout = 500 * time.Millisecond

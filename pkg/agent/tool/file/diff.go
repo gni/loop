@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/limits"
 )
 
 type diffOp int

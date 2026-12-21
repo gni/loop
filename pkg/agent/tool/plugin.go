@@ -10,10 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/domain/evidence"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/process"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/domain/evidence"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/process"
+	"github.com/gni/loop/pkg/storage"
 )
 
 const (

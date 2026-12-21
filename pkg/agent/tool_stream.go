@@ -5,9 +5,9 @@ import (
 	"sort"
 	"strings"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/db"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/db"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 // toolStreamSequencer keeps each tool call's argument fragments together.

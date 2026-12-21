@@ -6,11 +6,11 @@ import (
 	"slices"
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
-	"loop/pkg/domain/model"
-	"loop/pkg/resources"
-	"loop/pkg/ui/slash"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/domain/model"
+	"github.com/gni/loop/pkg/resources"
+	"github.com/gni/loop/pkg/ui/slash"
 )
 
 // ExtraSlashItems lists templates and executable extensions in dispatch order.

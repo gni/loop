@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/process"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/process"
+	"github.com/gni/loop/pkg/storage"
 )
 
 const maxMCPStdioLineBytes = 8 << 20

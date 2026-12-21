@@ -7,10 +7,10 @@ import (
 	"os/signal"
 	"strings"
 
-	"loop/pkg/terminal"
-	"loop/pkg/ui/render/chrome"
-	"loop/pkg/ui/screen"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/render/chrome"
+	"github.com/gni/loop/pkg/ui/screen"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // QueueItem is a read-only display snapshot of one queued prompt.

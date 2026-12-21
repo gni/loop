@@ -10,11 +10,11 @@ import (
 
 	"github.com/alecthomas/chroma/v3/quick"
 
-	"loop/pkg/config"
-	"loop/pkg/domain/limits"
-	"loop/pkg/terminal"
-	"loop/pkg/ui/interactive"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/interactive"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // ResolveConfigCategory normalizes a category name or alias into one of the

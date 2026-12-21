@@ -3,9 +3,9 @@ package run
 import (
 	"testing"
 
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/message"
-	"loop/pkg/domain/task"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/task"
 )
 
 func TestFailedCheckRequiresCorrection(t *testing.T) {

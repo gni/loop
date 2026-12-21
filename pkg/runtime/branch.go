@@ -5,10 +5,10 @@ import (
 	"errors"
 	"fmt"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/session"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/session"
 )
 
 // SelectBranch moves the saved leaf and restores the conversation state at it.

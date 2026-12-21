@@ -6,15 +6,15 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/message"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/render/syntax"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/message"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/render/syntax"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // CollapsiblePhase marks row boundaries for an individually toggleable block.

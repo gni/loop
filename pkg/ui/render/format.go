@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/render/syntax"
-	"loop/pkg/ui/style"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/render/syntax"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func padRightCells(text string, width int) string {

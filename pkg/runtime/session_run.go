@@ -8,10 +8,10 @@ import (
 	"slices"
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/db"
-	"loop/pkg/resources"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/resources"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type Outcome struct {

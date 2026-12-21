@@ -5,7 +5,7 @@ import (
 	"io"
 	"time"
 
-	"loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/evidence"
 )
 
 type ExecutionEnvironment interface{ GetExecutionEnv() map[string]string }

@@ -3,7 +3,7 @@ package session
 import (
 	"context"
 
-	"loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/message"
 )
 
 type MessageWriter interface {

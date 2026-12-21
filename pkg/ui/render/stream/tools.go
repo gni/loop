@@ -5,12 +5,12 @@ import (
 	"io"
 	"strings"
 
-	"loop/pkg/agent"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/render/syntax"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/render/syntax"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // ObserveToolLifecycle keeps the renderer's per-call state keyed by the

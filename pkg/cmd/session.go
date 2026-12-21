@@ -8,8 +8,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"loop/pkg/db"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 var sessionCmd = &cobra.Command{

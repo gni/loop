@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/domain/limits"
 	"slices"
 )
 

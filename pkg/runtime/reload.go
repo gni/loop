@@ -3,7 +3,7 @@ package runtime
 import (
 	"errors"
 
-	"loop/pkg/agent"
+	"github.com/gni/loop/pkg/agent"
 )
 
 func (s *Session) Reload() error {

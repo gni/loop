@@ -5,11 +5,11 @@ import (
 	"strings"
 	"testing"
 
-	"loop/pkg/agent"
-	"loop/pkg/db"
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/render/stream"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/render/stream"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func TestSubagentStreamsLiveBothCollapsedAndExpanded(t *testing.T) {

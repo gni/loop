@@ -5,7 +5,7 @@ import (
 	"maps"
 	"strings"
 
-	"loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/evidence"
 	"slices"
 )
 

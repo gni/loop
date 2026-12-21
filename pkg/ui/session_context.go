@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"loop/pkg/agent"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // SessionDisplayLabel returns the short display label for a session ID and

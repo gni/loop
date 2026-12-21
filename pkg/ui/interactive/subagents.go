@@ -10,11 +10,11 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/config"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/terminal"
-	transporthttp "loop/pkg/transport/http"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/terminal"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func parseCSVTokens(raw string) []string {

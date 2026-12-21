@@ -7,7 +7,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/storage"
 )
 
 type configFileUpdate struct {

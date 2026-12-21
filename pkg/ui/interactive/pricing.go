@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/config"
-	"loop/pkg/domain/model"
-	"loop/pkg/terminal"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/domain/model"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 const modelPricingMenuTitle = "model pricing (per 1m tokens)"

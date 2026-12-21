@@ -6,12 +6,12 @@ import (
 	"io"
 	"path/filepath"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
-	"loop/pkg/terminal"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/render/chrome"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/render/chrome"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func GetPromptSymbol(_ *config.Config) string {

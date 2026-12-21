@@ -15,10 +15,10 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/config"
-	"loop/pkg/crypt"
-	"loop/pkg/storage"
-	transporthttp "loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/crypt"
+	"github.com/gni/loop/pkg/storage"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
 	"slices"
 )
 

@@ -9,10 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/config"
-	"loop/pkg/domain/message"
-	"loop/pkg/resources"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/resources"
 	"slices"
 )
 

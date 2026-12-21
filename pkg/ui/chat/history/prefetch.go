@@ -5,11 +5,11 @@ import (
 	"io"
 	"os"
 
-	"loop/pkg/config"
-	"loop/pkg/ui"
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/render/scrollback"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/render/scrollback"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type historyPageJob struct {

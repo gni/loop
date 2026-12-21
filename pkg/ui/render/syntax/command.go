@@ -5,7 +5,7 @@ import (
 	"strings"
 	"unicode"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // BashCommandHighlighter highlights shell commands line-by-line while detecting

@@ -11,8 +11,8 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/domain/diagnostic"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/domain/diagnostic"
+	"github.com/gni/loop/pkg/storage"
 )
 
 type FileObservation struct {

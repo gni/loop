@@ -16,10 +16,10 @@ import (
 
 	"golang.org/x/term"
 
-	"loop/pkg/config"
-	"loop/pkg/terminal"
-	"loop/pkg/ui/screen"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/screen"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // Check short writes as well as explicit terminal errors before waiting on input.

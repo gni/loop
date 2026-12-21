@@ -5,10 +5,10 @@ import (
 	"io"
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/crypt"
-	"loop/pkg/resources"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/crypt"
+	"github.com/gni/loop/pkg/resources"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func handleCryptCommand(a *agent.Agent, parts []string, w io.Writer) {

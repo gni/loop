@@ -6,7 +6,7 @@ import (
 	"reflect"
 	"slices"
 
-	"loop/pkg/domain/model"
+	"github.com/gni/loop/pkg/domain/model"
 )
 
 func cloneOAuthConfig(oauth *OAuthConfig) *OAuthConfig {

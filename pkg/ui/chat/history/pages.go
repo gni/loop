@@ -7,9 +7,9 @@ import (
 	"io"
 	"os"
 
-	"loop/pkg/db"
-	"loop/pkg/ui"
-	"loop/pkg/ui/render/scrollback"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/render/scrollback"
 )
 
 type displayHistorySource interface {

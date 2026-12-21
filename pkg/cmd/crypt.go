@@ -12,10 +12,10 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"loop/pkg/config"
-	"loop/pkg/crypt"
-	"loop/pkg/resources"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/crypt"
+	"github.com/gni/loop/pkg/resources"
+	"github.com/gni/loop/pkg/storage"
 )
 
 const maxPassphraseLineBytes = 4096

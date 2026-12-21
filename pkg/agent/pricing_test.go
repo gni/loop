@@ -12,10 +12,10 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/model"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/model"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func TestCalculateSessionCostRetroactiveAndSubagents(t *testing.T) {

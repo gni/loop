@@ -5,7 +5,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // PromptRow retains source rune positions so navigation and drawing agree.

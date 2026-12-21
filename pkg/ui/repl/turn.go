@@ -7,15 +7,15 @@ import (
 	"os"
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/db"
-	"loop/pkg/resources"
-	"loop/pkg/ui"
-	"loop/pkg/ui/commands"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/render/chrome"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/resources"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/commands"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/render/chrome"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func renderTurnPromptHeader(

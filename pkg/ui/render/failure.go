@@ -6,10 +6,10 @@ import (
 	"regexp"
 	"strings"
 
-	"loop/pkg/domain/diagnostic"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/render/scrollback"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/domain/diagnostic"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/render/scrollback"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 var failureHTTPStatus = regexp.MustCompile(`\b(?:http(?: status(?: code)?)?|status(?: code)?)[\s:=]+(401|403|429|500|502|503|504)\b`)

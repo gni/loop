@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/config"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // RunNostopSetup commits neither choice until a valid interval is confirmed.

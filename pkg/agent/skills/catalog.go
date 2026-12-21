@@ -4,8 +4,8 @@ import (
 	"sort"
 	"strings"
 
-	"loop/pkg/agent/tool"
-	filetool "loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/agent/tool"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
 )
 
 func Relevant(skills []tool.Skill, query string, budget int) []tool.Skill {

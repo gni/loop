@@ -9,9 +9,9 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"loop/pkg/terminal"
-	"loop/pkg/ui/screen"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/screen"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 const (

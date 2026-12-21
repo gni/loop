@@ -12,9 +12,9 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"loop/pkg/domain/evidence"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/domain/evidence"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/storage"
 )
 
 // MutationError reports a completed replacement whose durability could not be

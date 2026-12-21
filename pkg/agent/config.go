@@ -6,11 +6,11 @@ import (
 	"net/http"
 	"reflect"
 
-	"loop/pkg/agent/skills"
-	"loop/pkg/agent/tool"
-	"loop/pkg/config"
-	"loop/pkg/domain/limits"
-	transporthttp "loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/agent/skills"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/domain/limits"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
 )
 
 // ConfigApplyError reports a configuration that was committed before a

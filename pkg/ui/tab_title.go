@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/agent"
-	"loop/pkg/terminal"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/terminal"
 )
 
 var tabTitleSpinnerFrames = [...]string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/db"
-	"loop/pkg/domain/session"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/session"
 )
 
 // SessionNameSnapshot includes whether metadata was loaded for the active ID.

@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	"loop/pkg/terminal"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // Cell stores one terminal grid cell with grapheme text and bounded SGR state.

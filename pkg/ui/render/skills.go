@@ -5,9 +5,9 @@ import (
 	"io"
 	"strings"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func RenderSkills(w io.Writer, skills []tool.Skill, theme style.UITheme) {

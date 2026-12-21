@@ -1,6 +1,6 @@
 package interactive
 
-import "loop/pkg/ui/input"
+import "github.com/gni/loop/pkg/ui/input"
 
 // ParseMouseEvent decodes SGR (\x1b[<b;x;yM/m) and X10 (\x1b[M + 3 bytes) mouse reports.
 // Returned coordinates x, y are 1-based terminal columns and rows.

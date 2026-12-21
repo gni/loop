@@ -7,9 +7,9 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"loop/pkg/db"
-	"loop/pkg/domain/session"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/session"
+	"github.com/gni/loop/pkg/storage"
 )
 
 func sessionStore() (*db.JSONLStore, error) {

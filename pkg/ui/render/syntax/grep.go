@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // Native grep uses path:line: source for matches and path:line- source for

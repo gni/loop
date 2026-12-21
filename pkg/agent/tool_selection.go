@@ -5,10 +5,10 @@ import (
 	"slices"
 	"strings"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/agent/tool"
-	"loop/pkg/config"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/config"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 func (a *Agent) exposeDiscoveredTools(ctx context.Context, names ...string) {

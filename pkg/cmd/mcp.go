@@ -5,8 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"loop/pkg/config"
-	"loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/ui/render"
 )
 
 var mcpCmd = &cobra.Command{

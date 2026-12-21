@@ -6,8 +6,8 @@ import (
 	"net/url"
 	"strings"
 
-	"loop/pkg/domain/message"
-	transport "loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/domain/message"
+	transport "github.com/gni/loop/pkg/transport/http"
 )
 
 type geminiProtocol struct{}

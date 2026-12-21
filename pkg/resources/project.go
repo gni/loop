@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/ignore"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/ignore"
+	"github.com/gni/loop/pkg/storage"
 	"slices"
 )
 

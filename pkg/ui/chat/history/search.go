@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"loop/pkg/ui"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // Find searches rendered chat, loading earlier disk-backed pages only as needed.

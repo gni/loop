@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/domain/limits"
 )
 
 const (

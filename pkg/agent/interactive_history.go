@@ -3,7 +3,7 @@ package agent
 import (
 	"fmt"
 
-	"loop/pkg/db"
+	"github.com/gni/loop/pkg/db"
 )
 
 // AppendInteractiveMessage records foreground input outside the model loop.

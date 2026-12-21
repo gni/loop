@@ -12,16 +12,16 @@ import (
 	"strings"
 	"sync"
 
-	"loop/pkg/agent"
-	"loop/pkg/agent/skills"
-	"loop/pkg/agent/tool"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/message"
-	domainsession "loop/pkg/domain/session"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/resources"
-	transporthttp "loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/agent/skills"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/message"
+	domainsession "github.com/gni/loop/pkg/domain/session"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/resources"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
 )
 
 var ErrBusy = errors.New("session is already running; use steer or follow_up")

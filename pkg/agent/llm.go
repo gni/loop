@@ -9,11 +9,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/agent/tool"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/message"
 )
 
 // providerState owns settings and provider replacement. Runs use an immutable

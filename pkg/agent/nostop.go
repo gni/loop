@@ -11,11 +11,11 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/db"
-	transporthttp "loop/pkg/transport/http"
-	"loop/pkg/transport/retry"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/db"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/transport/retry"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 var (

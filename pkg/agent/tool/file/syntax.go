@@ -12,9 +12,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/domain/diagnostic"
-	"loop/pkg/domain/evidence"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/domain/diagnostic"
+	"github.com/gni/loop/pkg/domain/evidence"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 // ValidateSyntax inspects modified file content for syntax errors using standard

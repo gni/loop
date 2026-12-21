@@ -7,12 +7,12 @@ import (
 	"io"
 	"strings"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/db"
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/limits"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/limits"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func recordRenderedToolResult(sr StreamRenderer, index int, call db.ToolCall, output string, failed bool, stats *evidence.LineChanges) {

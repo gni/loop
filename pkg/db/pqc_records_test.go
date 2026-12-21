@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"loop/pkg/crypt"
-	"loop/pkg/domain/session"
+	"github.com/gni/loop/pkg/crypt"
+	"github.com/gni/loop/pkg/domain/session"
 )
 
 func TestDecodeSessionRecordRejectsInvalidPQCEnvelope(t *testing.T) {

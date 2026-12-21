@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/domain/diagnostic"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/domain/diagnostic"
 )
 
 var diagnosticHints = map[diagnostic.Code]string{

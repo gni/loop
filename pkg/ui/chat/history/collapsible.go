@@ -6,10 +6,10 @@ import (
 	"maps"
 	"strings"
 
-	"loop/pkg/ui"
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/render/scrollback"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/render/scrollback"
+	"github.com/gni/loop/pkg/ui/style"
 	"slices"
 )
 

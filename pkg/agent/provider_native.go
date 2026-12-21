@@ -11,13 +11,13 @@ import (
 	"sync/atomic"
 	"time"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/db"
-	"loop/pkg/domain/message"
-	domaintool "loop/pkg/domain/tool"
-	transporthttp "loop/pkg/transport/http"
-	transportllm "loop/pkg/transport/llm"
-	"loop/pkg/transport/sse"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/message"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
+	transportllm "github.com/gni/loop/pkg/transport/llm"
+	"github.com/gni/loop/pkg/transport/sse"
 )
 
 type nativeUsage struct {

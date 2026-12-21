@@ -3,9 +3,9 @@ package ui
 import (
 	"io"
 
-	"loop/pkg/agent"
-	"loop/pkg/terminal"
-	"loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/interceptor"
 )
 
 func HandleResize(w io.Writer, a *agent.Agent, kiReader *interceptor.KeyInterceptorReader) {

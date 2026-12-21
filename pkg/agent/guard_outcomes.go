@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/domain/diagnostic"
-	"loop/pkg/domain/evidence"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/domain/diagnostic"
+	"github.com/gni/loop/pkg/domain/evidence"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/storage"
 )
 
 const maxGuardOutcomes = 128

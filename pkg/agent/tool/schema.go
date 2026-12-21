@@ -10,9 +10,9 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 
-	filetool "loop/pkg/agent/tool/file"
-	"loop/pkg/domain/diagnostic"
-	domaintool "loop/pkg/domain/tool"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/domain/diagnostic"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 type compiledSchema struct {

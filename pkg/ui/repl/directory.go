@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/config"
+	"github.com/gni/loop/pkg/config"
 )
 
 // manualShell owns the directory of user-entered commands. Project resources,

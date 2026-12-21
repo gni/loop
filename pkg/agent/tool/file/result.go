@@ -1,9 +1,9 @@
 package file
 
 import (
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/message"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/message"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 // Text and image reads share argument checks, path resolution, limits, locking

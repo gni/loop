@@ -7,9 +7,9 @@ import (
 	"sort"
 	"strings"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/agent/tool"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/agent/tool"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 type toolSearchArgs struct {

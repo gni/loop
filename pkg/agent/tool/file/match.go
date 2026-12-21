@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/domain/diagnostic"
+	"github.com/gni/loop/pkg/domain/diagnostic"
 )
 
 type textMatch struct {

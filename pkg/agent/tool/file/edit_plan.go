@@ -6,8 +6,8 @@ import (
 	"sort"
 	"strings"
 
-	"loop/pkg/domain/diagnostic"
-	"loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/domain/diagnostic"
+	"github.com/gni/loop/pkg/domain/limits"
 )
 
 // ApplyEdits plans a complete edit in memory. On failure it returns the original

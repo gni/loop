@@ -9,7 +9,7 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/domain/limits"
 )
 
 // isAskUserToolName covers the aliases recognized by the tool registry.

@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/message"
 )
 
 func TestFailFastOnlyBatchesInspections(t *testing.T) {

@@ -5,9 +5,9 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type discardSizedWriter struct {

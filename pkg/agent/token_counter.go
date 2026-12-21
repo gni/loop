@@ -12,10 +12,10 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/db"
-	"loop/pkg/storage"
-	transporthttp "loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/storage"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
 )
 
 type cachedTokenCount struct {

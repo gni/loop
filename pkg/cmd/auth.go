@@ -7,8 +7,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"loop/pkg/auth"
-	"loop/pkg/config"
+	"github.com/gni/loop/pkg/auth"
+	"github.com/gni/loop/pkg/config"
 )
 
 func credentialCommand(mcp bool) *cobra.Command {

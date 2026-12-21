@@ -3,7 +3,7 @@ package agent
 import (
 	"time"
 
-	"loop/pkg/db"
+	"github.com/gni/loop/pkg/db"
 )
 
 // One compact event per inference, only when a machine-readable sink exists.

@@ -9,9 +9,9 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/domain/document"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/domain/document"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/storage"
 )
 
 type attachmentSourceKey struct{}

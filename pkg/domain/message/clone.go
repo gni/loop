@@ -1,8 +1,8 @@
 package message
 
 import (
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/task"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/task"
 	"slices"
 )
 

@@ -14,10 +14,10 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/auth"
-	"loop/pkg/config"
-	"loop/pkg/process"
-	transporthttp "loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/auth"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/process"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
 )
 
 type Check struct{ Name, Status, Detail, Next string }

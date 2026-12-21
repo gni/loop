@@ -6,7 +6,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/domain/tool"
 )
 
 // ReadBackgroundTaskOutput serializes each process snapshot with its cursor

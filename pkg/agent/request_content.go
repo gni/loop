@@ -3,8 +3,8 @@ package agent
 import (
 	"strings"
 
-	"loop/pkg/db"
-	"loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/message"
 )
 
 // Tool results use one text body across providers. Normalize it before budgeting

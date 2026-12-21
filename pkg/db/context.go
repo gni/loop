@@ -6,7 +6,7 @@ import (
 	"io"
 	"path/filepath"
 
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/storage"
 )
 
 // File locks precede the cache mutex. Waiting for another process must never

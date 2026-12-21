@@ -6,12 +6,12 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
-	"loop/pkg/ui"
-	"loop/pkg/ui/interactive"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/interactive"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func handleNostopCommand(a *agent.Agent, parts []string, theme *style.UITheme, w io.Writer, reader *interceptor.KeyInterceptorReader) {

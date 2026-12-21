@@ -1,8 +1,8 @@
 package config
 
 import (
-	"loop/pkg/domain/limits"
-	"loop/pkg/domain/model"
+	"github.com/gni/loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/domain/model"
 )
 
 type MCPServerConfig struct {

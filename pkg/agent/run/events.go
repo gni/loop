@@ -5,8 +5,8 @@ import (
 	"strings"
 	"sync"
 
-	"loop/pkg/domain/message"
-	"loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/tool"
 	"slices"
 )
 

@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func TestShellTextInHistoryAndStream(t *testing.T) {

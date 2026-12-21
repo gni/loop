@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/storage"
 )
 
 const (

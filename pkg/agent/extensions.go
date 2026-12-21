@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/config"
-	"loop/pkg/resources"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/resources"
 )
 
 // resolvePathWithAncestors resolves symlinks for path, walking up to the deepest

@@ -7,9 +7,9 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/agent"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // StreamOptions contains presentation settings and an optional UI preparation hook.

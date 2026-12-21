@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"time"
 
-	"loop/pkg/domain/evidence"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/domain/evidence"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 type ToolResult = domaintool.ToolResult

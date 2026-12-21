@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"io"
 
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/slash"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/slash"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func RenderHelp(w io.Writer, theme style.UITheme) {

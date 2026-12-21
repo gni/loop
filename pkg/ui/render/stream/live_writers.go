@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/render/syntax"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/render/syntax"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func (sr *StreamRenderer) writeLiveBashLocked(view *liveCallView, delta string) {

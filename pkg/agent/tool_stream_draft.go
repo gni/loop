@@ -6,8 +6,8 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	filetool "loop/pkg/agent/tool/file"
-	domaintool "loop/pkg/domain/tool"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 const (

@@ -4,9 +4,9 @@ import (
 	"os"
 	"strings"
 
-	filetool "loop/pkg/agent/tool/file"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/storage"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/storage"
 )
 
 func PreviewToolDiff(a *Agent, toolName, arguments string) string {

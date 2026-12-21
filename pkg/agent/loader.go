@@ -7,7 +7,7 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type turnLoader struct {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"io"
 
-	"loop/pkg/terminal"
+	"github.com/gni/loop/pkg/terminal"
 )
 
 func ClearTerminalForStartup(w io.Writer) {

@@ -7,8 +7,8 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"loop/pkg/ui/render/syntax"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/render/syntax"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 const (

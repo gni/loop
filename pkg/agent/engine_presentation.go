@@ -3,9 +3,9 @@ package agent
 import (
 	"bytes"
 	"fmt"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/ui/style"
 	"io"
-	"loop/pkg/domain/evidence"
-	"loop/pkg/ui/style"
 )
 
 type EngineRenderer interface {

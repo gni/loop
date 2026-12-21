@@ -6,10 +6,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"loop/pkg/agent"
-	"loop/pkg/resources"
-	"loop/pkg/ui"
-	"loop/pkg/ui/slash"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/resources"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/slash"
 	"slices"
 )
 

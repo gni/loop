@@ -11,16 +11,16 @@ import (
 
 	"golang.org/x/term"
 
-	"loop/pkg/agent"
-	"loop/pkg/agent/tool"
-	filetool "loop/pkg/agent/tool/file"
-	"loop/pkg/db"
-	"loop/pkg/domain/output"
-	"loop/pkg/process"
-	"loop/pkg/ui"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/render/syntax"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/agent/tool"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/output"
+	"github.com/gni/loop/pkg/process"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/render/syntax"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 const maxManualCommandCaptureBytes = 512 << 10

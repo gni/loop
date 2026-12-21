@@ -14,16 +14,16 @@ import (
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
-	"loop/pkg/crypt"
-	"loop/pkg/db"
-	"loop/pkg/resources"
-	"loop/pkg/runtime"
-	"loop/pkg/terminal"
-	"loop/pkg/ui"
-	"loop/pkg/ui/interactive"
-	"loop/pkg/ui/repl"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/crypt"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/resources"
+	"github.com/gni/loop/pkg/runtime"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/interactive"
+	"github.com/gni/loop/pkg/ui/repl"
 )
 
 var outputMode string

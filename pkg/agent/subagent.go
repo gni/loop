@@ -13,15 +13,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/agent/tool"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/message"
-	domaintool "loop/pkg/domain/tool"
-	transporthttp "loop/pkg/transport/http"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/message"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 const maxRetainedSubagentRuns = 40

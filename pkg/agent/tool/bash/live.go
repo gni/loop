@@ -8,9 +8,9 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"loop/pkg/domain/limits"
-	"loop/pkg/domain/output"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/domain/output"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 // liveShellOutput serializes stdout and stderr before they reach the terminal.

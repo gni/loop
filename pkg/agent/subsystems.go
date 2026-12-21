@@ -8,11 +8,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/db"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/resources"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/db"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/resources"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // sessionHooks wires runtime session orchestration and external callbacks into Agent.

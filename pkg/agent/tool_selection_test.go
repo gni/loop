@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/agent/tool"
-	"loop/pkg/config"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/config"
 )
 
 func testAgent(t testing.TB) *Agent {

@@ -14,7 +14,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/storage"
 )
 
 const (

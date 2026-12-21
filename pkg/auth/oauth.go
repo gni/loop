@@ -18,8 +18,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"loop/pkg/config"
-	transporthttp "loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/config"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
 )
 
 func (s *Store) Login(ctx context.Context, name string, profile config.ProviderConfig, device bool, notify func(string)) error {

@@ -4,9 +4,9 @@ import (
 	"errors"
 	"os/exec"
 
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/output"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/output"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 const taskStatusTailBytes = 4000

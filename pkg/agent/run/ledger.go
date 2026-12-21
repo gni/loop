@@ -10,9 +10,9 @@ import (
 	"slices"
 	"strings"
 
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/task"
-	"loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/task"
+	"github.com/gni/loop/pkg/domain/tool"
 )
 
 func ProgressVersion(ctx context.Context) uint64 {

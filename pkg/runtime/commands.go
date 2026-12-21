@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/resources"
+	"github.com/gni/loop/pkg/resources"
 )
 
 func (s *Session) Commands() []resources.Command {

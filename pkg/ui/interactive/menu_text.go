@@ -4,7 +4,7 @@ import (
 	"strings"
 	"unicode"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // Keep untrusted names and instructions on the rows reserved for the panel.

@@ -3,8 +3,8 @@ package db
 import (
 	"context"
 
-	"loop/pkg/domain/message"
-	"loop/pkg/domain/session"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/session"
 )
 
 func (s *JSONLStore) Usage(id string) (message.Usage, error) {

@@ -4,8 +4,8 @@ import (
 	"context"
 	"os"
 
-	"loop/pkg/domain/message"
-	"loop/pkg/domain/session"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/session"
 )
 
 // CheckpointSessionContext appends only new messages when saved context remains

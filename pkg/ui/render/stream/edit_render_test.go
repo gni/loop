@@ -10,13 +10,13 @@ import (
 	"strings"
 	"testing"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/evidence"
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/render/stream"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/render/stream"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type testEngineRenderer struct {

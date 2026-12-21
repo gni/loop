@@ -7,8 +7,8 @@ import (
 	"net/url"
 	"strings"
 
-	"loop/pkg/config"
-	transporthttp "loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/config"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
 )
 
 func (s *Store) Discover(ctx context.Context, resource string) (*config.OAuthConfig, error) {

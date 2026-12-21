@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	"loop/pkg/terminal"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // ConsoleControls describes one input frame. Hooks update cursor bookkeeping

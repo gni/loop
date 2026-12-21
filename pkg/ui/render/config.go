@@ -5,9 +5,9 @@ import (
 	"io"
 	"strings"
 
-	"loop/pkg/config"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type configKVPair struct {

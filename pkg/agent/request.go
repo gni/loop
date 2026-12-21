@@ -6,14 +6,14 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/limits"
-	"loop/pkg/domain/message"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/storage"
-	transportllm "loop/pkg/transport/llm"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/domain/message"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/storage"
+	transportllm "github.com/gni/loop/pkg/transport/llm"
 )
 
 const nonFileToolMaxBytes = 8192

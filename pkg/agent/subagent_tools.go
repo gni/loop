@@ -8,11 +8,11 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/agent/tool"
-	filetool "loop/pkg/agent/tool/file"
-	"loop/pkg/config"
-	domaintool "loop/pkg/domain/tool"
-	transporthttp "loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/agent/tool"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/config"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
 )
 
 type callAwareToolExecutor interface {

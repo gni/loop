@@ -6,7 +6,7 @@ import (
 	"strings"
 	"sync"
 
-	domaintool "loop/pkg/domain/tool"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 	"slices"
 )
 

@@ -3,8 +3,8 @@ package agent
 import (
 	"strings"
 
-	"loop/pkg/domain/output"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/domain/output"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // CompressionSummaryPreview limits the terminal output without changing the

@@ -13,10 +13,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"loop/pkg/agent/tool/file"
-	"loop/pkg/domain/limits"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/domain/limits"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/storage"
 )
 
 type grepArgs struct {

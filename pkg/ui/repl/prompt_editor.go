@@ -5,10 +5,10 @@ import (
 	"os"
 	"unicode/utf8"
 
-	"loop/pkg/agent"
-	"loop/pkg/ui"
-	"loop/pkg/ui/input"
-	"loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/input"
+	"github.com/gni/loop/pkg/ui/interceptor"
 	"slices"
 )
 

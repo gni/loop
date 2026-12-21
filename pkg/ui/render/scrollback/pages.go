@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // HistoryPageSize counts terminal rows, including wrapped tool output.

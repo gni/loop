@@ -9,12 +9,12 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/message"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/message"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func (a *Agent) formatTurnElapsedLine(startTime time.Time, theme style.UITheme, showMicroseconds bool) string {

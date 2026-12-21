@@ -6,8 +6,8 @@ import (
 	"os"
 	"strings"
 
-	"loop/pkg/domain/session"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/domain/session"
+	"github.com/gni/loop/pkg/storage"
 )
 
 func (s *JSONLStore) Branch(sessionID, entryID string) (err error) {

@@ -14,10 +14,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"loop/pkg/domain/limits"
-	"loop/pkg/terminal"
-	"loop/pkg/ui/input"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/input"
+	"github.com/gni/loop/pkg/ui/style"
 	"slices"
 )
 

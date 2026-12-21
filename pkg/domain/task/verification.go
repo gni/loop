@@ -3,7 +3,7 @@ package task
 import (
 	"time"
 
-	"loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/evidence"
 )
 
 type Verification struct {

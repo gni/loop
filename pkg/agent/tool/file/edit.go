@@ -4,11 +4,11 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/domain/diagnostic"
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/limits"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/domain/diagnostic"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/limits"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/storage"
 )
 
 type editTool struct{}

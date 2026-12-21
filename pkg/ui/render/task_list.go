@@ -7,11 +7,11 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/agent"
-	"loop/pkg/domain/task"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/render/scrollback"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/domain/task"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/render/scrollback"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func RenderBackgroundTasks(w io.Writer, tasks []agent.TaskInfo, theme style.UITheme) {

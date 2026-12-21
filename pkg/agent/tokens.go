@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/message"
 )
 
 const (

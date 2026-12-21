@@ -7,10 +7,10 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"loop/pkg/buildinfo"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/ui"
+	"github.com/gni/loop/pkg/buildinfo"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/ui"
 )
 
 var rootCmd = &cobra.Command{

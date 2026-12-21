@@ -4,7 +4,7 @@ package slash
 import (
 	"slices"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type Item struct {

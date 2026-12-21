@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"loop/pkg/domain/model"
+	"github.com/gni/loop/pkg/domain/model"
 )
 
 func TestModelPricingCostLookupAndPersistence(t *testing.T) {

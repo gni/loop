@@ -6,8 +6,8 @@ import (
 	"io"
 	"strings"
 
-	"loop/pkg/ui/render/syntax"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/render/syntax"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func thinkingBaseColor(theme style.UITheme) color.Color {

@@ -5,12 +5,12 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/agent/tool"
-	bashtool "loop/pkg/agent/tool/bash"
-	"loop/pkg/db"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/agent/tool"
+	bashtool "github.com/gni/loop/pkg/agent/tool/bash"
+	"github.com/gni/loop/pkg/db"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type callPlan struct {

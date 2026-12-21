@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/domain/evidence"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/render/syntax"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/domain/evidence"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/render/syntax"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // liveCallView records what the terminal has already displayed for a call.

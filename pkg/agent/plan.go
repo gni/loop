@@ -3,8 +3,8 @@ package agent
 import (
 	"context"
 
-	"loop/pkg/agent/run"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/agent/run"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 func currentTaskPlan(ctx context.Context, fallback func() []domaintool.TodoItem) []domaintool.TodoItem {

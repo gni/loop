@@ -8,10 +8,10 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/crypt"
-	"loop/pkg/domain/message"
-	"loop/pkg/domain/session"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/crypt"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/session"
+	"github.com/gni/loop/pkg/storage"
 )
 
 func (s *JSONLStore) GetSessions() ([]session.SessionInfo, error) {

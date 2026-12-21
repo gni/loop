@@ -2,7 +2,7 @@ package runtime
 
 import (
 	"fmt"
-	"loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/agent/tool"
 )
 
 func (s *Session) validateTools(names []string) error {

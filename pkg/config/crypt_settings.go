@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/crypt"
+	"github.com/gni/loop/pkg/crypt"
 	"slices"
 )
 

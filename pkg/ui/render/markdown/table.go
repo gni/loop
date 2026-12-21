@@ -5,8 +5,8 @@ import (
 	"io"
 	"strings"
 
-	"loop/pkg/terminal"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 const maxMarkdownTableLineBytes = 32 * 1024

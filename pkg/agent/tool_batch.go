@@ -3,7 +3,7 @@ package agent
 import (
 	"sync"
 
-	"loop/pkg/db"
+	"github.com/gni/loop/pkg/db"
 )
 
 // ToolPhase is a single tool call's execution state, independent of UI output.

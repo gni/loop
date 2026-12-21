@@ -7,9 +7,9 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/db"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func (a *Agent) RunObserver(sessionID string) func(run.Event) error {

@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/message"
 )
 
 const (

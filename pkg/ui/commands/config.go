@@ -7,16 +7,16 @@ import (
 	"os"
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/terminal"
-	"loop/pkg/ui"
-	"loop/pkg/ui/interactive"
-	isettings "loop/pkg/ui/interactive/settings"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/interactive"
+	isettings "github.com/gni/loop/pkg/ui/interactive/settings"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func handleConfigCommand(

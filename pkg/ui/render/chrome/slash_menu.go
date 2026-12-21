@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/ui/slash"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/slash"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type SlashCommandItem = slash.Item

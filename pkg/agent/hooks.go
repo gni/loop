@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/db"
-	"loop/pkg/process"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/process"
 )
 
 func (a *Agent) executeHookScript(script string, payload any) (string, string, error) {

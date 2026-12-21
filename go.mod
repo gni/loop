@@ -1,4 +1,4 @@
-module loop
+module github.com/gni/loop
 
 go 1.26.1
 

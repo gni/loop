@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/storage"
 )
 
 // Spill files can exceed the ordinary read limit. Scan bounded chunks and

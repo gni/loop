@@ -7,9 +7,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/db"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // toolProgressWriter keeps live shell output and a redraw in the same critical

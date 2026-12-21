@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/domain/message"
-	"loop/pkg/transport/retry"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/transport/retry"
 )
 
 type Status string

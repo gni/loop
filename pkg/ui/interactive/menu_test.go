@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"loop/pkg/config"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func TestFinalizeConfigModal(t *testing.T) {

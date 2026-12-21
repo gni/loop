@@ -5,8 +5,8 @@ import (
 	"strings"
 	"sync"
 
-	"loop/pkg/agent/tool"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/agent/tool"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 type GuidedPhase string

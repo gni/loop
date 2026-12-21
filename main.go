@@ -6,10 +6,10 @@ import (
 	"os"
 	"time"
 
+	"github.com/gni/loop/pkg/cmd"
+	"github.com/gni/loop/pkg/lifecycle"
+	"github.com/gni/loop/pkg/terminal"
 	termpkg "golang.org/x/term"
-	"loop/pkg/cmd"
-	"loop/pkg/lifecycle"
-	"loop/pkg/terminal"
 )
 
 func main() {

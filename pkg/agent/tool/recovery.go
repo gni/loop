@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	filetool "loop/pkg/agent/tool/file"
-	"loop/pkg/domain/diagnostic"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/domain/diagnostic"
 )
 
 func RecoveryFor(name, arguments string, err error) *diagnostic.Recovery {

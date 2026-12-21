@@ -6,7 +6,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"loop/pkg/config"
+	"github.com/gni/loop/pkg/config"
 )
 
 var (

@@ -7,16 +7,16 @@ import (
 	"strings"
 	"testing"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
-	"loop/pkg/domain/model"
-	"loop/pkg/resources"
-	"loop/pkg/ui"
-	"loop/pkg/ui/commands"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/slash"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/domain/model"
+	"github.com/gni/loop/pkg/resources"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/commands"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/slash"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func completionAgent(t *testing.T) *agent.Agent {

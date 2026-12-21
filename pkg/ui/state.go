@@ -6,8 +6,8 @@ import (
 	"sync"
 	"sync/atomic"
 
-	"loop/pkg/agent"
-	"loop/pkg/terminal"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/terminal"
 )
 
 var activeUI atomic.Pointer[AgentUIImpl]

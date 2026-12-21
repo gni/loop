@@ -14,8 +14,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/db"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/db"
 )
 
 // WireExchange describes an outgoing HTTP wire request for debug logging.

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/domain/output"
+	"github.com/gni/loop/pkg/domain/output"
 )
 
 // MaxOSC52PayloadBytes caps raw text encoded into an OSC 52 escape sequence so

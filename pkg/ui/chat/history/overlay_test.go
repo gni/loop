@@ -5,10 +5,10 @@ import (
 	"strings"
 	"testing"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
-	"loop/pkg/ui/render/scrollback"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/ui/render/scrollback"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func TestStickyQuestionUsesSingleEllipsis(t *testing.T) {

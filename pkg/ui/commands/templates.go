@@ -3,9 +3,9 @@ package commands
 import (
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/resources"
-	"loop/pkg/ui/slash"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/resources"
+	"github.com/gni/loop/pkg/ui/slash"
 )
 
 // ExpandPromptTemplate runs before local dispatch. Never turn a built-in or

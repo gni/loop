@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/agent/tool/file"
-	"loop/pkg/domain/limits"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/domain/limits"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 type findArgs struct {

@@ -10,7 +10,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/storage"
 )
 
 func CanonicalWorkspace(path string) (string, error) {

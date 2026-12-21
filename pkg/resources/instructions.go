@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/storage"
 	"slices"
 )
 

@@ -10,9 +10,9 @@ import (
 	"strings"
 	"sync"
 
-	filetool "loop/pkg/agent/tool/file"
-	"loop/pkg/domain/ignore"
-	"loop/pkg/storage"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/domain/ignore"
+	"github.com/gni/loop/pkg/storage"
 )
 
 // RelSlashPath resolves targetPath relative to workspaceRoot and normalizes separators to forward slashes.

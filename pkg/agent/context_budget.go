@@ -4,11 +4,11 @@ import (
 	"sort"
 	"strings"
 
-	filetool "loop/pkg/agent/tool/file"
-	"loop/pkg/db"
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/message"
-	domaintool "loop/pkg/domain/tool"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/message"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 // ContextBudget describes the last preflight allocation. Breakdown values are

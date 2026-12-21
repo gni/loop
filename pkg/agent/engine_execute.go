@@ -8,10 +8,10 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/db"
-	"loop/pkg/domain/evidence"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/evidence"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func formatRunningToolsLabel(plans []callPlan, completed []bool) string {

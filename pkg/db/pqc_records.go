@@ -7,8 +7,8 @@ import (
 	"io"
 	"path/filepath"
 
-	"loop/pkg/crypt"
-	"loop/pkg/domain/session"
+	"github.com/gni/loop/pkg/crypt"
+	"github.com/gni/loop/pkg/domain/session"
 )
 
 type sealedSessionMessageMeta struct {

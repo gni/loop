@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func TestSetPromptHintDoesNotArmCtrlDConfirmation(t *testing.T) {

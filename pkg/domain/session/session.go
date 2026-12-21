@@ -9,7 +9,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/message"
 )
 
 var sessionIDRegex = regexp.MustCompile(`^[a-zA-Z0-9_\-]+$`)

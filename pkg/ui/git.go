@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/resources"
+	"github.com/gni/loop/pkg/resources"
 )
 
 var (

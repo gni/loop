@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type ScrollReplacer interface {

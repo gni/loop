@@ -10,12 +10,12 @@ import (
 	"strconv"
 	"strings"
 
-	filetool "loop/pkg/agent/tool/file"
-	"loop/pkg/domain/evidence"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/render/syntax"
-	"loop/pkg/ui/style"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/domain/evidence"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/render/syntax"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type ToolRenderStatus uint8

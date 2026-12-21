@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"time"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/message"
-	"loop/pkg/domain/task"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/task"
 )
 
 type RunStatus = run.Status

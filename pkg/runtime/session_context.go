@@ -4,11 +4,11 @@ import (
 	"context"
 	"slices"
 
-	"loop/pkg/agent"
-	"loop/pkg/db"
-	"loop/pkg/domain/message"
-	domainsession "loop/pkg/domain/session"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/message"
+	domainsession "github.com/gni/loop/pkg/domain/session"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 func (s *Session) adoptInteractive(messages []db.Message, tools []string, id string) error {

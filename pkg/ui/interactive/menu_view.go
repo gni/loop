@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type hitRect struct {

@@ -3,9 +3,9 @@ package agent
 import (
 	"context"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/agent/tool"
-	"loop/pkg/db"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/db"
 )
 
 type readResultChecker interface {

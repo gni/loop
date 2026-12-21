@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	domaintool "loop/pkg/domain/tool"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 type AskUserOption = domaintool.AskUserOption

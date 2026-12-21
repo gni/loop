@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/agent/skills"
-	"loop/pkg/agent/tool"
-	"loop/pkg/resources"
+	"github.com/gni/loop/pkg/agent/skills"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/resources"
 	"slices"
 )
 

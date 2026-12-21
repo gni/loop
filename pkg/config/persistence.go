@@ -11,8 +11,8 @@ import (
 	"strings"
 	"sync"
 
-	"loop/pkg/crypt"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/crypt"
+	"github.com/gni/loop/pkg/storage"
 	"slices"
 )
 

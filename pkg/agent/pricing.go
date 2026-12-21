@@ -3,9 +3,9 @@ package agent
 import (
 	"sort"
 
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/model"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/model"
 )
 
 // ModelUsageBreakdown holds aggregated token and cost metrics for one model bucket.

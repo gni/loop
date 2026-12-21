@@ -12,9 +12,9 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/config"
-	"loop/pkg/runtime"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/runtime"
+	"github.com/gni/loop/pkg/storage"
 )
 
 type rpcCommand struct {

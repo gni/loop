@@ -8,9 +8,9 @@ import (
 	"os/signal"
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/terminal"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/style"
 	"slices"
 )
 

@@ -6,10 +6,10 @@ import (
 	"strconv"
 	"strings"
 
-	filetool "loop/pkg/agent/tool/file"
-	"loop/pkg/domain/evidence"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/style"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/domain/evidence"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // FormatEditDiffLines styles unified diff lines using the active theme colors.

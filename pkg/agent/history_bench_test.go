@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"loop/pkg/db"
+	"github.com/gni/loop/pkg/db"
 )
 
 // Model a coding session with repeated reads, edits and test runs. Keep the

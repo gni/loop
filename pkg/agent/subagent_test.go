@@ -13,10 +13,10 @@ import (
 	"testing"
 	"time"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/agent/tool"
-	"loop/pkg/config"
-	"loop/pkg/db"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
 )
 
 type scriptedSubagentProvider struct {

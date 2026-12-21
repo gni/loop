@@ -5,8 +5,8 @@ import (
 	"io"
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
 )
 
 func handleThinkingCommand(a *agent.Agent, parts []string, w io.Writer) {

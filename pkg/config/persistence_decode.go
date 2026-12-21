@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"loop/pkg/crypt"
+	"github.com/gni/loop/pkg/crypt"
 )
 
 func decodeMCPFile(data []byte, path string, cfg *Config) error {

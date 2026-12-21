@@ -5,12 +5,12 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/db"
-	"loop/pkg/domain/message"
-	"loop/pkg/domain/tool"
-	"loop/pkg/resources"
-	"loop/pkg/ui/slash"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/resources"
+	"github.com/gni/loop/pkg/ui/slash"
 )
 
 type ExtensionInfo struct {

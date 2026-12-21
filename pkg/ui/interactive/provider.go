@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/config"
-	"loop/pkg/terminal"
-	transporthttp "loop/pkg/transport/http"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/terminal"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func CloneProviderConfig(cfg *config.Config) *config.Config {

@@ -8,8 +8,8 @@ import (
 	"io"
 	"strings"
 
-	"loop/pkg/domain/message"
-	"loop/pkg/transport/sse"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/transport/sse"
 )
 
 // Usage reports token consumption metadata from the LLM provider, including

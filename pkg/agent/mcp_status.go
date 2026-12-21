@@ -1,6 +1,6 @@
 package agent
 
-import transporthttp "loop/pkg/transport/http"
+import transporthttp "github.com/gni/loop/pkg/transport/http"
 
 // MCPServerStatus is a presentation-independent snapshot of a connection.
 type MCPServerStatus struct {

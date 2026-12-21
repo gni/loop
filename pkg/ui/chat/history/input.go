@@ -5,13 +5,13 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"loop/pkg/agent"
-	"loop/pkg/terminal"
-	"loop/pkg/ui"
-	"loop/pkg/ui/input"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/render/chrome"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/input"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/render/chrome"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func isPromptHoverTarget(t chrome.HoverTarget) bool {

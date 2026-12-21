@@ -13,12 +13,12 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/auth"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/model"
-	"loop/pkg/resources"
-	transporthttp "loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/auth"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/model"
+	"github.com/gni/loop/pkg/resources"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
 )
 
 // DiscoverModels queries provider metadata without constructing a session,

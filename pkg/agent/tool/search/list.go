@@ -9,10 +9,10 @@ import (
 	"sort"
 	"strings"
 
-	"loop/pkg/agent/tool/file"
-	"loop/pkg/domain/diagnostic"
-	"loop/pkg/domain/limits"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/domain/diagnostic"
+	"github.com/gni/loop/pkg/domain/limits"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 type listArgs struct {

@@ -4,12 +4,12 @@ import (
 	"fmt"
 	"maps"
 
-	"loop/pkg/config"
-	"loop/pkg/domain/message"
-	"loop/pkg/ui"
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/render/scrollback"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/render/scrollback"
 )
 
 type cachedTurnLayout struct {

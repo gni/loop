@@ -5,7 +5,7 @@ import (
 	"os"
 	"strings"
 
-	"loop/pkg/config"
+	"github.com/gni/loop/pkg/config"
 )
 
 func promptWorkspaceTrust(cwd string) bool {

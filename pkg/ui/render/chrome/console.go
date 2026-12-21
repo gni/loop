@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"io"
 
-	"loop/pkg/terminal"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func DrawStaticStatsLine(w io.Writer, theme style.UITheme, spinnerFrame, textToDraw string, height, pasteLinesOffset int) {

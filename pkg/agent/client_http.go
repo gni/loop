@@ -7,7 +7,7 @@ import (
 	"mime"
 	"net/http"
 
-	"loop/pkg/transport/sse"
+	"github.com/gni/loop/pkg/transport/sse"
 )
 
 func (c *mcpClient) startHTTP() error {

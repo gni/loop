@@ -4,7 +4,7 @@ import (
 	"io"
 	"strings"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type historyOutput struct {

@@ -1,8 +1,8 @@
 package ui
 
 import (
-	"loop/pkg/config"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type UITheme = style.UITheme

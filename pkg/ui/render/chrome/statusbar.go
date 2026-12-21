@@ -7,7 +7,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // StatusBarState represents the snapshot of metrics displayed in the status bar.

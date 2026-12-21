@@ -7,9 +7,9 @@ import (
 	"regexp"
 	"sync/atomic"
 
-	"loop/pkg/agent/run"
-	transporthttp "loop/pkg/transport/http"
-	"loop/pkg/transport/retry"
+	"github.com/gni/loop/pkg/agent/run"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/transport/retry"
 )
 
 var (

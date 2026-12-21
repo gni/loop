@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/agent/tool/file"
-	"loop/pkg/domain/evidence"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/domain/evidence"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 func taskIDString(v any) (string, error) {

@@ -7,8 +7,8 @@ import (
 	"slices"
 	"strings"
 
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func renderStructuredSummary(w io.Writer, value any, theme style.UITheme) {

@@ -3,11 +3,11 @@ package ui
 import (
 	"io"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
-	"loop/pkg/terminal"
-	"loop/pkg/ui/render/chrome"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui/render/chrome"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type StatusBarState = chrome.StatusBarState

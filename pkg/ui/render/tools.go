@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"loop/pkg/agent"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // RenderToolsList formats and displays the complete tools catalog and their enabled/disabled state.

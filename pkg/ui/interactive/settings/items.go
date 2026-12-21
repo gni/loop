@@ -6,9 +6,9 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/config"
-	"loop/pkg/ui/interactive"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/ui/interactive"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func buildConfigSettingItems(cloned *config.Config) []*interactive.SettingItem {

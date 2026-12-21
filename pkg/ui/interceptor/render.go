@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"io"
 
-	"loop/pkg/agent"
-	"loop/pkg/db"
-	"loop/pkg/domain/output"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/output"
 )
 
 type CRNLWriter struct {

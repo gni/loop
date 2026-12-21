@@ -13,7 +13,7 @@ import (
 
 	"github.com/alecthomas/chroma/v3"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type shellOutputMode uint8

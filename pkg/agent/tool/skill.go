@@ -5,8 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/agent/tool/file"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/agent/tool/file"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 type loadSkillArgs struct {

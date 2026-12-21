@@ -5,7 +5,7 @@ import (
 	"errors"
 	"time"
 
-	"loop/pkg/agent"
+	"github.com/gni/loop/pkg/agent"
 )
 
 func (s *Session) Wait(ctx context.Context) error {

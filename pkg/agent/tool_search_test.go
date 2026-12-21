@@ -6,8 +6,8 @@ import (
 	"slices"
 	"testing"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func registerSearchTool(a *Agent, name, description string) {

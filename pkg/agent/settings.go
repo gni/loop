@@ -5,8 +5,8 @@ import (
 	"reflect"
 	"slices"
 
-	"loop/pkg/config"
-	"loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/domain/limits"
 )
 
 // ConfigurationController coordinates changes with the session that owns execution.

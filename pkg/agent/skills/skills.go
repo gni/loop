@@ -9,9 +9,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/domain/document"
-	"loop/pkg/resources"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/domain/document"
+	"github.com/gni/loop/pkg/resources"
 )
 
 type Skill = tool.Skill

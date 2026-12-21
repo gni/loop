@@ -8,7 +8,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/domain/limits"
 )
 
 // MaxPasteBytes bounds bracketed paste accumulation to prevent unbounded RAM growth.

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/transport/retry"
+	"github.com/gni/loop/pkg/transport/retry"
 )
 
 // RetryConfig encapsulates resilience and backoff parameters.

@@ -12,10 +12,10 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"loop/pkg/agent"
-	"loop/pkg/db"
-	"loop/pkg/domain/limits"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/ui/style"
 	"slices"
 )
 

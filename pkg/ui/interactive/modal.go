@@ -12,12 +12,12 @@ import (
 
 	"golang.org/x/term"
 
-	"loop/pkg/agent"
-	domainoutput "loop/pkg/domain/output"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/terminal"
-	uiinput "loop/pkg/ui/input"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	domainoutput "github.com/gni/loop/pkg/domain/output"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/terminal"
+	uiinput "github.com/gni/loop/pkg/ui/input"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type scrollBlockReplacer interface {

@@ -2,13 +2,13 @@ package commands
 
 import (
 	"fmt"
+	"github.com/gni/loop/pkg/ui/render"
 	"io"
-	"loop/pkg/ui/render"
 
-	"loop/pkg/agent"
-	"loop/pkg/ui"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func handleTaskCommand(a *agent.Agent, parts []string, theme *style.UITheme, w io.Writer, kiReader *interceptor.KeyInterceptorReader) {

@@ -3,7 +3,7 @@ package tool
 import (
 	"encoding/json"
 
-	domaintool "loop/pkg/domain/tool"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 type ExecutionPolicy = domaintool.ExecutionPolicy

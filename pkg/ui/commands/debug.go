@@ -7,9 +7,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
-	"loop/pkg/resources"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/resources"
 )
 
 func handleDebugCommand(a *agent.Agent, parts []string, w io.Writer) {

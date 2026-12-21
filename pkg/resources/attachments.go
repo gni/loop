@@ -8,9 +8,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/domain/message"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/domain/message"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/storage"
 )
 
 const maxAttachmentFiles = 32

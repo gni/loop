@@ -7,10 +7,10 @@ import (
 	"path/filepath"
 	"strings"
 
-	bashtool "loop/pkg/agent/tool/bash"
-	"loop/pkg/db"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/style"
+	bashtool "github.com/gni/loop/pkg/agent/tool/bash"
+	"github.com/gni/loop/pkg/db"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // ApprovalScope records the user's decision on an interactive tool approval prompt.

@@ -4,8 +4,8 @@ import (
 	"slices"
 	"strings"
 
-	"loop/pkg/config"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/config"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 type toolAvailabilitySnapshot struct {

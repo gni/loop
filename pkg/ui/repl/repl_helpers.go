@@ -10,14 +10,14 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/agent"
-	"loop/pkg/db"
-	"loop/pkg/terminal"
-	"loop/pkg/ui"
-	"loop/pkg/ui/commands"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/slash"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/commands"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/slash"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func configureREPLCallbacks(kiReader *interceptor.KeyInterceptorReader, _ *style.UITheme) {

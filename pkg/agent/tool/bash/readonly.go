@@ -4,7 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	domaintool "loop/pkg/domain/tool"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 // IsReadOnlyArguments reports whether a bash tool invocation is a single

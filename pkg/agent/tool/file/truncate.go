@@ -4,9 +4,9 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/domain/limits"
-	"loop/pkg/domain/output"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/domain/output"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 // HeadTruncation is the outcome of applying the line limit and the byte limit to

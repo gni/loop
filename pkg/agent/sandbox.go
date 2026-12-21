@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/resources"
+	"github.com/gni/loop/pkg/resources"
 )
 
 func samePath(a, b string) bool {

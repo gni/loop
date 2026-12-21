@@ -4,7 +4,7 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // measure uses the first complete row as a bounded sample while streaming.

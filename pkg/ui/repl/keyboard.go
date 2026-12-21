@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/domain/limits"
-	"loop/pkg/ui/input"
+	"github.com/gni/loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/ui/input"
 )
 
 // Normalize enhanced terminal key protocols before dispatch, including modal

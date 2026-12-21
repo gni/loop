@@ -1,10 +1,10 @@
 package agent
 
 import (
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/ui/style"
 	"io"
-	"loop/pkg/agent/tool"
-	"loop/pkg/domain/evidence"
-	"loop/pkg/ui/style"
 	"strings"
 )
 

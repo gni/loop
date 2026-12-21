@@ -7,7 +7,7 @@ import (
 	"sync"
 	"unicode/utf8"
 
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 type lockedStreamBuffer struct {

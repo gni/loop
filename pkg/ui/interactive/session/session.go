@@ -10,9 +10,9 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/db"
-	"loop/pkg/ui/interactive"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/ui/interactive"
+	"github.com/gni/loop/pkg/ui/style"
 	"slices"
 )
 

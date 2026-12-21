@@ -11,16 +11,16 @@ import (
 	"sync/atomic"
 	"time"
 
-	"loop/pkg/agent/run"
-	"loop/pkg/agent/skills"
-	filetool "loop/pkg/agent/tool/file"
-	"loop/pkg/config"
-	"loop/pkg/db"
-	"loop/pkg/domain/limits"
-	"loop/pkg/domain/message"
-	"loop/pkg/domain/session"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent/run"
+	"github.com/gni/loop/pkg/agent/skills"
+	filetool "github.com/gni/loop/pkg/agent/tool/file"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/session"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func (a *Agent) CompressionThreshold() float64 {

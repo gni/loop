@@ -5,10 +5,10 @@ import (
 	"fmt"
 	"strings"
 
-	todotool "loop/pkg/agent/tool/todo"
-	"loop/pkg/domain/message"
-	"loop/pkg/domain/session"
-	domaintool "loop/pkg/domain/tool"
+	todotool "github.com/gni/loop/pkg/agent/tool/todo"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/session"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 // restorePlan follows the selected branch, preserving snapshots through context

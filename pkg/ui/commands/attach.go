@@ -7,11 +7,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/agent"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/resources"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/resources"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func displayAttachmentPath(workspace, resolved string) string {

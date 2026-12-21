@@ -1,6 +1,6 @@
 package agent
 
-import "loop/pkg/domain/limits"
+import "github.com/gni/loop/pkg/domain/limits"
 
 func (a *Agent) GetToolOutputByteLimit() int {
 	budget := limits.DefaultRetainedOutputBytes

@@ -7,9 +7,9 @@ import (
 	"os"
 	"path/filepath"
 
-	"loop/pkg/domain/limits"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/domain/limits"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/storage"
 )
 
 var candidateFileExts = [...]string{".go", ".py", ".ts", ".js", ".tsx", ".jsx", ".json", ".md", ".yaml", ".yml"}

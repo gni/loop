@@ -12,13 +12,13 @@ import (
 
 	"golang.org/x/term"
 
-	"loop/pkg/agent"
-	"loop/pkg/db"
-	"loop/pkg/ui"
-	"loop/pkg/ui/interactive"
-	isession "loop/pkg/ui/interactive/session"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/interactive"
+	isession "github.com/gni/loop/pkg/ui/interactive/session"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // Drop transient work before entering another conversation. Failed loads leave

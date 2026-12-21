@@ -3,8 +3,8 @@ package tool
 import (
 	"encoding/json"
 
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/message"
 )
 
 type ToolResult struct {

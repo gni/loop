@@ -1,7 +1,7 @@
 package style
 
 import (
-	"loop/pkg/terminal"
+	"github.com/gni/loop/pkg/terminal"
 )
 
 // GetTerminalSize probes stdin, stdout, and stderr for terminal dimensions,

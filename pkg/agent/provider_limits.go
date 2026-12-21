@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/db"
+	"github.com/gni/loop/pkg/db"
 )
 
 const maxResponseBytes = 16 << 20

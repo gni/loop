@@ -13,9 +13,9 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/domain/message"
-	"loop/pkg/domain/session"
-	"loop/pkg/storage"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/session"
+	"github.com/gni/loop/pkg/storage"
 )
 
 const maxJSONLLineBytes = 64 * 1024 * 1024

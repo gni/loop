@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/ui/input"
+	"github.com/gni/loop/pkg/ui/input"
 	"slices"
 )
 

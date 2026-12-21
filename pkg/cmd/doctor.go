@@ -2,9 +2,9 @@ package cmd
 
 import (
 	"fmt"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/diagnostics"
 	"github.com/spf13/cobra"
-	"loop/pkg/config"
-	"loop/pkg/diagnostics"
 )
 
 func init() {

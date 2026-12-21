@@ -6,12 +6,12 @@ import (
 	"os"
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/agent/tool"
-	"loop/pkg/db"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/render"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/render"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func handleSkillsCommand(

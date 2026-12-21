@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/db"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/db"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 func IsInstruction(msg db.Message) bool {

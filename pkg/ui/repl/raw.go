@@ -5,12 +5,12 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/domain/limits"
-	"loop/pkg/terminal"
-	"loop/pkg/ui"
-	"loop/pkg/ui/input"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/domain/limits"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/input"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 const activePasteIdleTimeout = 2 * time.Second

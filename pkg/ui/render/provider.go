@@ -7,10 +7,10 @@ import (
 	"slices"
 	"strings"
 
-	"loop/pkg/config"
-	transporthttp "loop/pkg/transport/http"
-	"loop/pkg/ui/render/markdown"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/config"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/ui/render/markdown"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 // RenderProviders formats and outputs the active and configured AI endpoints.

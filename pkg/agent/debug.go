@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"loop/pkg/db"
+	"github.com/gni/loop/pkg/db"
 )
 
 func (a *Agent) debugLogger() *DebugLogger {

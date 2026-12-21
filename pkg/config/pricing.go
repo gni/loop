@@ -7,7 +7,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"loop/pkg/domain/model"
+	"github.com/gni/loop/pkg/domain/model"
 )
 
 // CurrencyPresets returns the built-in cycleable currency symbols.

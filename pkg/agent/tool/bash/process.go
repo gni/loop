@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"loop/pkg/process"
+	"github.com/gni/loop/pkg/process"
 )
 
 // NewCommand builds a shell command with a filtered host environment and

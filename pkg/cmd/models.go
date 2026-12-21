@@ -5,8 +5,8 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"loop/pkg/agent"
-	"loop/pkg/config"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
 )
 
 func init() {

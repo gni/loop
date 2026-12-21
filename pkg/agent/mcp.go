@@ -16,9 +16,9 @@ import (
 	"strings"
 	"sync"
 
-	"loop/pkg/agent/tool"
-	"loop/pkg/config"
-	transporthttp "loop/pkg/transport/http"
+	"github.com/gni/loop/pkg/agent/tool"
+	"github.com/gni/loop/pkg/config"
+	transporthttp "github.com/gni/loop/pkg/transport/http"
 )
 
 var mcpDebugLogging = os.Getenv("LOOP_MCP_DEBUG") == "1"

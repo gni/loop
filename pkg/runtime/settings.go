@@ -6,9 +6,9 @@ import (
 	"fmt"
 	"slices"
 
-	"loop/pkg/config"
-	"loop/pkg/domain/session"
-	domaintool "loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/domain/session"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
 )
 
 type savedSettings struct {

@@ -3,7 +3,7 @@ package runtime
 import (
 	"slices"
 
-	"loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/domain/message"
 )
 
 // Running checks execution state without copying queues or conversation data.

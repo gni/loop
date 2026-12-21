@@ -6,14 +6,14 @@ import (
 	"io"
 	"os"
 
-	"loop/pkg/agent"
-	"loop/pkg/db"
-	"loop/pkg/domain/message"
-	"loop/pkg/terminal"
-	"loop/pkg/ui"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/render/scrollback"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/terminal"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/render/scrollback"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func configuredHistoryPageSize(a *agent.Agent) int {

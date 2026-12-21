@@ -15,11 +15,11 @@ import (
 	"time"
 	"unicode/utf8"
 
-	bashtool "loop/pkg/agent/tool/bash"
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/output"
-	domaintool "loop/pkg/domain/tool"
-	"loop/pkg/process"
+	bashtool "github.com/gni/loop/pkg/agent/tool/bash"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/output"
+	domaintool "github.com/gni/loop/pkg/domain/tool"
+	"github.com/gni/loop/pkg/process"
 )
 
 type Task struct {

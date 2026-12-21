@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 
-	"loop/pkg/domain/diagnostic"
-	"loop/pkg/domain/evidence"
-	"loop/pkg/domain/task"
+	"github.com/gni/loop/pkg/domain/diagnostic"
+	"github.com/gni/loop/pkg/domain/evidence"
+	"github.com/gni/loop/pkg/domain/task"
 )
 
 // Standard conversational roles.

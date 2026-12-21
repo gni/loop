@@ -7,10 +7,10 @@ import (
 	"strconv"
 	"strings"
 
-	"loop/pkg/agent"
-	"loop/pkg/db"
-	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/style"
+	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/db"
+	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
 func handleContextCommand(
