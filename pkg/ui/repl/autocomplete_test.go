@@ -153,6 +153,31 @@ func TestActiveCommands(t *testing.T) {
 			t.Errorf("%s: handled=%t, aborted=%t, notice=%q", input, handled, aborted, notice)
 		}
 	}
+
+	// Live currency update must apply immediately without queueing.
+	var curNotice string
+	if !handleActiveTurnSlashCommand(reader, []string{"/price", "currency", "eur"}, nil, func(_ func(), _ bool) {}, func(msg string) { curNotice = msg }) {
+		t.Fatal("expected /price currency eur to be handled immediately during active turn")
+	}
+	if got := reader.Agent.LiveSettings().Currency; got != "€" || !strings.Contains(curNotice, "€") {
+		t.Fatalf("after /price currency eur: currency=%q notice=%q", got, curNotice)
+	}
+
+	// Bare modal commands must open immediately instead of queueing.
+	// Holding the active modal slot verifies dispatch without spawning TTY menus.
+	if !ui.GetUI().TryBeginActiveModal() {
+		t.Fatal("expected TryBeginActiveModal to succeed")
+	}
+	defer ui.GetUI().EndActiveModal()
+	for _, input := range []string{"/price", "/pricing", "/model price", "/agent", "/provider", "/stats", "/tokens", "/usage", "/cost"} {
+		var notice string
+		if !handleActiveTurnSlashCommand(reader, strings.Fields(input), nil, func(_ func(), _ bool) {}, func(msg string) { notice = msg }) {
+			t.Errorf("expected %s to open modal instead of queueing during active turn", input)
+		}
+		if !strings.Contains(notice, "already open") {
+			t.Errorf("expected %s to hit active modal guard, got notice=%q", input, notice)
+		}
+	}
 }
 
 type pasteTestMenu struct{ open bool }

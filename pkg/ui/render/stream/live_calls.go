@@ -2,10 +2,7 @@ package stream
 
 import (
 	"fmt"
-	"io"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"loop/pkg/domain/evidence"
 	domaintool "loop/pkg/domain/tool"
@@ -81,27 +78,11 @@ func (sr *StreamRenderer) SetInteractiveQuestions(enabled bool) {
 	sr.mu.Unlock()
 }
 
-// safeLiveLabel strips complete ANSI escape sequences and control characters
-// from model-supplied labels while keeping grapheme clusters intact.
+// safeLiveLabel strips ANSI escape sequences, control characters, and bidi
+// overrides from model-supplied labels while keeping grapheme clusters intact.
 func safeLiveLabel(value string) string {
-	value = style.StripAnsi(strings.ToValidUTF8(value, ""))
-	var b strings.Builder
-	b.Grow(min(len(value), 240))
-	cells := 0
-	for i := 0; i < len(value); {
-		cluster, cw, sz := style.NextGrapheme(value[i:])
-		i += sz
-		first, _ := utf8.DecodeRuneInString(cluster)
-		if unicode.IsControl(first) {
-			continue
-		}
-		if cells+cw > 240 {
-			break
-		}
-		b.WriteString(cluster)
-		cells += cw
-	}
-	return strings.TrimSpace(b.String())
+	cleaned := strings.ReplaceAll(style.SanitizeTerminalText(value), "\n", "")
+	return strings.TrimSpace(style.TruncateCells(cleaned, 240))
 }
 
 // ShowLiveToolContent is called in model-stream order. It never writes a file
@@ -151,14 +132,19 @@ func (sr *StreamRenderer) ShowLiveToolContent(index int, name, path, delta strin
 		delta = view.fullContent.String()
 	}
 	if !view.headerShown {
+		isInteractiveAsk := name == "ask_user" && sr.interactiveQuestions
 		sr.endThinking()
 		if sr.pendingThoughtTextGap {
-			fmt.Fprint(sr.w, "\n")
+			if !isInteractiveAsk {
+				fmt.Fprint(sr.w, "\n")
+			}
 			sr.pendingThoughtTextGap = false
 		} else if sr.hasWrittenText {
 			// Assistant prose and the following tool are separate blocks.
 			sr.finishLiveTextLocked()
-			fmt.Fprint(sr.w, "\n")
+			if !isInteractiveAsk {
+				fmt.Fprint(sr.w, "\n")
+			}
 		}
 		sr.finishLiveTextLocked()
 		sr.hasWrittenText = false
@@ -167,24 +153,34 @@ func (sr *StreamRenderer) ShowLiveToolContent(index int, name, path, delta strin
 				sr.endLiveCallLocked(sr.liveActiveCall, old)
 				// The reserved row becomes the preceding call's result.
 				// Leave a blank separator before the next preview.
-				fmt.Fprint(sr.w, "\n")
+				if !isInteractiveAsk {
+					fmt.Fprint(sr.w, "\n")
+				}
 			}
 		} else if sr.liveResultGap {
 			// Early execution already closed the previous preview to publish
 			// its verified result. Add the same separator as the normal path.
-			fmt.Fprint(sr.w, "\n")
+			if !isInteractiveAsk {
+				fmt.Fprint(sr.w, "\n")
+			}
 		}
 		sr.liveResultGap = false
 		titlePath := view.path
-		if name == "ask_user" {
-			titlePath = ""
-		}
-		title := sr.liveToolTitle(name, titlePath)
-		view.titleLine = GetNewlineCount(sr.w)
-		if name == "bash" {
-			fmt.Fprint(sr.w, title)
+		if name == "ask_user" && sr.interactiveQuestions {
+			// Skip the "? ask_user" tool header for interactive questions; the
+			// single live drafting line transitions straight into the Question card.
+			view.titleLine = -1
 		} else {
-			fmt.Fprintln(sr.w, title)
+			if name == "ask_user" {
+				titlePath = ""
+			}
+			title := sr.liveToolTitle(name, titlePath)
+			view.titleLine = GetNewlineCount(sr.w)
+			if name == "bash" {
+				fmt.Fprint(sr.w, title)
+			} else {
+				fmt.Fprintln(sr.w, title)
+			}
 		}
 		view.headerShown = true
 		sr.liveReplayEvents = append(sr.liveReplayEvents, liveReplayEvent{kind: "tool", index: index})
@@ -200,7 +196,7 @@ func (sr *StreamRenderer) ShowLiveToolContent(index int, name, path, delta strin
 	if name == "edit" && view.diffRendered {
 		return
 	}
-	if (sr.liveCollapse && name != "bash" && name != "todo" && (name == "write" || delta != "" || view.compactLine != -1)) || name == "edit" || name == "ask_user" {
+	if (sr.liveCollapse && name != "bash" && name != "todo" && (name == "write" || delta != "" || view.compactLine != -1)) || name == "edit" || name == "ask_user" || name == "subagent" {
 		// Keep only a bounded excerpt for the compact progress row.
 		// Edit and ask_user always use this single-line live stream while
 		// receiving arguments (both collapsed and uncollapsed), then transition
@@ -247,6 +243,21 @@ func (sr *StreamRenderer) ShowLiveToolContent(index int, name, path, delta strin
 	view.bytes += len(delta)
 }
 
+func formatAskUserHeaderLine(theme style.UITheme) string {
+	badge := style.NewStyle().Foreground(theme.Highlight).Bold(true).Render("?")
+	title := style.NewStyle().Foreground(theme.Primary).Bold(true).Render("Question")
+	return badge + " " + title
+}
+
+func formatAskUserDraftLine(theme style.UITheme, clean string, maxExcerpt int) string {
+	header := formatAskUserHeaderLine(theme)
+	muted := style.NewStyle().Foreground(theme.TextMuted)
+	if clean != "" && maxExcerpt > 0 {
+		return header + muted.Render(": "+clean)
+	}
+	return header + muted.Render("…")
+}
+
 // showCollapsedLiveCallLocked updates a single compact progress row instead of
 // streaming file content. The source still accumulates in the tool sequencer.
 func (sr *StreamRenderer) showCollapsedLiveCallLocked(index int, view *liveCallView) {
@@ -256,16 +267,25 @@ func (sr *StreamRenderer) showCollapsedLiveCallLocked(index int, view *liveCallV
 		maxExcerpt = max(0, width-28)
 	}
 	clean = render.TailCells(clean, maxExcerpt)
-	label := fmt.Sprintf("↳ receiving %s #%d (%d bytes)", view.name, index+1, view.receivedBytes)
+	var line string
 	if view.name == "ask_user" {
-		label = "↳ drafting question…"
-		if clean != "" && maxExcerpt > 0 {
-			label = "↳ drafting question: " + clean
+		if !sr.interactiveQuestions {
+			return
 		}
-	} else if clean != "" && maxExcerpt > 0 {
-		label = fmt.Sprintf("↳ receiving %s #%d: %s", view.name, index+1, clean)
+		line = formatAskUserDraftLine(sr.theme, clean, maxExcerpt)
+	} else if view.name == "subagent" {
+		label := "↳ drafting task…"
+		if clean != "" && maxExcerpt > 0 {
+			label = "↳ drafting task: " + clean
+		}
+		line = style.NewStyle().Foreground(sr.theme.TextMuted).Render(label)
+	} else {
+		label := fmt.Sprintf("↳ receiving %s #%d (%d bytes)", view.name, index+1, view.receivedBytes)
+		if clean != "" && maxExcerpt > 0 {
+			label = fmt.Sprintf("↳ receiving %s #%d: %s", view.name, index+1, clean)
+		}
+		line = style.NewStyle().Foreground(sr.theme.TextMuted).Render(label)
 	}
-	line := style.NewStyle().Foreground(sr.theme.TextMuted).Render(label)
 	if view.compactLine != -1 {
 		// If the row scrolled away, leave the earlier progress text alone.
 		if view.compactLine >= 0 {
@@ -419,374 +439,6 @@ func (sr *StreamRenderer) replaceCompactRowWithLinesLocked(view *liveCallView, l
 // writeLiveBashLocked streams every incoming bash command fragment immediately
 // as it arrives, then recolors each completed line in place (including embedded
 // heredocs like `python3 - <<'PY'`) once a newline or tool completion arrives.
-func (sr *StreamRenderer) writeLiveBashLocked(view *liveCallView, delta string) {
-	const maxTrackedBashLine = 16384
-	delta = strings.ReplaceAll(delta, "\r\n", "\n")
-	delta = strings.ReplaceAll(delta, "\r", "\n")
-	textStyle := style.NewStyle().Foreground(sr.theme.Text)
-	for delta != "" {
-		end := strings.IndexByte(delta, '\n')
-		fragment := delta
-		if end >= 0 {
-			fragment = delta[:end]
-		}
-		if sr.liveCollapse && view.bashLineIndex > 0 {
-			// When collapsed, keep multiline bash commands folded onto their
-			// first line; full command text remains in view.fullContent for
-			// expansion and completion updates the (+N lines) suffix in place.
-			if end < 0 {
-				return
-			}
-			view.bashLineIndex++
-			delta = delta[end+1:]
-			continue
-		}
-		if view.bashLineIndex == 0 && !view.bashLineStarted && !view.codeLineOverflow &&
-			strings.TrimSpace(view.codeLine.String()) == "" && strings.TrimSpace(fragment) == "" {
-			if end >= 0 {
-				view.codeLine.Reset()
-				delta = delta[end+1:]
-				continue
-			}
-			view.codeLine.WriteString(fragment)
-			view.endsWithNewline = false
-			return
-		}
-		if fragment != "" {
-			cleaned := cleanBashCommandChunk(fragment)
-			if cleaned != "" {
-				if !view.bashLineStarted {
-					if view.bashLineIndex > 0 {
-						fmt.Fprint(sr.w, "  ")
-					}
-					if pending := cleanBashCommandChunk(view.codeLine.String()); pending != "" {
-						fmt.Fprint(sr.w, textStyle.Render(pending))
-					}
-					view.bashLineStarted = true
-				}
-				fmt.Fprint(sr.w, textStyle.Render(cleaned))
-				if !view.codeLineOverflow {
-					if view.codeLine.Len()+len(cleaned) > maxTrackedBashLine {
-						view.codeLine.Reset()
-						view.codeLineOverflow = true
-					} else {
-						view.codeLine.WriteString(cleaned)
-					}
-				}
-			}
-		}
-		if end < 0 {
-			view.endsWithNewline = false
-			return
-		}
-		sr.flushLiveBashLineLocked(view, true)
-		delta = delta[end+1:]
-	}
-}
-
-func (sr *StreamRenderer) flushLiveBashLineLocked(view *liveCallView, withNewline bool) {
-	line := view.codeLine.String()
-	overflow := view.codeLineOverflow
-	lineIdx := view.bashLineIndex
-	view.codeLine.Reset()
-	view.codeLineOverflow = false
-	view.bashLineStarted = false
-	view.bashLineIndex++
-
-	defer func() {
-		if withNewline {
-			fmt.Fprint(sr.w, "\n")
-			view.endsWithNewline = true
-		} else {
-			view.endsWithNewline = false
-		}
-	}()
-
-	if !sr.bashSyntaxColor || style.IsSyntaxDisabled(sr.theme.ChromaStyle) {
-		return
-	}
-	if overflow {
-		sr.requestLiveSyntaxRefreshLocked()
-		return
-	}
-	if view.bashHighlighter == nil {
-		view.bashHighlighter = syntax.NewBashCommandHighlighter(sr.theme)
-	}
-	styled := view.bashHighlighter.HighlightLine(line)
-	if line == "" {
-		return
-	}
-	if !strings.Contains(styled, "\x1b[") {
-		return
-	}
-
-	width := markdown.RenderWidth(sr.w)
-	if width <= 2 {
-		sr.requestLiveSyntaxRefreshLocked()
-		return
-	}
-	for _, r := range line {
-		if r < ' ' || r > '~' {
-			sr.requestLiveSyntaxRefreshLocked()
-			return
-		}
-	}
-
-	var fullRow string
-	if lineIdx == 0 {
-		fullRow = sr.liveToolTitle("bash", "") + styled
-	} else {
-		fullRow = "  " + styled
-	}
-
-	totalCells := 2 + len(line)
-	if totalCells < width {
-		for w := sr.w; w != nil; {
-			if painter, ok := w.(interface{ RepaintActiveScrollLine(string) bool }); ok {
-				if painter.RepaintActiveScrollLine(fullRow) {
-					return
-				}
-				break
-			}
-			unwrapper, ok := w.(interface{ Unwrap() io.Writer })
-			if !ok {
-				break
-			}
-			next := unwrapper.Unwrap()
-			if next == nil || next == w {
-				break
-			}
-			w = next
-		}
-		if !sr.trackedRowsInvalidated {
-			if position := GetNewlineCount(sr.w); position >= 0 &&
-				ReplaceTrackedStreamLine(sr.w, position, fullRow) {
-				return
-			}
-		}
-		sr.requestLiveSyntaxRefreshLocked()
-		return
-	}
-
-	wrapped := style.HardWrapAnsiLine(fullRow, width)
-	expectedRows := (totalCells + width - 1) / width
-	if len(wrapped) == expectedRows {
-		for w := sr.w; w != nil; {
-			if painter, ok := w.(interface{ ReplaceScrollBlockBack(int, []string) bool }); ok {
-				if painter.ReplaceScrollBlockBack(len(wrapped)-1, wrapped) {
-					return
-				}
-				break
-			}
-			unwrapper, ok := w.(interface{ Unwrap() io.Writer })
-			if !ok {
-				break
-			}
-			next := unwrapper.Unwrap()
-			if next == nil || next == w {
-				break
-			}
-			w = next
-		}
-	}
-	sr.requestLiveSyntaxRefreshLocked()
-}
-
-func (sr *StreamRenderer) resyncLiveBashStateLocked(view *liveCallView) {
-	content := strings.ReplaceAll(strings.ReplaceAll(view.fullContent.String(), "\r\n", "\n"), "\r", "\n")
-	view.bytes = view.receivedBytes
-	view.bashLineIndex = 0
-	view.bashLineStarted = false
-	view.codeLine.Reset()
-	view.codeLineOverflow = false
-	if sr.bashSyntaxColor {
-		view.bashHighlighter = syntax.NewBashCommandHighlighter(sr.theme)
-	} else {
-		view.bashHighlighter = nil
-	}
-	if content == "" {
-		view.endsWithNewline = false
-		return
-	}
-	hasTrailingNL := strings.HasSuffix(content, "\n")
-	lines := strings.Split(content, "\n")
-	for len(lines) > 0 && strings.TrimSpace(lines[0]) == "" {
-		lines = lines[1:]
-	}
-	if len(lines) == 0 {
-		view.endsWithNewline = false
-		return
-	}
-	completedLines := lines
-	if hasTrailingNL {
-		completedLines = lines[:len(lines)-1]
-	} else if len(lines) > 0 {
-		completedLines = lines[:len(lines)-1]
-		// The final partial line was already painted by ReplayActiveTurn.
-		view.codeLineOverflow = true
-		view.bashLineStarted = true
-	}
-	for _, line := range completedLines {
-		cleaned := cleanBashCommandChunk(line)
-		if view.bashHighlighter != nil {
-			_ = view.bashHighlighter.HighlightLine(cleaned)
-		}
-		view.bashLineIndex++
-	}
-	view.endsWithNewline = hasTrailingNL
-}
-
-func cleanBashCommandChunk(s string) string {
-	return strings.Map(func(r rune) rune {
-		if (r < 32 && r != '\t') || r == 127 {
-			return -1
-		}
-		return r
-	}, s)
-}
-
-// writeLiveCodeLocked prints every incoming fragment immediately. Once a
-// newline arrives, the completed logical line can be recolored in place.
-func (sr *StreamRenderer) writeLiveCodeLocked(view *liveCallView, delta string) {
-	const maxTrackedLine = 4096
-	for delta != "" {
-		end := strings.IndexByte(delta, '\n')
-		fragment := delta
-		if end >= 0 {
-			fragment = delta[:end]
-		}
-		if fragment != "" {
-			fmt.Fprint(sr.w, fragment)
-			if !view.codeLineOverflow {
-				if view.codeLine.Len()+len(fragment) > maxTrackedLine {
-					view.codeLine.Reset()
-					view.codeLineOverflow = true
-				} else {
-					view.codeLine.WriteString(fragment)
-				}
-			}
-		}
-		if end < 0 {
-			return
-		}
-		sr.flushLiveCodeLineLocked(view)
-		fmt.Fprint(sr.w, "\n")
-		delta = delta[end+1:]
-	}
-}
-
-// flushLiveCodeLineLocked recolors only the current visible row. The plain
-// text is already on screen; a failed repaint must never duplicate the body.
-func (sr *StreamRenderer) flushLiveCodeLineLocked(view *liveCallView) {
-	line := view.codeLine.String()
-	overflow := view.codeLineOverflow
-	view.codeLine.Reset()
-	view.codeLineOverflow = false
-	if style.IsSyntaxDisabled(sr.theme.ChromaStyle) {
-		return
-	}
-	if overflow {
-		sr.requestLiveSyntaxRefreshLocked()
-		return
-	}
-	if line == "" {
-		return
-	}
-
-	width := markdown.RenderWidth(sr.w)
-	if width <= 1 || len(line) >= width {
-		sr.requestLiveSyntaxRefreshLocked()
-		return
-	}
-	for _, r := range line {
-		// Tabs, control characters and wide glyphs do not have a reliable
-		// one-byte-per-cell mapping for single-row terminal replacement.
-		if r < ' ' || r > '~' {
-			sr.requestLiveSyntaxRefreshLocked()
-			return
-		}
-	}
-
-	// Use the streamed file extension, as in the previously working live
-	// write renderer. Do not run a second lexer-resolution path here.
-	language := DetectLangFromPath(view.path)
-	if language == "plaintext" {
-		if view.language == "" {
-			view.language = DetectLangFromContent(line)
-		}
-		if view.language != "" {
-			language = view.language
-		}
-	}
-	var colored strings.Builder
-	if err := syntax.HighlightWithoutTrailingNewline(&colored, line, language, sr.theme.ChromaStyle); err != nil {
-		sr.requestLiveSyntaxRefreshLocked()
-		return
-	}
-	// If a destination arrived after the source, the history renderer will
-	// have a more reliable lexer than the live preview had at this point.
-	if view.path == "" {
-		sr.requestLiveSyntaxRefreshLocked()
-	}
-	if !strings.Contains(colored.String(), "\x1b[") {
-		if language != "plaintext" {
-			sr.requestLiveSyntaxRefreshLocked()
-		}
-		return
-	}
-	// Prefer the direct terminal row repaint. Unlike printing cursor controls
-	// through the stream, it preserves the writer's tracking and scroll state.
-	for w := sr.w; w != nil; {
-		if painter, ok := w.(interface{ RepaintActiveScrollLine(string) bool }); ok {
-			if painter.RepaintActiveScrollLine(colored.String()) {
-				return
-			}
-			break
-		}
-		unwrapper, ok := w.(interface{ Unwrap() io.Writer })
-		if !ok {
-			break
-		}
-		next := unwrapper.Unwrap()
-		if next == nil || next == w {
-			break
-		}
-		w = next
-	}
-	// One last tracked-row attempt for non-interactive writers and terminals
-	// that temporarily cannot repaint their current row.
-	if !sr.trackedRowsInvalidated {
-		if position := GetNewlineCount(sr.w); position >= 0 &&
-			ReplaceTrackedStreamLine(sr.w, position, colored.String()) {
-			return
-		}
-	}
-	sr.requestLiveSyntaxRefreshLocked()
-}
-
-// requestLiveSyntaxRefreshLocked does not redraw while a model is streaming;
-// doing so would replay incomplete tool arguments. The REPL consumes the flag
-// after the turn, when saved history can be rendered correctly.
-func (sr *StreamRenderer) requestLiveSyntaxRefreshLocked() {
-	for w := sr.w; w != nil; {
-		if refresher, ok := w.(interface{ MarkSyntaxRefresh() }); ok {
-			refresher.MarkSyntaxRefresh()
-			return
-		}
-		unwrapper, ok := w.(interface{ Unwrap() io.Writer })
-		if !ok {
-			return
-		}
-		next := unwrapper.Unwrap()
-		if next == nil || next == w {
-			return
-		}
-		w = next
-	}
-}
-
-// liveToolTitle matches the final tool title's path formatting so previews
-// do not alternate between absolute and relative paths during execution.
 func (sr *StreamRenderer) liveToolTitle(name, path string) string {
 	symbol := render.RenderToolSymbol(name, render.ToolStatusPending, sr.theme)
 	if name == "bash" {
@@ -852,34 +504,9 @@ func (sr *StreamRenderer) EndLiveToolContent() {
 // endLiveCallLocked reserves a single completion row for a streamed write
 // or edit. The engine replaces this row with a verified summary, not a second
 // copy of the edit diff. Failed operations still show their full error.
-func countEditDiffChanges(diff string) (added, removed int) {
-	if diff == "" {
-		return 0, 0
-	}
-	for line := range strings.SplitSeq(diff, "\n") {
-		switch {
-		case strings.HasPrefix(line, "\x1b[32m"):
-			added++
-		case strings.HasPrefix(line, "\x1b[31m"):
-			removed++
-		default:
-			plain := style.StripAnsi(line)
-			if strings.HasPrefix(plain, "+") && !strings.HasPrefix(plain, "+++") {
-				added++
-			} else if strings.HasPrefix(plain, "-") && !strings.HasPrefix(plain, "---") {
-				removed++
-			}
-		}
-	}
-	return added, removed
-}
-
 func formatQueuedLiveCallLabel(name string, index, receivedBytes int, editDiff string) string {
-	if name == "ask_user" {
-		return "↳ asking user…"
-	}
 	if name == "edit" && editDiff != "" {
-		added, removed := countEditDiffChanges(editDiff)
+		added, removed := render.CountDiffLines(editDiff)
 		if added > 0 || removed > 0 {
 			return fmt.Sprintf("↳ queued edit #%d (+%d -%d)", index+1, added, removed)
 		}
@@ -889,12 +516,18 @@ func formatQueuedLiveCallLabel(name string, index, receivedBytes int, editDiff s
 
 func (sr *StreamRenderer) endLiveCallLocked(index int, view *liveCallView) {
 	view.streamComplete = true
-	if view.compactLine != -1 && (view.name == "write" || view.name == "edit" || (view.name == "ask_user" && sr.interactiveQuestions)) {
+	if view.compactLine != -1 && (view.name == "write" || view.name == "edit" || view.name == "subagent" || (view.name == "ask_user" && sr.interactiveQuestions)) {
+		if view.name == "ask_user" {
+			if view.compactLine >= 0 && !view.completed && !view.failed {
+				_ = ReplaceTrackedStreamLine(sr.w, view.compactLine, formatAskUserHeaderLine(sr.theme))
+			}
+			return
+		}
 		if view.compactLine >= 0 && !view.completed && !view.failed {
 			queued := style.NewStyle().Foreground(sr.theme.TextMuted).Render(formatQueuedLiveCallLabel(view.name, index, view.receivedBytes, view.editDiff))
 			_ = ReplaceTrackedStreamLine(sr.w, view.compactLine, queued)
 		}
-		if view.name == "ask_user" {
+		if view.name == "subagent" {
 			return
 		}
 		// The compact progress row becomes this call's verified result.

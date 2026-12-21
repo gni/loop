@@ -3,13 +3,14 @@ package repl
 import (
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"unicode/utf8"
 
 	"loop/pkg/agent"
+	"loop/pkg/resources"
 	"loop/pkg/ui"
 	"loop/pkg/ui/slash"
+	"slices"
 )
 
 // CompletePromptLine runs Tab completion for a prompt line at byte offset pos.
@@ -106,14 +107,42 @@ func completeWorkspacePaths(a *agent.Agent, rawPrefix, outputPrefix string) []st
 	if a != nil && a.GetWorkspaceRoot() != "" {
 		workspaceRoot = a.GetWorkspaceRoot()
 	}
+	absRoot, err := filepath.Abs(workspaceRoot)
+	if err != nil {
+		return nil
+	}
+	cleanRoot := filepath.Clean(absRoot)
+	evalRoot, err := filepath.EvalSymlinks(cleanRoot)
+	if err != nil {
+		evalRoot = cleanRoot
+	}
 	dirPart, filePart := filepath.Split(rawPrefix)
 	searchDir := dirPart
 	if searchDir == "" {
-		searchDir = workspaceRoot
+		searchDir = cleanRoot
 	} else if !filepath.IsAbs(searchDir) {
-		searchDir = filepath.Join(workspaceRoot, searchDir)
+		searchDir = filepath.Join(cleanRoot, searchDir)
 	}
-	entries, err := os.ReadDir(searchDir)
+	absSearch, err := filepath.Abs(searchDir)
+	if err != nil {
+		return nil
+	}
+	cleanSearch := filepath.Clean(absSearch)
+	if !resources.WithinRoot(cleanRoot, cleanSearch) && !resources.WithinRoot(evalRoot, cleanSearch) {
+		return nil
+	}
+	evalSearch, err := resources.ResolveExistingAncestorSymlinks(cleanSearch, rawPrefix)
+	if err != nil || !resources.WithinRoot(evalRoot, evalSearch) {
+		return nil
+	}
+	configPath := ""
+	if a != nil {
+		configPath = a.ConfigPath
+	}
+	if err := resources.CheckProtectedRuntimePath(evalSearch, configPath); err != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(evalSearch)
 	if err != nil {
 		return nil
 	}
@@ -123,14 +152,19 @@ func completeWorkspacePaths(a *agent.Agent, rawPrefix, outputPrefix string) []st
 		if (name == ".git" || name == "node_modules") && !strings.HasPrefix(filePart, ".") && !strings.HasPrefix(filePart, "node_modules") {
 			continue
 		}
-		if strings.HasPrefix(name, filePart) {
-			fullName := outputPrefix + dirPart + name
-			if entry.IsDir() {
-				fullName += "/"
-			}
-			matches = append(matches, fullName)
+		if !strings.HasPrefix(name, filePart) {
+			continue
 		}
+		candidate := filepath.Join(evalSearch, name)
+		if resources.CheckProtectedRuntimePath(candidate, configPath) != nil {
+			continue
+		}
+		fullName := outputPrefix + dirPart + name
+		if entry.IsDir() {
+			fullName += "/"
+		}
+		matches = append(matches, fullName)
 	}
-	sort.Strings(matches)
+	slices.Sort(matches)
 	return matches
 }

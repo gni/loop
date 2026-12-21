@@ -20,6 +20,8 @@ func SetupProcessGroup(cmd *exec.Cmd) {
 	cmd.SysProcAttr.Setsid = true
 	cmd.SysProcAttr.Setpgid = false
 	cmd.SysProcAttr.Pgid = 0
+	// Only override Cancel when created with exec.CommandContext; os/exec
+	// rejects a non-nil Cancel on plain exec.Command instances.
 	if cmd.Cancel != nil {
 		cmd.Cancel = func() error {
 			if cmd.Process == nil {
@@ -53,5 +55,8 @@ func KillPgid(pgid int) error {
 	if pgid <= 0 {
 		return nil
 	}
-	return syscall.Kill(-pgid, syscall.SIGKILL)
+	if err := syscall.Kill(-pgid, syscall.SIGKILL); err != nil && err != syscall.ESRCH {
+		return err
+	}
+	return nil
 }

@@ -8,12 +8,12 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 
 	"loop/pkg/crypt"
 	"loop/pkg/storage"
+	"slices"
 )
 
 type sidecarDigests struct {
@@ -47,7 +47,7 @@ func providerAuthDigest(providers map[string]ProviderConfig) [32]byte {
 	for name := range providers {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	for _, name := range names {
 		profile := providers[name]
 		key := strings.TrimSpace(profile.APIKey)
@@ -202,34 +202,7 @@ func saveProvidersFile(ctx context.Context, dir, active string, providers map[st
 }
 
 func writePrivateConfigFile(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("create config directory: %w", err)
-	}
-	f, err := os.CreateTemp(dir, ".loop-config-*")
-	if err != nil {
-		return fmt.Errorf("create temporary config file: %w", err)
-	}
-	defer os.Remove(f.Name())
-	if err := f.Chmod(0600); err != nil {
-		f.Close()
-		return fmt.Errorf("set private config permissions: %w", err)
-	}
-	if _, err := f.Write(data); err != nil {
-		f.Close()
-		return fmt.Errorf("write config: %w", err)
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return fmt.Errorf("sync config: %w", err)
-	}
-	if err := f.Close(); err != nil {
-		return fmt.Errorf("close config: %w", err)
-	}
-	if err := os.Rename(f.Name(), path); err != nil {
-		return fmt.Errorf("replace config: %w", err)
-	}
-	return nil
+	return storage.AtomicWriteFile(path, data, 0600)
 }
 
 func populateProviderNames(providers map[string]ProviderConfig) {
@@ -496,8 +469,5 @@ func saveConfig(ctx context.Context, path string, cfg *Config, createOnly bool) 
 }
 
 func WritePrivateFile(path string, data []byte) error {
-	if err := writePrivateConfigFile(path, data); err != nil {
-		return err
-	}
-	return storage.SyncDirectory(filepath.Dir(path))
+	return storage.AtomicWriteFile(path, data, 0600)
 }

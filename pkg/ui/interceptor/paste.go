@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"loop/pkg/ui/input"
+	"slices"
 )
 
 const pasteDrainTimeout = 50 * time.Millisecond
@@ -55,6 +56,7 @@ func drainPasteBytes(ctx context.Context, ch <-chan byte, buf []byte, stop func(
 
 func (ki *KeyInterceptorReader) handlePasteData(p []byte, n int) (int, bool) {
 	data := p[:n]
+	ki.DraftMu.Lock()
 	if len(ki.PasteStartPending) > 0 {
 		data = append(ki.PasteStartPending, data...)
 		ki.PasteStartPending = nil
@@ -62,7 +64,7 @@ func (ki *KeyInterceptorReader) handlePasteData(p []byte, n int) (int, bool) {
 	var prefix []byte
 	if !ki.InBracketedPaste {
 		if start := bytes.Index(data, bracketedPasteStart); start >= 0 {
-			prefix = append([]byte(nil), data[:start]...)
+			prefix = slices.Clone(data[:start])
 			data = data[start+len(bracketedPasteStart):]
 			ki.InBracketedPaste = true
 			ki.bracketedTruncated = false
@@ -77,25 +79,29 @@ func (ki *KeyInterceptorReader) handlePasteData(p []byte, n int) (int, bool) {
 					continue
 				}
 				if bytes.Equal(data[len(data)-size:], bracketedPasteStart[:size]) {
-					ki.PasteStartPending = append([]byte(nil), data[len(data)-size:]...)
+					ki.PasteStartPending = slices.Clone(data[len(data)-size:])
 					data = data[:len(data)-size]
 					break
 				}
 			}
 			trimmed := bytes.TrimRight(data, "\r\n")
 			if len(trimmed) > 0 && bytes.ContainsAny(trimmed, "\r\n") {
-				pasted := drainPasteBytes(ki.InputContext, ki.InputChan, append([]byte(nil), data...), nil)
+				seed := slices.Clone(data)
+				ki.DraftMu.Unlock()
+				pasted := drainPasteBytes(ki.InputContext, ki.InputChan, seed, nil)
 				return ki.copyReadData(p, ki.pastedInput(pasted)), true
 			}
 			if len(data) == 0 && len(ki.PasteStartPending) > 0 {
+				ki.DraftMu.Unlock()
 				return 0, true
 			}
 			normalized := NormalizePromptNavigationKeys(data)
 			copied := copy(p, normalized)
 			if copied < len(normalized) {
-				overflow := append([]byte(nil), normalized[copied:]...)
+				overflow := slices.Clone(normalized[copied:])
 				ki.InputRemaining = append(overflow, ki.InputRemaining...)
 			}
+			ki.DraftMu.Unlock()
 			return copied, false
 		}
 	}
@@ -107,12 +113,12 @@ func (ki *KeyInterceptorReader) handlePasteData(p []byte, n int) (int, bool) {
 		ki.BracketedBuffer = append(ki.BracketedBuffer, data...)
 		if end := bytes.Index(ki.BracketedBuffer[searchFrom:], bracketedPasteEnd); end >= 0 {
 			end += searchFrom
-			payload = ki.BracketedBuffer[:end]
-			remaining = ki.BracketedBuffer[end+len(bracketedPasteEnd):]
+			payload = slices.Clone(ki.BracketedBuffer[:end])
+			remaining = slices.Clone(ki.BracketedBuffer[end+len(bracketedPasteEnd):])
 			foundEnd = true
 		} else if len(ki.BracketedBuffer) > input.MaxPasteBytes {
 			tailLen := min(len(ki.BracketedBuffer), len(bracketedPasteEnd)-1)
-			ki.bracketedTail = append([]byte(nil), ki.BracketedBuffer[len(ki.BracketedBuffer)-tailLen:]...)
+			ki.bracketedTail = slices.Clone(ki.BracketedBuffer[len(ki.BracketedBuffer)-tailLen:])
 			ki.BracketedBuffer = ki.BracketedBuffer[:input.MaxPasteBytes]
 			ki.bracketedTruncated = true
 		}
@@ -121,8 +127,8 @@ func (ki *KeyInterceptorReader) handlePasteData(p []byte, n int) (int, bool) {
 		combined = append(combined, ki.bracketedTail...)
 		combined = append(combined, data...)
 		if _, after, ok := bytes.Cut(combined, bracketedPasteEnd); ok {
-			payload = ki.BracketedBuffer
-			remaining = after
+			payload = slices.Clone(ki.BracketedBuffer)
+			remaining = slices.Clone(after)
 			foundEnd = true
 		} else {
 			tailLen := min(len(combined), len(bracketedPasteEnd)-1)
@@ -130,19 +136,22 @@ func (ki *KeyInterceptorReader) handlePasteData(p []byte, n int) (int, bool) {
 		}
 	}
 	if !foundEnd {
+		ki.DraftMu.Unlock()
 		// Keep incomplete markers and UTF-8 sequences until the frame is complete.
 		return ki.copyReadData(p, ki.normalizePromptEditKeys(NormalizePromptNavigationKeys(prefix))), true
 	}
 
-	pasteBytes := ki.pastedInput(payload)
-	out := append(ki.normalizePromptEditKeys(NormalizePromptNavigationKeys(prefix)), pasteBytes...)
 	if len(remaining) > 0 {
-		ki.InputRemaining = append(append([]byte(nil), remaining...), ki.InputRemaining...)
+		ki.InputRemaining = append(remaining, ki.InputRemaining...)
 	}
 	ki.BracketedBuffer = nil
 	ki.bracketedTruncated = false
 	ki.bracketedTail = nil
 	ki.InBracketedPaste = false
+	ki.DraftMu.Unlock()
+
+	pasteBytes := ki.pastedInput(payload)
+	out := append(ki.normalizePromptEditKeys(NormalizePromptNavigationKeys(prefix)), pasteBytes...)
 	return ki.copyReadData(p, out), true
 }
 
@@ -157,7 +166,9 @@ func (ki *KeyInterceptorReader) pastedInput(data []byte) []byte {
 		return []byte(text)
 	}
 	text = ki.preparePastedText(text)
+	ki.DraftMu.Lock()
 	ki.PastedLiterals = append(ki.PastedLiterals, text)
+	ki.DraftMu.Unlock()
 	return ki.QueuePromptPaste(text)
 }
 

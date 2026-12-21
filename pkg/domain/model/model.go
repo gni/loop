@@ -3,7 +3,6 @@ package model
 import (
 	"fmt"
 	"slices"
-	"sort"
 	"strings"
 )
 
@@ -48,7 +47,7 @@ func Resolve(models []Model, provider, query string) (Model, error) {
 		for i, entry := range matches {
 			names[i] = entry.ID
 		}
-		sort.Strings(names)
+		slices.Sort(names)
 		return Model{}, fmt.Errorf("ambiguous model %q: %s", query, strings.Join(names, ", "))
 	}
 	return Model{}, fmt.Errorf("model %q is not registered", query)

@@ -6,13 +6,14 @@ import (
 	"maps"
 	"os"
 	"strings"
-	"unicode"
 	"unicode/utf8"
 
 	"loop/pkg/agent"
 	"loop/pkg/terminal"
-	"loop/pkg/ui/render"
+	"loop/pkg/ui/input"
+	"loop/pkg/ui/render/chrome"
 	"loop/pkg/ui/style"
+	"slices"
 )
 
 var promptNavigationKeyReplacer = strings.NewReplacer(
@@ -31,43 +32,20 @@ func NormalizePromptNavigationKeys(input []byte) []byte {
 	return []byte(promptNavigationKeyReplacer.Replace(string(input)))
 }
 
-func (ki *KeyInterceptorReader) BackspaceTypeAhead() {
-	if ki == nil {
-		return
-	}
-	ki.DraftMu.Lock()
-	pos := ki.clampTypeAheadPosLocked()
-	if pos > 0 {
-		r, size := utf8.DecodeLastRune(ki.TypeAheadBuffer[:pos])
-		if r == utf8.RuneError && size == 0 {
-			size = 1
-		}
-		ki.TypeAheadBuffer = append(ki.TypeAheadBuffer[:pos-size], ki.TypeAheadBuffer[pos:]...)
-		ki.TypeAheadPos = pos - size
-		ki.HistoryIndex = -1
-		if len(ki.TypeAheadBuffer) == 0 {
-			ki.TypeAheadPastes = nil
-			ki.TypeAheadCodeBlocks = nil
-		}
-	}
-	ki.DraftMu.Unlock()
-}
-
-func (ki *KeyInterceptorReader) DeleteTypeAhead() bool {
+func (ki *KeyInterceptorReader) applyTypeAheadEdit(edit func(string, int) (string, int)) bool {
 	if ki == nil {
 		return false
 	}
 	ki.DraftMu.Lock()
 	defer ki.DraftMu.Unlock()
 	pos := ki.clampTypeAheadPosLocked()
-	if pos >= len(ki.TypeAheadBuffer) {
+	orig := string(ki.TypeAheadBuffer)
+	next, nextPos := edit(orig, pos)
+	if next == orig && nextPos == pos {
 		return false
 	}
-	r, size := utf8.DecodeRune(ki.TypeAheadBuffer[pos:])
-	if r == utf8.RuneError && size == 0 {
-		size = 1
-	}
-	ki.TypeAheadBuffer = append(ki.TypeAheadBuffer[:pos], ki.TypeAheadBuffer[pos+size:]...)
+	ki.TypeAheadBuffer = []byte(next)
+	ki.TypeAheadPos = nextPos
 	ki.HistoryIndex = -1
 	if len(ki.TypeAheadBuffer) == 0 {
 		ki.TypeAheadPastes = nil
@@ -76,117 +54,51 @@ func (ki *KeyInterceptorReader) DeleteTypeAhead() bool {
 	return true
 }
 
-func (ki *KeyInterceptorReader) MoveTypeAheadLeft() bool {
+func (ki *KeyInterceptorReader) moveTypeAheadCursor(move func(string, int) int) bool {
 	if ki == nil {
 		return false
 	}
 	ki.DraftMu.Lock()
 	defer ki.DraftMu.Unlock()
 	pos := ki.clampTypeAheadPosLocked()
-	if pos == 0 {
+	target := move(string(ki.TypeAheadBuffer), pos)
+	if target == pos {
 		return false
 	}
-	r, size := utf8.DecodeLastRune(ki.TypeAheadBuffer[:pos])
-	if r == utf8.RuneError && size == 0 {
-		size = 1
-	}
-	ki.TypeAheadPos = pos - size
+	ki.TypeAheadPos = target
 	return true
+}
+
+func (ki *KeyInterceptorReader) BackspaceTypeAhead() {
+	_ = ki.applyTypeAheadEdit(input.Backspace)
+}
+
+func (ki *KeyInterceptorReader) DeleteTypeAhead() bool {
+	return ki.applyTypeAheadEdit(input.DeleteForward)
+}
+
+func (ki *KeyInterceptorReader) MoveTypeAheadLeft() bool {
+	return ki.moveTypeAheadCursor(input.MoveLeft)
 }
 
 func (ki *KeyInterceptorReader) MoveTypeAheadRight() bool {
-	if ki == nil {
-		return false
-	}
-	ki.DraftMu.Lock()
-	defer ki.DraftMu.Unlock()
-	pos := ki.clampTypeAheadPosLocked()
-	if pos >= len(ki.TypeAheadBuffer) {
-		return false
-	}
-	r, size := utf8.DecodeRune(ki.TypeAheadBuffer[pos:])
-	if r == utf8.RuneError && size == 0 {
-		size = 1
-	}
-	ki.TypeAheadPos = pos + size
-	return true
+	return ki.moveTypeAheadCursor(input.MoveRight)
 }
 
 func (ki *KeyInterceptorReader) MoveTypeAheadHome() bool {
-	if ki == nil {
-		return false
-	}
-	ki.DraftMu.Lock()
-	defer ki.DraftMu.Unlock()
-	pos := ki.clampTypeAheadPosLocked()
-	target := bytes.LastIndexByte(ki.TypeAheadBuffer[:pos], '\n') + 1
-	if target == pos {
-		return false
-	}
-	ki.TypeAheadPos = target
-	return true
+	return ki.moveTypeAheadCursor(input.LineHome)
 }
 
 func (ki *KeyInterceptorReader) MoveTypeAheadEnd() bool {
-	if ki == nil {
-		return false
-	}
-	ki.DraftMu.Lock()
-	defer ki.DraftMu.Unlock()
-	pos := ki.clampTypeAheadPosLocked()
-	target := len(ki.TypeAheadBuffer)
-	if rel := bytes.IndexByte(ki.TypeAheadBuffer[pos:], '\n'); rel >= 0 {
-		target = pos + rel
-	}
-	if target == pos {
-		return false
-	}
-	ki.TypeAheadPos = target
-	return true
+	return ki.moveTypeAheadCursor(input.LineEnd)
 }
 
 func (ki *KeyInterceptorReader) MoveTypeAheadWordLeft() bool {
-	if ki == nil {
-		return false
-	}
-	ki.DraftMu.Lock()
-	defer ki.DraftMu.Unlock()
-	pos := ki.clampTypeAheadPosLocked()
-	if pos == 0 {
-		return false
-	}
-	runes := []rune(string(ki.TypeAheadBuffer))
-	index := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
-	for index > 0 && unicode.IsSpace(runes[index-1]) {
-		index--
-	}
-	for index > 0 && !unicode.IsSpace(runes[index-1]) {
-		index--
-	}
-	ki.TypeAheadPos = len(string(runes[:index]))
-	return ki.TypeAheadPos != pos
+	return ki.moveTypeAheadCursor(input.MoveWordLeft)
 }
 
 func (ki *KeyInterceptorReader) MoveTypeAheadWordRight() bool {
-	if ki == nil {
-		return false
-	}
-	ki.DraftMu.Lock()
-	defer ki.DraftMu.Unlock()
-	pos := ki.clampTypeAheadPosLocked()
-	if pos >= len(ki.TypeAheadBuffer) {
-		return false
-	}
-	runes := []rune(string(ki.TypeAheadBuffer))
-	index := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
-	for index < len(runes) && !unicode.IsSpace(runes[index]) {
-		index++
-	}
-	for index < len(runes) && unicode.IsSpace(runes[index]) {
-		index++
-	}
-	ki.TypeAheadPos = len(string(runes[:index]))
-	return ki.TypeAheadPos != pos
+	return ki.moveTypeAheadCursor(input.MoveWordRight)
 }
 
 // MoveTypeAheadVertical navigates up (direction < 0) or down (direction > 0)
@@ -209,131 +121,30 @@ func (ki *KeyInterceptorReader) MoveTypeAheadVertical(direction int) (moved bool
 	pos := ki.clampTypeAheadPosLocked()
 	text := string(ki.TypeAheadBuffer)
 	runePos := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
-	if next, ok := render.MovePromptVertical(text, runePos, columns, direction); ok {
+	if next, ok := chrome.MovePromptVertical(text, runePos, columns, direction); ok {
 		ki.TypeAheadPos = len(string([]rune(text)[:next]))
 		return true, true
 	}
-	if len(render.LayoutPrompt(text, runePos, columns).Rows) > 1 && !(direction > 0 && ki.HistoryIndex >= 0) {
+	if len(chrome.LayoutPrompt(text, runePos, columns).Rows) > 1 && !(direction > 0 && ki.HistoryIndex >= 0) {
 		return false, true
 	}
 	return false, false
 }
 
 func (ki *KeyInterceptorReader) DeleteTypeAheadWordBackward() bool {
-	if ki == nil {
-		return false
-	}
-	ki.DraftMu.Lock()
-	defer ki.DraftMu.Unlock()
-	pos := ki.clampTypeAheadPosLocked()
-	if pos == 0 {
-		return false
-	}
-	runes := []rune(string(ki.TypeAheadBuffer))
-	index := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
-	start := index
-	for start > 0 && unicode.IsSpace(runes[start-1]) && runes[start-1] != '\n' {
-		start--
-	}
-	for start > 0 && !unicode.IsSpace(runes[start-1]) {
-		start--
-	}
-	if start == index && start > 0 {
-		start--
-	}
-	newPrefix := string(runes[:start])
-	ki.TypeAheadBuffer = []byte(newPrefix + string(runes[index:]))
-	ki.TypeAheadPos = len(newPrefix)
-	ki.HistoryIndex = -1
-	if len(ki.TypeAheadBuffer) == 0 {
-		ki.TypeAheadPastes = nil
-		ki.TypeAheadCodeBlocks = nil
-	}
-	return true
+	return ki.applyTypeAheadEdit(input.DeleteWordBackward)
 }
 
 func (ki *KeyInterceptorReader) DeleteTypeAheadWordForward() bool {
-	if ki == nil {
-		return false
-	}
-	ki.DraftMu.Lock()
-	defer ki.DraftMu.Unlock()
-	pos := ki.clampTypeAheadPosLocked()
-	if pos >= len(ki.TypeAheadBuffer) {
-		return false
-	}
-	runes := []rune(string(ki.TypeAheadBuffer))
-	index := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
-	end := index
-	for end < len(runes) && unicode.IsSpace(runes[end]) && runes[end] != '\n' {
-		end++
-	}
-	for end < len(runes) && !unicode.IsSpace(runes[end]) {
-		end++
-	}
-	if end == index && end < len(runes) {
-		end++
-	}
-	newPrefix := string(runes[:index])
-	ki.TypeAheadBuffer = []byte(newPrefix + string(runes[end:]))
-	ki.TypeAheadPos = len(newPrefix)
-	ki.HistoryIndex = -1
-	if len(ki.TypeAheadBuffer) == 0 {
-		ki.TypeAheadPastes = nil
-		ki.TypeAheadCodeBlocks = nil
-	}
-	return true
+	return ki.applyTypeAheadEdit(input.DeleteWordForward)
 }
 
 func (ki *KeyInterceptorReader) KillTypeAheadToEnd() bool {
-	if ki == nil {
-		return false
-	}
-	ki.DraftMu.Lock()
-	defer ki.DraftMu.Unlock()
-	pos := ki.clampTypeAheadPosLocked()
-	if pos >= len(ki.TypeAheadBuffer) {
-		return false
-	}
-	if rel := bytes.IndexByte(ki.TypeAheadBuffer[pos:], '\n'); rel > 0 {
-		ki.TypeAheadBuffer = append(ki.TypeAheadBuffer[:pos], ki.TypeAheadBuffer[pos+rel:]...)
-	} else if rel == 0 {
-		ki.TypeAheadBuffer = append(ki.TypeAheadBuffer[:pos], ki.TypeAheadBuffer[pos+1:]...)
-	} else {
-		ki.TypeAheadBuffer = ki.TypeAheadBuffer[:pos]
-	}
-	ki.HistoryIndex = -1
-	if len(ki.TypeAheadBuffer) == 0 {
-		ki.TypeAheadPastes = nil
-		ki.TypeAheadCodeBlocks = nil
-	}
-	return true
+	return ki.applyTypeAheadEdit(input.KillToEnd)
 }
 
 func (ki *KeyInterceptorReader) KillTypeAheadToStart() bool {
-	if ki == nil {
-		return false
-	}
-	ki.DraftMu.Lock()
-	defer ki.DraftMu.Unlock()
-	pos := ki.clampTypeAheadPosLocked()
-	if pos == 0 {
-		return false
-	}
-	start := bytes.LastIndexByte(ki.TypeAheadBuffer[:pos], '\n') + 1
-	if start < pos {
-		ki.TypeAheadBuffer = append(ki.TypeAheadBuffer[:start], ki.TypeAheadBuffer[pos:]...)
-		ki.TypeAheadPos = start
-	} else {
-		ki.TypeAheadBuffer = append(ki.TypeAheadBuffer[:pos-1], ki.TypeAheadBuffer[pos:]...)
-		ki.TypeAheadPos = pos - 1
-	}
-	ki.HistoryIndex = -1
-	if len(ki.TypeAheadBuffer) == 0 {
-		ki.TypeAheadPastes = nil
-		ki.TypeAheadCodeBlocks = nil
-	}
-	return true
+	return ki.applyTypeAheadEdit(input.KillToStart)
 }
 
 func (ki *KeyInterceptorReader) NavigateHistory(direction int) {
@@ -348,9 +159,9 @@ func (ki *KeyInterceptorReader) NavigateHistory(direction int) {
 	restoredSaved := false
 	if direction > 0 {
 		if ki.HistoryIndex == -1 {
-			ki.SavedTypeAhead = append([]byte(nil), ki.TypeAheadBuffer...)
+			ki.SavedTypeAhead = slices.Clone(ki.TypeAheadBuffer)
 			ki.SavedTypeAheadPos = ki.clampTypeAheadPosLocked()
-			ki.SavedTypeAheadPastes = append([]string(nil), ki.TypeAheadPastes...)
+			ki.SavedTypeAheadPastes = slices.Clone(ki.TypeAheadPastes)
 			if len(ki.TypeAheadCodeBlocks) > 0 {
 				ki.SavedTypeAheadCodeBlocks = make(map[string]string, len(ki.TypeAheadCodeBlocks))
 				maps.Copy(ki.SavedTypeAheadCodeBlocks, ki.TypeAheadCodeBlocks)
@@ -378,9 +189,9 @@ func (ki *KeyInterceptorReader) NavigateHistory(direction int) {
 			changed = true
 		} else if ki.HistoryIndex == 0 {
 			ki.HistoryIndex = -1
-			ki.TypeAheadBuffer = append([]byte(nil), ki.SavedTypeAhead...)
+			ki.TypeAheadBuffer = slices.Clone(ki.SavedTypeAhead)
 			ki.TypeAheadPos = ki.SavedTypeAheadPos
-			ki.TypeAheadPastes = append([]string(nil), ki.SavedTypeAheadPastes...)
+			ki.TypeAheadPastes = slices.Clone(ki.SavedTypeAheadPastes)
 			if len(ki.SavedTypeAheadCodeBlocks) > 0 {
 				ki.TypeAheadCodeBlocks = make(map[string]string, len(ki.SavedTypeAheadCodeBlocks))
 				maps.Copy(ki.TypeAheadCodeBlocks, ki.SavedTypeAheadCodeBlocks)
@@ -412,8 +223,18 @@ func (ki *KeyInterceptorReader) NavigateHistory(direction int) {
 	}
 }
 
+func (ki *KeyInterceptorReader) hasAgentConfig() bool {
+	if ki == nil || ki.Agent == nil {
+		return false
+	}
+	ki.Agent.LLMProviderMu.RLock()
+	has := ki.Agent.Config != nil
+	ki.Agent.LLMProviderMu.RUnlock()
+	return has
+}
+
 func (ki *KeyInterceptorReader) HandleCtrlO() {
-	if ki.Agent == nil || ki.Agent.Config == nil {
+	if !ki.hasAgentConfig() {
 		return
 	}
 
@@ -431,7 +252,7 @@ func (ki *KeyInterceptorReader) HandleCtrlO() {
 }
 
 func (ki *KeyInterceptorReader) saveAgentConfigSnapshot() {
-	if ki.Agent == nil || ki.Agent.Config == nil {
+	if !ki.hasAgentConfig() {
 		return
 	}
 	err := ki.Agent.SaveConfig()
@@ -558,6 +379,6 @@ func (ki *KeyInterceptorReader) redrawPromptSeparatorOrFallback() {
 		if !live.ShowReasoningBadge {
 			effort = "hidden"
 		}
-		fmt.Fprint(ki.W, render.FormatPromptSeparatorWithAuto(live.ShowThinking, effort, live.ShowAutoBadge, live.AutoApprove, theme, width))
+		fmt.Fprint(ki.W, chrome.FormatPromptSeparatorWithAuto(live.ShowThinking, effort, live.ShowAutoBadge, live.AutoApprove, theme, width))
 	}
 }

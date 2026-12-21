@@ -31,20 +31,8 @@ func (s *JSONLStore) fileLock(ctx context.Context, exclusive bool) (func(), erro
 	return storage.LockContext(ctx, filepath.Join(s.core.dir, ".store.lock"), exclusive)
 }
 
-type contextReader struct {
-	ctx context.Context
-	io.Reader
-}
-
-func (r contextReader) Read(p []byte) (int, error) {
-	if err := r.ctx.Err(); err != nil {
-		return 0, err
-	}
-	n, err := r.Reader.Read(p)
-	if cancelled := r.ctx.Err(); cancelled != nil {
-		return 0, cancelled
-	}
-	return n, err
+func contextReader(ctx context.Context, r io.Reader) io.Reader {
+	return storage.NewContextReader(ctx, r)
 }
 
 const maxSessionRepairBytes = 64 << 20
@@ -55,7 +43,7 @@ func readSessionFile(ctx context.Context, path string) ([]byte, error) {
 		return nil, err
 	}
 	defer file.Close()
-	data, err := io.ReadAll(io.LimitReader(contextReader{ctx, file}, maxSessionRepairBytes+1))
+	data, err := io.ReadAll(io.LimitReader(contextReader(ctx, file), maxSessionRepairBytes+1))
 	if err != nil {
 		return nil, err
 	}

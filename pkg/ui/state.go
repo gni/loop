@@ -10,13 +10,17 @@ import (
 	"loop/pkg/terminal"
 )
 
-var ActiveUI *AgentUIImpl
+var activeUI atomic.Pointer[AgentUIImpl]
 
 var fallbackUI = &AgentUIImpl{}
 
+func setActiveUI(u *AgentUIImpl) {
+	activeUI.Store(u)
+}
+
 func getUI() *AgentUIImpl {
-	if ActiveUI != nil {
-		return ActiveUI
+	if u := activeUI.Load(); u != nil {
+		return u
 	}
 	return fallbackUI
 }

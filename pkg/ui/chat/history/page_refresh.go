@@ -7,6 +7,7 @@ import (
 	"loop/pkg/config"
 	"loop/pkg/ui"
 	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/scrollback"
 	"loop/pkg/ui/style"
 )
 
@@ -36,20 +37,13 @@ func (h *ChatHistory) refreshStalePageLocked() {
 	}()
 }
 
-func (h *ChatHistory) refreshHistoryPage(job *historyPageJob, old *preparedHistoryPage, rows *render.Scrollback, cfg *config.Config, theme style.UITheme, key string) *preparedHistoryPage {
+func (h *ChatHistory) refreshHistoryPage(job *historyPageJob, old *preparedHistoryPage, rows *scrollback.Scrollback, cfg *config.Config, theme style.UITheme, key appearanceKey) *preparedHistoryPage {
 	p := &preparedHistoryPage{rows: rows, more: old.more, appearance: key, pending: old.pending, pendingTurn: old.pendingTurn}
 	seed := rows.PopTailRows(1)
 	if seed != nil {
 		_ = seed.Close()
 	}
-	hooks := render.HistoryRenderHooks{}
-	collapse := false
-	if cfg != nil {
-		collapse = cfg.CollapseResults
-		if !cfg.MarkdownRender {
-			hooks.RenderMarkdown = render.RenderRawMarkdownContent
-		}
-	}
+	hooks, collapse := historyRenderHooks(cfg, nil, nil)
 	for i := len(old.turns) - 1; i >= 0; i-- {
 		select {
 		case <-job.stop:

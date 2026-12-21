@@ -2,7 +2,7 @@ package process
 
 import (
 	"os"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -109,7 +109,7 @@ func FilteredEnv(extra map[string]string) []string {
 	for upper := range merged {
 		keys = append(keys, upper)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 
 	out := make([]string, 0, len(keys))
 	for _, upper := range keys {

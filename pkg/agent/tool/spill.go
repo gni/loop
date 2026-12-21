@@ -11,6 +11,7 @@ import (
 
 	"loop/pkg/agent/tool/file"
 	"loop/pkg/domain/limits"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/storage"
 )
 
@@ -69,7 +70,7 @@ func spillAndPruneOutput(ctx context.Context, workspace, sessionID, callID, name
 	// Native pages count their data rows before appending continuation notes.
 	// Do not re-truncate an already bounded page because of those notes.
 	tooManyLines := lineCount > bounds.MaxOutputLines
-	switch NormalizeName(name) {
+	switch domaintool.NormalizeName(name) {
 	case "read", "grep", "find_files", "list_directory":
 		tooManyLines = false
 	}
@@ -102,7 +103,7 @@ func spillAndPruneOutput(ctx context.Context, workspace, sessionID, callID, name
 }
 
 func isEditDiffOutput(name, text string) bool {
-	if NormalizeName(name) != "edit" {
+	if domaintool.NormalizeName(name) != "edit" {
 		return false
 	}
 	lower := strings.ToLower(strings.TrimSpace(text))
@@ -194,10 +195,17 @@ func outputWindows(output string, headCount, tailCount, lineLimit int) ([]string
 	}
 	tail := make([]string, tailCount)
 	remaining = output
+	start := len(tail)
 	for i := len(tail) - 1; i >= 0; i-- {
 		end := strings.LastIndexByte(remaining, '\n')
+		if end < 0 {
+			tail[i] = file.TruncateLine(remaining, lineLimit)
+			start = i
+			break
+		}
 		tail[i] = file.TruncateLine(remaining[end+1:], lineLimit)
 		remaining = remaining[:end]
+		start = i
 	}
-	return head, tail
+	return head, tail[start:]
 }

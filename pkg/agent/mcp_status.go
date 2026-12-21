@@ -11,18 +11,18 @@ type MCPServerStatus struct {
 
 // MCPStartupErrors returns an isolated, redacted snapshot for startup warnings.
 func (a *Agent) MCPStartupErrors() map[string]error {
-	errors := make(map[string]error)
+	errs := make(map[string]error)
 	if a == nil {
-		return errors
+		return errs
 	}
 	a.MCPClientsMu.Lock()
 	defer a.MCPClientsMu.Unlock()
 	for name, err := range a.MCPStartErrors {
 		if err != nil {
-			errors[name] = transporthttp.RedactError(err)
+			errs[name] = transporthttp.RedactError(err)
 		}
 	}
-	return errors
+	return errs
 }
 
 func (a *Agent) MCPServerStatuses() map[string]MCPServerStatus {

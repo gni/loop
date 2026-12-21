@@ -33,7 +33,7 @@ func taskInstructionMessages(ctx context.Context, output []db.Message) []db.Mess
 		}
 		content := strings.TrimSpace(msg.Content)
 		if msg.ContextKind == "objective" {
-			content = strings.TrimPrefix(content, "[Original task; later user instructions take precedence]\n")
+			content = message.TrimOriginalTaskPrefix(content)
 			if msg.TaskState != nil {
 				objective := strings.TrimSpace(msg.TaskState.Objective)
 				if needed[objective] && strings.HasSuffix(content, "\n\n"+objective) {
@@ -75,7 +75,7 @@ func taskInstructionMessages(ctx context.Context, output []db.Message) []db.Mess
 				continue
 			}
 			// Preserve integration notices prepended to the objective.
-			msg.Content = strings.TrimPrefix(strings.TrimSuffix(content, "\n\n"+instruction), "[Original task; later user instructions take precedence]\n")
+			msg.Content = message.TrimOriginalTaskPrefix(strings.TrimSuffix(content, "\n\n"+instruction))
 			msg.ContextKind = ""
 		}
 		view = append(view, msg)

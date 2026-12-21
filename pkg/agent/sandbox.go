@@ -4,166 +4,21 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 
 	"loop/pkg/resources"
 )
 
-func isCaseInsensitiveFS() bool {
-	return runtime.GOOS == "darwin" || runtime.GOOS == "windows"
-}
-
 func samePath(a, b string) bool {
-	if isCaseInsensitiveFS() {
-		return strings.EqualFold(a, b)
-	}
-	return a == b
-}
-
-func hasPathPrefix(target, prefix string) bool {
-	if isCaseInsensitiveFS() {
-		return strings.HasPrefix(strings.ToLower(target), strings.ToLower(prefix))
-	}
-	return strings.HasPrefix(target, prefix)
-}
-
-func firstSubpathSegment(root, target string) string {
-	rootParts := strings.Split(strings.TrimSuffix(filepath.ToSlash(filepath.Clean(root)), "/"), "/")
-	targetParts := strings.Split(strings.TrimSuffix(filepath.ToSlash(filepath.Clean(target)), "/"), "/")
-	if len(targetParts) <= len(rootParts) {
-		return "."
-	}
-	return targetParts[len(rootParts)]
+	return resources.SamePath(a, b)
 }
 
 func resolveExistingAncestorSymlinks(cleanTarget, inputPath string) (string, error) {
-	current := cleanTarget
-	for range 40 {
-		ancestor := current
-		followedLink := false
-		for {
-			realAncestor, resolveErr := filepath.EvalSymlinks(ancestor)
-			if resolveErr == nil {
-				rel, relErr := filepath.Rel(ancestor, current)
-				if relErr != nil {
-					return "", fmt.Errorf("cannot resolve path '%s': %w", inputPath, relErr)
-				}
-				return filepath.Clean(filepath.Join(realAncestor, rel)), nil
-			}
-			if !os.IsNotExist(resolveErr) {
-				return "", fmt.Errorf("cannot resolve path '%s': %w", inputPath, resolveErr)
-			}
-			if info, lstatErr := os.Lstat(ancestor); lstatErr == nil && info.Mode()&os.ModeSymlink != 0 {
-				linkTarget, readErr := os.Readlink(ancestor)
-				if readErr != nil {
-					return "", fmt.Errorf("cannot resolve symlink '%s': %w", inputPath, readErr)
-				}
-				rel, relErr := filepath.Rel(ancestor, current)
-				if relErr != nil {
-					return "", fmt.Errorf("cannot resolve path '%s': %w", inputPath, relErr)
-				}
-				if !filepath.IsAbs(linkTarget) {
-					linkTarget = filepath.Join(filepath.Dir(ancestor), linkTarget)
-				}
-				current = filepath.Clean(filepath.Join(linkTarget, rel))
-				followedLink = true
-				break
-			}
-			parent := filepath.Dir(ancestor)
-			if parent == ancestor {
-				return "", fmt.Errorf("cannot resolve existing ancestor of '%s'", inputPath)
-			}
-			ancestor = parent
-		}
-		if !followedLink {
-			break
-		}
-	}
-	return "", fmt.Errorf("too many symlink levels resolving '%s'", inputPath)
-}
-
-func privateRuntimeConfigName(name string) bool {
-	name = strings.ToLower(name)
-	switch name {
-	case "auth.json", "config.json", "mcp.json", "providers.json", "packages.json", ".config-recovery.json":
-		return true
-	}
-	return strings.HasPrefix(name, ".loop-config-")
+	return resources.ResolveExistingAncestorSymlinks(cleanTarget, inputPath)
 }
 
 func (a *Agent) isProtectedRuntimePath(candidate string) error {
-	if a.ConfigPath != "" {
-		if absConfig, err := filepath.Abs(a.ConfigPath); err == nil {
-			cleanConfig := filepath.Clean(absConfig)
-			if evalCfg, evalErr := resolveExistingAncestorSymlinks(cleanConfig, cleanConfig); evalErr == nil {
-				if samePath(candidate, evalCfg) || samePath(candidate, evalCfg+".lock") {
-					return fmt.Errorf("security violation: accessing the active configuration file is not allowed")
-				}
-			}
-			if samePath(candidate, cleanConfig) || samePath(candidate, cleanConfig+".lock") {
-				return fmt.Errorf("security violation: accessing the active configuration file is not allowed")
-			}
-		}
-	}
-
-	var agentDirs []string
-	agentDir := resources.AgentDirectory(a.ConfigPath)
-	if agentDir != "" {
-		if absDir, err := filepath.Abs(agentDir); err == nil {
-			cleanDir := filepath.Clean(absDir)
-			agentDirs = append(agentDirs, cleanDir)
-			if evalDir, evalErr := resolveExistingAncestorSymlinks(cleanDir, cleanDir); evalErr == nil {
-				agentDirs = append(agentDirs, filepath.Clean(evalDir))
-			}
-		}
-	}
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		homeLoop := filepath.Clean(filepath.Join(home, ".loop"))
-		agentDirs = append(agentDirs, homeLoop)
-		if evalHomeLoop, evalErr := resolveExistingAncestorSymlinks(homeLoop, homeLoop); evalErr == nil {
-			agentDirs = append(agentDirs, filepath.Clean(evalHomeLoop))
-		}
-	}
-
-	for _, dir := range agentDirs {
-		if !withinRoot(dir, candidate) {
-			continue
-		}
-		top := firstSubpathSegment(dir, candidate)
-		topCompare := top
-		if isCaseInsensitiveFS() {
-			topCompare = strings.ToLower(top)
-		}
-		switch topCompare {
-		case "sessions":
-			return fmt.Errorf("security violation: accessing session database files is not allowed")
-		case "agents", "trust", "recovery":
-			return fmt.Errorf("security violation: accessing runtime security or agent state is not allowed")
-		}
-		if privateRuntimeConfigName(top) {
-			return fmt.Errorf("security violation: accessing runtime credentials or configuration is not allowed")
-		}
-		if strings.HasSuffix(topCompare, ".lock") {
-			return fmt.Errorf("security violation: accessing runtime lock files is not allowed")
-		}
-	}
-
-	parentBase := filepath.Base(filepath.Dir(candidate))
-	base := filepath.Base(candidate)
-	if samePath(parentBase, ".loop") {
-		if privateRuntimeConfigName(base) {
-			return fmt.Errorf("security violation: accessing protected .loop configuration is not allowed")
-		}
-		baseCompare := base
-		if isCaseInsensitiveFS() {
-			baseCompare = strings.ToLower(base)
-		}
-		if strings.HasSuffix(baseCompare, ".lock") {
-			return fmt.Errorf("security violation: accessing .loop lock files is not allowed")
-		}
-	}
-	return nil
+	return resources.CheckProtectedRuntimePath(candidate, a.ConfigPath)
 }
 
 func (a *Agent) checkProtectedTarget(cleanTarget, inputPath string) error {
@@ -300,14 +155,7 @@ func (a *Agent) SafeReadPath(inputPath string) (string, error) {
 }
 
 func withinRoot(cleanRoot, target string) bool {
-	if samePath(target, cleanRoot) {
-		return true
-	}
-	prefix := cleanRoot
-	if !strings.HasSuffix(prefix, string(filepath.Separator)) {
-		prefix += string(filepath.Separator)
-	}
-	return hasPathPrefix(target, prefix)
+	return resources.WithinRoot(cleanRoot, target)
 }
 
 // resolveRepeatedRootName repairs inputs that repeat the workspace root folder name as their

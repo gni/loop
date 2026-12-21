@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"loop/pkg/agent/tool"
+	domaintool "loop/pkg/domain/tool"
 )
 
 type GuidedPhase string
@@ -74,7 +75,7 @@ func (gc *GuidedController) IsPlanApproved() bool {
 	return gc.planApproved
 }
 
-func (gc *GuidedController) ResetForNewUserTurn(todos []tool.TodoItem) {
+func (gc *GuidedController) ResetForNewUserTurn(todos []domaintool.TodoItem) {
 	if gc == nil {
 		return
 	}
@@ -87,7 +88,7 @@ func (gc *GuidedController) ResetForNewUserTurn(todos []tool.TodoItem) {
 }
 
 // BeginTask keeps approval with its task, including explicit continuations.
-func (gc *GuidedController) BeginTask(taskID string, todos []tool.TodoItem) {
+func (gc *GuidedController) BeginTask(taskID string, todos []domaintool.TodoItem) {
 	if gc == nil {
 		return
 	}
@@ -105,7 +106,7 @@ func (gc *GuidedController) BeginTask(taskID string, todos []tool.TodoItem) {
 	gc.resetCompletedPlanLocked(todos)
 }
 
-func (gc *GuidedController) resetCompletedPlanLocked(todos []tool.TodoItem) {
+func (gc *GuidedController) resetCompletedPlanLocked(todos []domaintool.TodoItem) {
 	allDone := true
 	for _, t := range todos {
 		if !strings.EqualFold(strings.TrimSpace(t.Status), "completed") {
@@ -135,7 +136,7 @@ func (gc *GuidedController) resetPlanApprovalLocked() {
 }
 
 func (gc *GuidedController) CheckToolAllowed(a *Agent, toolName string) (bool, error) {
-	var todos []tool.TodoItem
+	var todos []domaintool.TodoItem
 	if a != nil {
 		todos = currentTaskPlan(a.Context(), a.GetTodos)
 	}
@@ -143,7 +144,7 @@ func (gc *GuidedController) CheckToolAllowed(a *Agent, toolName string) (bool, e
 }
 
 // CheckPlanAllowed uses the calling agent's plan rather than shared base state.
-func (gc *GuidedController) CheckPlanAllowed(todos []tool.TodoItem, toolName string) (bool, error) {
+func (gc *GuidedController) CheckPlanAllowed(todos []domaintool.TodoItem, toolName string) (bool, error) {
 	if gc == nil || !gc.IsEnabled() {
 		return false, nil
 	}
@@ -168,7 +169,7 @@ func (gc *GuidedController) CheckPlanAllowed(todos []tool.TodoItem, toolName str
 	return false, nil
 }
 
-func (gc *GuidedController) ApprovePlan(todos []tool.TodoItem) {
+func (gc *GuidedController) ApprovePlan(todos []domaintool.TodoItem) {
 	if gc == nil {
 		return
 	}
@@ -179,7 +180,7 @@ func (gc *GuidedController) ApprovePlan(todos []tool.TodoItem) {
 	gc.phase = GuidedPhaseExecute
 }
 
-func FormatPlanSummary(todos []tool.TodoItem) string {
+func FormatPlanSummary(todos []domaintool.TodoItem) string {
 	var sb strings.Builder
 	sb.WriteString("Proposed execution plan:\n")
 	for i, item := range todos {
@@ -193,7 +194,7 @@ func FormatPlanSummary(todos []tool.TodoItem) string {
 	return sb.String()
 }
 
-func guidedPlanKey(todos []tool.TodoItem) string {
+func guidedPlanKey(todos []domaintool.TodoItem) string {
 	var sb strings.Builder
 	for _, t := range todos {
 		// Lengths separate task fields even when they contain delimiters.

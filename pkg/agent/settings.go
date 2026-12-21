@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"reflect"
+	"slices"
 
 	"loop/pkg/config"
 	"loop/pkg/domain/limits"
@@ -51,73 +52,56 @@ type LiveSettings struct {
 
 // LiveSettingsSnapshot is a thread-safe value copy of live and presentation settings.
 type LiveSettingsSnapshot struct {
-	CollapseResults    bool
-	ShowThinking       bool
-	GuidedMode         bool
-	AutoApprove        bool
-	ParallelToolCalls  bool
-	BatchFailFast      bool
-	ShowTokens         bool
-	Currency           string
-	ShowWorkspace      bool
-	ShowSession        bool
-	ShowReasoningBadge bool
-	ShowCollapseBadge  bool
-	ShowGitBranch      bool
-	ShowStickyQuestion bool
-	ShowAutoBadge      bool
-	HoverTooltips      bool
-	NativeScroll       bool
-	MarkdownRender     bool
-	BashSyntaxColor    bool
-	ShowMicroseconds   bool
-	StreamWrites       bool
-	ReasoningEffort    string
-	Model              string
-	Theme              string
-	SyntaxTheme        string
-	AskUserMode        string
+	config.UIConfig
+	GuidedMode        bool
+	AutoApprove       bool
+	ParallelToolCalls bool
+	BatchFailFast     bool
+	ReasoningEffort   string
+	Model             string
+	AskUserMode       string
+}
+
+func defaultLiveSettings() LiveSettingsSnapshot {
+	return LiveSettingsSnapshot{
+		UIConfig: config.UIConfig{
+			StreamWrites:       true,
+			ShowWorkspace:      true,
+			ShowSession:        true,
+			ShowReasoningBadge: true,
+			ShowCollapseBadge:  true,
+			ShowGitBranch:      true,
+			ShowStickyQuestion: true,
+			ShowAutoBadge:      true,
+			HoverTooltips:      true,
+			BashSyntaxColor:    true,
+		},
+	}
 }
 
 // LiveSettings returns a synchronized snapshot of live settings, safe for
 // concurrent readers and nil agents or configurations.
 func (a *Agent) LiveSettings() LiveSettingsSnapshot {
 	if a == nil {
-		return LiveSettingsSnapshot{StreamWrites: true, ShowWorkspace: true, ShowSession: true, ShowReasoningBadge: true, ShowCollapseBadge: true, ShowGitBranch: true, ShowStickyQuestion: true, ShowAutoBadge: true, HoverTooltips: true, NativeScroll: false, BashSyntaxColor: true}
+		return defaultLiveSettings()
 	}
 	a.LLMProviderMu.RLock()
 	defer a.LLMProviderMu.RUnlock()
 	if a.Config == nil {
-		return LiveSettingsSnapshot{StreamWrites: true, ShowWorkspace: true, ShowSession: true, ShowReasoningBadge: true, ShowCollapseBadge: true, ShowGitBranch: true, ShowStickyQuestion: true, ShowAutoBadge: true, HoverTooltips: true, NativeScroll: false, BashSyntaxColor: true}
+		return defaultLiveSettings()
 	}
 	cfg := a.Config
+	uiCfg := cfg.UIConfig
+	uiCfg.Currency = config.NormalizeCurrency(uiCfg.Currency)
 	return LiveSettingsSnapshot{
-		CollapseResults:    cfg.CollapseResults,
-		ShowThinking:       cfg.ShowThinking,
-		GuidedMode:         cfg.GuidedMode,
-		AutoApprove:        cfg.AutoApprove,
-		ParallelToolCalls:  cfg.ParallelToolCalls,
-		BatchFailFast:      cfg.BatchFailFast,
-		ShowTokens:         cfg.ShowTokens,
-		Currency:           config.NormalizeCurrency(cfg.Currency),
-		ShowWorkspace:      cfg.ShowWorkspace,
-		ShowSession:        cfg.ShowSession,
-		ShowReasoningBadge: cfg.ShowReasoningBadge,
-		ShowCollapseBadge:  cfg.ShowCollapseBadge,
-		ShowGitBranch:      cfg.ShowGitBranch,
-		ShowStickyQuestion: cfg.ShowStickyQuestion,
-		ShowAutoBadge:      cfg.ShowAutoBadge,
-		HoverTooltips:      cfg.HoverTooltips,
-		NativeScroll:       cfg.NativeScroll,
-		MarkdownRender:     cfg.MarkdownRender,
-		BashSyntaxColor:    cfg.BashSyntaxColor,
-		ShowMicroseconds:   cfg.ShowMicroseconds,
-		StreamWrites:       cfg.StreamWrites,
-		ReasoningEffort:    cfg.ReasoningEffort,
-		Model:              cfg.Model,
-		Theme:              cfg.Theme,
-		SyntaxTheme:        cfg.SyntaxTheme,
-		AskUserMode:        cfg.AskUserMode,
+		UIConfig:          uiCfg,
+		GuidedMode:        cfg.GuidedMode,
+		AutoApprove:       cfg.AutoApprove,
+		ParallelToolCalls: cfg.ParallelToolCalls,
+		BatchFailFast:     cfg.BatchFailFast,
+		ReasoningEffort:   cfg.ReasoningEffort,
+		Model:             cfg.Model,
+		AskUserMode:       cfg.AskUserMode,
 	}
 }
 
@@ -223,30 +207,11 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	prevGuided := cur.GuidedMode
 	prevPromptState := livePromptState(cur)
 
-	// UI & display settings (all except NativeScroll, which changes terminal mode).
-	cur.CollapseResults = normalizedNext.CollapseResults
-	cur.ShowThinking = normalizedNext.ShowThinking
-	cur.Theme = normalizedNext.Theme
-	cur.SyntaxTheme = normalizedNext.SyntaxTheme
-	cur.BashSyntaxColor = normalizedNext.BashSyntaxColor
-	cur.MarkdownRender = normalizedNext.MarkdownRender
-	cur.ShowTokens = normalizedNext.ShowTokens
-	cur.ShowCost = normalizedNext.ShowCost
-	cur.Currency = config.NormalizeCurrency(normalizedNext.Currency)
-	cur.ShowWorkspace = normalizedNext.ShowWorkspace
-	cur.ShowSession = normalizedNext.ShowSession
-	cur.ShowReasoningBadge = normalizedNext.ShowReasoningBadge
-	cur.ShowCollapseBadge = normalizedNext.ShowCollapseBadge
-	cur.ShowGitBranch = normalizedNext.ShowGitBranch
-	cur.ShowStickyQuestion = normalizedNext.ShowStickyQuestion
-	cur.ShowAutoBadge = normalizedNext.ShowAutoBadge
-	cur.HoverTooltips = normalizedNext.HoverTooltips
-	cur.ShowMicroseconds = normalizedNext.ShowMicroseconds
-	cur.StreamWrites = normalizedNext.StreamWrites
-	cur.PromptMaxLines = normalizedNext.PromptMaxLines
-	cur.HistoryPageSize = normalizedNext.HistoryPageSize
-	cur.MaxPasteLines = normalizedNext.MaxPasteLines
-	cur.MaxPasteChars = normalizedNext.MaxPasteChars
+	// UI & display settings (NativeScroll stays structural because it switches terminal mode).
+	nativeScroll := cur.NativeScroll
+	cur.UIConfig = normalizedNext.UIConfig
+	cur.NativeScroll = nativeScroll
+	cur.Currency = config.NormalizeCurrency(cur.Currency)
 
 	// Safe scalar inference settings (provider/endpoint/model/APIKey/capabilities stay structural).
 	cur.ReasoningEffort = normalizedNext.ReasoningEffort
@@ -267,31 +232,13 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 	cur.PromptCacheBreakpoints = normalizedNext.PromptCacheBreakpoints
 
 	// Context, compression, and step settings.
-	cur.MaxReasoningSteps = normalizedNext.MaxReasoningSteps
-	cur.AdaptiveSteps = normalizedNext.AdaptiveSteps
-	cur.ContextWindowLimit = normalizedNext.ContextWindowLimit
-	cur.ContextProfile = normalizedNext.ContextProfile
-	cur.AutoAdaptContext = normalizedNext.AutoAdaptContext
-	cur.HistoryCompression = normalizedNext.HistoryCompression
-	cur.MinContextWindow = normalizedNext.MinContextWindow
-	cur.CompressionThreshold = normalizedNext.CompressionThreshold
+	cur.ContextConfig = normalizedNext.ContextConfig
 
 	// Behavior, execution guards, and memory settings (hooks & disabled_tools stay structural).
-	cur.GuidedMode = normalizedNext.GuidedMode
-	cur.AutoApprove = normalizedNext.AutoApprove
-	cur.ParallelToolCalls = normalizedNext.ParallelToolCalls
-	cur.BatchFailFast = normalizedNext.BatchFailFast
-	cur.AskUserMode = normalizedNext.AskUserMode
-	cur.DirectCommands = normalizedNext.DirectCommands
-	cur.RepeatReminderThresholds = normalizedNext.RepeatReminderThresholds
-	cur.RepeatGuardLimit = normalizedNext.RepeatGuardLimit
-	cur.PersistentBash = normalizedNext.PersistentBash
-	cur.AtomicWrites = normalizedNext.AtomicWrites
-	cur.StrictSyntax = normalizedNext.StrictSyntax
-	cur.FileObservationGuard = normalizedNext.FileObservationGuard
-	cur.ShellTimeout = normalizedNext.ShellTimeout
-	cur.ExtensionTimeout = normalizedNext.ExtensionTimeout
-	cur.MaxToolOutputBytes = normalizedNext.MaxToolOutputBytes
+	beforeHook, afterHook, disabledTools := cur.BeforeToolHook, cur.AfterToolHook, cur.DisabledTools
+	cur.SafetyConfig = normalizedNext.SafetyConfig
+	cur.BeforeToolHook, cur.AfterToolHook, cur.DisabledTools = beforeHook, afterHook, disabledTools
+	cur.RepeatReminderThresholds = slices.Clone(normalizedNext.RepeatReminderThresholds)
 	cur.ContextFiles = normalizedNext.ContextFiles
 	cur.MemoryPolicy = normalizedNext.MemoryPolicy
 	cur.DebugLogPayloads = normalizedNext.DebugLogPayloads
@@ -336,21 +283,22 @@ func (a *Agent) ApplyLiveConfigFields(next *config.Config) (applied bool, hasStr
 }
 
 type promptAffectingLiveState struct {
-	toolExposure         string
-	contextFiles         bool
-	memoryPolicy         string
-	contextProfile       string
-	contextWindowLimit   int
-	autoAdaptContext     bool
-	minContextWindow     int
-	askUserMode          string
-	persistentBash       bool
-	strictSyntax         bool
-	subagentsEnabled     bool
-	subagentsMode        string
-	subagentsMaxParallel int
-	subagentsMaxDepth    int
-	subagentsProfiles    int
+	toolExposure           string
+	contextFiles           bool
+	memoryPolicy           string
+	contextProfile         string
+	contextWindowLimit     int
+	autoAdaptContext       bool
+	minContextWindow       int
+	askUserMode            string
+	persistentBash         bool
+	strictSyntax           bool
+	subagentsEnabled       bool
+	subagentsActiveProfile string
+	subagentsMode          string
+	subagentsMaxParallel   int
+	subagentsMaxDepth      int
+	subagentsProfiles      int
 }
 
 func livePromptState(cfg *config.Config) promptAffectingLiveState {
@@ -358,20 +306,21 @@ func livePromptState(cfg *config.Config) promptAffectingLiveState {
 		return promptAffectingLiveState{}
 	}
 	return promptAffectingLiveState{
-		toolExposure:         cfg.ToolExposure,
-		contextFiles:         cfg.ContextFiles,
-		memoryPolicy:         cfg.MemoryPolicy,
-		contextProfile:       cfg.ContextProfile,
-		contextWindowLimit:   cfg.ContextWindowLimit,
-		autoAdaptContext:     cfg.AutoAdaptContext,
-		minContextWindow:     cfg.MinContextWindow,
-		askUserMode:          cfg.AskUserMode,
-		persistentBash:       cfg.PersistentBash,
-		strictSyntax:         cfg.StrictSyntax,
-		subagentsEnabled:     cfg.Subagents.Enabled,
-		subagentsMode:        cfg.Subagents.ExecutionMode,
-		subagentsMaxParallel: cfg.Subagents.MaxParallel,
-		subagentsMaxDepth:    cfg.Subagents.MaxDepth,
-		subagentsProfiles:    len(cfg.Subagents.Profiles),
+		toolExposure:           cfg.ToolExposure,
+		contextFiles:           cfg.ContextFiles,
+		memoryPolicy:           cfg.MemoryPolicy,
+		contextProfile:         cfg.ContextProfile,
+		contextWindowLimit:     cfg.ContextWindowLimit,
+		autoAdaptContext:       cfg.AutoAdaptContext,
+		minContextWindow:       cfg.MinContextWindow,
+		askUserMode:            cfg.AskUserMode,
+		persistentBash:         cfg.PersistentBash,
+		strictSyntax:           cfg.StrictSyntax,
+		subagentsEnabled:       cfg.Subagents.Enabled,
+		subagentsActiveProfile: cfg.Subagents.ActiveProfile,
+		subagentsMode:          cfg.Subagents.ExecutionMode,
+		subagentsMaxParallel:   cfg.Subagents.MaxParallel,
+		subagentsMaxDepth:      cfg.Subagents.MaxDepth,
+		subagentsProfiles:      len(cfg.Subagents.Profiles),
 	}
 }

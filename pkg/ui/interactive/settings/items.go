@@ -48,7 +48,7 @@ func buildConfigSettingItems(cloned *config.Config) []*interactive.SettingItem {
 				return nil
 			},
 			OnToggle: func() {
-				cloned.SetAskUserMode(cycleOption(askUserOptions, cloned.AskUserMode))
+				cloned.SetAskUserMode(interactive.CycleOption(askUserOptions, cloned.AskUserMode))
 			},
 		},
 		boolConfigItem("show_thinking", "show thinking", "Stream LLM reasoning and internal thought tokens directly to console", cloned),
@@ -68,7 +68,7 @@ func buildConfigSettingItems(cloned *config.Config) []*interactive.SettingItem {
 				return nil
 			},
 			OnToggle: func() {
-				cloned.ReasoningEffort = cycleOption(reasoningOptions, cloned.ReasoningEffort)
+				cloned.ReasoningEffort = interactive.CycleOption(reasoningOptions, cloned.ReasoningEffort)
 			},
 		},
 		intConfigItem("context_window_limit", "context window limit", "Maximum prompt context size allocated before compression (tokens)", cloned),
@@ -231,7 +231,7 @@ func BuildCryptSettingItems(cloned *config.Config, withPrefix bool) []*interacti
 			})
 			continue
 		}
-		options := append([]string(nil), spec.Options...)
+		options := slices.Clone(spec.Options)
 		valFn := func() string {
 			v, _ := cloned.CryptSettingValue(key)
 			return v
@@ -261,20 +261,6 @@ func matchOption(options []string, val string) (string, bool) {
 		}
 	}
 	return "", false
-}
-
-func cycleOption(options []string, current string) string {
-	if len(options) == 0 {
-		return current
-	}
-	idx := -1
-	for i, opt := range options {
-		if strings.EqualFold(opt, current) {
-			idx = i
-			break
-		}
-	}
-	return options[(idx+1)%len(options)]
 }
 
 // Numeric edits use the same validation and default handling as /config.
@@ -320,7 +306,7 @@ func selectConfigItem(id, name, desc string, getNames func() []string, target *s
 			return fmt.Errorf("invalid %s '%s'", label, newVal)
 		},
 		OnToggle: func() {
-			*target = cycleOption(getNames(), *target)
+			*target = interactive.CycleOption(getNames(), *target)
 		},
 	}
 }

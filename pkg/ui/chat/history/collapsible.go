@@ -4,24 +4,25 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"sort"
 	"strings"
 
 	"loop/pkg/ui"
 	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/scrollback"
 	"loop/pkg/ui/style"
+	"slices"
 )
 
 // collapsibleRecorder captures 0-based row spans for every individually
 // collapsible element as PrintSessionHistory streams into a Scrollback page.
 type collapsibleRecorder struct {
-	rows            *render.Scrollback
+	rows            *scrollback.Scrollback
 	pendingNewlines func() int
 	spans           []render.CollapsibleSpan
 	active          map[string]int
 }
 
-func newCollapsibleRecorder(rows *render.Scrollback, pendingNewlines func() int) *collapsibleRecorder {
+func newCollapsibleRecorder(rows *scrollback.Scrollback, pendingNewlines func() int) *collapsibleRecorder {
 	return &collapsibleRecorder{
 		rows:            rows,
 		pendingNewlines: pendingNewlines,
@@ -129,14 +130,17 @@ func (h *ChatHistory) syncGlobalCollapseChangeLocked() {
 	for _, turn := range h.turns {
 		if len(turn.collapseOverrides) > 0 {
 			turn.collapseOverrides = nil
-			turn.appearance = ""
-			turn.failedLayout = ""
+			turn.appearance = appearanceKey{}
+			turn.failedLayout = appearanceKey{}
 		}
 	}
 }
 
-func (h *ChatHistory) turnAppearanceKey(turn *displayTurn) string {
-	base := h.appearanceKey()
+func (h *ChatHistory) turnAppearanceKey(turn *displayTurn) appearanceKey {
+	return turnAppearanceKeyWithBase(h.appearanceKey(), turn)
+}
+
+func turnAppearanceKeyWithBase(base appearanceKey, turn *displayTurn) appearanceKey {
 	if turn == nil || len(turn.collapseOverrides) == 0 {
 		return base
 	}
@@ -144,10 +148,8 @@ func (h *ChatHistory) turnAppearanceKey(turn *displayTurn) string {
 	for id := range turn.collapseOverrides {
 		keys = append(keys, id)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	var b strings.Builder
-	b.WriteString(base)
-	b.WriteString("|ov:")
 	for i, id := range keys {
 		if i > 0 {
 			b.WriteByte(',')
@@ -159,7 +161,8 @@ func (h *ChatHistory) turnAppearanceKey(turn *displayTurn) string {
 			b.WriteString("=0")
 		}
 	}
-	return b.String()
+	base.overrides = b.String()
+	return base
 }
 
 func spanHitForRow(span render.CollapsibleSpan, relRow int, globalCollapse bool, isHover bool) bool {
@@ -236,7 +239,7 @@ func (h *ChatHistory) isHoverOverCollapsible(x, y int) bool {
 	return false
 }
 
-func (h *ChatHistory) renderTurnPageLocked(turn *displayTurn, overrides map[string]bool) (*render.Scrollback, []render.CollapsibleSpan, error) {
+func (h *ChatHistory) renderTurnPageLocked(turn *displayTurn, overrides map[string]bool) (*scrollback.Scrollback, []render.CollapsibleSpan, error) {
 	messages, err := h.turnMessages(turn)
 	if err != nil {
 		return nil, nil, fmt.Errorf("load display turn: %w", err)
@@ -268,7 +271,7 @@ func findSpanInTurn(
 	relRow int,
 	globalCollapse bool,
 	clickedPlain string,
-	refRows *render.Scrollback,
+	refRows *scrollback.Scrollback,
 	allowFuzzy bool,
 ) (render.CollapsibleSpan, bool) {
 	if allowFuzzy && refRows != nil {
@@ -338,7 +341,7 @@ func (h *ChatHistory) handleCollapsibleClickLocked(x, y int) bool {
 	relRow := docRow - turn.start
 	clickedPlain := h.buffer.RowPlainText(docRow)
 
-	var refRows *render.Scrollback
+	var refRows *scrollback.Scrollback
 	if !turn.collapsiblesSynced || turn.collapsiblesWidth != h.buffer.Width {
 		builtRows, builtSpans, err := h.renderTurnPageLocked(turn, turn.collapseOverrides)
 		if err != nil {
@@ -386,14 +389,12 @@ func (h *ChatHistory) handleCollapsibleClickLocked(x, y int) bool {
 	targetKey := h.turnAppearanceKey(turn)
 
 	var (
-		newRows  *render.Scrollback
+		newRows  *scrollback.Scrollback
 		newSpans []render.CollapsibleSpan
-		fromAlt  bool
 	)
 	if cached := turn.alternate; cached != nil && cached.key == targetKey && cached.rows.Width == h.buffer.Width && cached.collapsiblesSynced {
 		newRows = cached.rows
 		newSpans = append([]render.CollapsibleSpan(nil), cached.collapsibles...)
-		fromAlt = true
 	} else {
 		var err error
 		newRows, newSpans, err = h.renderTurnPageLocked(turn, nextOverrides)
@@ -406,48 +407,7 @@ func (h *ChatHistory) handleCollapsibleClickLocked(x, y int) bool {
 		}
 	}
 
-	oldKey := turn.appearance
-	oldCollapsibles := turn.collapsibles
-	oldCollapsiblesSynced := turn.collapsiblesSynced && !turn.liveStreamed
-	start, end := turn.start, turn.end
-
-	if turn.alternate != nil && turn.alternate.rows != newRows {
-		_ = turn.alternate.rows.Close()
-	}
-	oldRows, delta, padding := h.buffer.SwapHistoryRange(start, end, newRows)
-	_ = newRows.Close()
-	if oldKey != "" && !turn.liveStreamed {
-		turn.alternate = &cachedTurnLayout{
-			key:                oldKey,
-			rows:               oldRows,
-			collapsibles:       oldCollapsibles,
-			collapsiblesSynced: oldCollapsiblesSynced,
-		}
-	} else {
-		_ = oldRows.Close()
-		turn.alternate = nil
-	}
-	_ = fromAlt
-
-	turn.start = start + padding
-	turn.end = end + delta + padding
-	turn.appearance = targetKey
-	turn.failedLayout = ""
-	turn.collapsibles = newSpans
-	turn.collapsiblesWidth = h.buffer.Width
-	turn.collapsiblesSynced = true
-	turn.liveStreamed = false
-
-	h.historyStart += padding
-	for _, earlier := range h.turns[:turnIdx] {
-		earlier.start += padding
-		earlier.end += padding
-	}
-	for _, later := range h.turns[turnIdx+1:] {
-		later.start += delta + padding
-		later.end += delta + padding
-	}
-	h.adjustSearchRowsLocked(start, end, turn.end, delta, padding)
+	h.swapTurnRowsLocked(turnIdx, newRows, targetKey, newSpans, true, true, true)
 
 	newHeaderDocRow := turn.start + hit.StartRow
 	for _, sp := range newSpans {

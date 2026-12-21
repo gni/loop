@@ -119,6 +119,148 @@ func printPromptDivider(w io.Writer, borderStyle style.Style) {
 	fmt.Fprintln(w, borderStyle.Render(prefix+strings.Repeat("─", dashesCount)))
 }
 
+func renderActiveSubagentCard(w io.Writer, argsJSON, liveStatus string, collapse bool, theme style.UITheme) {
+	normalize := func(s string) string {
+		s = strings.ReplaceAll(s, "\r\n", "\n")
+		s = strings.ReplaceAll(s, "\r", "\n")
+		return strings.ReplaceAll(s, "\t", "  ")
+	}
+
+	custom := strings.TrimSpace(normalize(liveStatus))
+	first, rest, _ := strings.Cut(custom, "\n")
+	statusLine := strings.TrimSpace(first)
+	if statusLine == "" {
+		statusLine = RunningToolStatusLabel("subagent")
+	}
+
+	var bodyLines []string
+	if rest != "" {
+		for line := range strings.SplitSeq(rest, "\n") {
+			if trimmed := strings.TrimSpace(line); trimmed != "" {
+				bodyLines = append(bodyLines, trimmed)
+			}
+		}
+	}
+
+	statusTag := "running"
+	if strings.Contains(strings.ToLower(statusLine), "queued") {
+		statusTag = "queued"
+	}
+
+	title := "◈ subagent"
+	if target := strings.TrimSpace(normalize(ExtractToolTarget("subagent", argsJSON))); target != "" {
+		target = strings.ReplaceAll(target, "\n", " ")
+		title += " · " + target
+	}
+
+	borderStyle := style.NewStyle().Foreground(theme.Border)
+	titleStyle := style.NewStyle().Foreground(theme.Secondary).Bold(true)
+	tagStyle := style.NewStyle().Foreground(theme.Secondary)
+	if statusTag == "queued" {
+		tagStyle = style.NewStyle().Foreground(theme.TextMuted)
+	}
+	statusStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
+	toolTraceStyle := style.NewStyle().Foreground(theme.Secondary)
+	reasoningStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
+	textStyle := style.NewStyle().Foreground(theme.Text)
+	hintStyle := style.NewStyle().Foreground(theme.TextMuted)
+
+	lineStyle := func(line string) style.Style {
+		switch {
+		case strings.HasPrefix(line, "→ "):
+			return toolTraceStyle
+		case strings.HasPrefix(line, "⋯ "):
+			return reasoningStyle
+		default:
+			return textStyle
+		}
+	}
+
+	termW := markdown.RenderWidth(w)
+	indent := "  "
+	cardW := termW - 3
+	if cardW < 24 {
+		avail := max(1, termW-2)
+		fmt.Fprintln(w, indent+titleStyle.Render(style.TruncateCells(title+" ("+statusTag+")", avail)))
+		fmt.Fprintln(w, indent+statusStyle.Render(style.TruncateCells(statusLine, avail)))
+		if !collapse && len(bodyLines) > 0 {
+			bar := borderStyle.Render("│ ")
+			bodyAvail := max(1, avail-2)
+			for _, line := range bodyLines {
+				fmt.Fprintln(w, indent+bar+lineStyle(line).Render(style.TruncateCells(line, bodyAvail)))
+			}
+		}
+		return
+	}
+
+	innerW := cardW - 4
+	writeRow := func(plain string, s style.Style) {
+		truncated := style.TruncateCells(plain, innerW)
+		pad := max(0, innerW-style.CellWidth(truncated))
+		fmt.Fprintln(w, indent+borderStyle.Render("│ ")+s.Render(truncated)+strings.Repeat(" ", pad)+borderStyle.Render(" │"))
+	}
+	writeBottom := func(hint string) {
+		hint = strings.TrimSpace(hint)
+		hintW := style.CellWidth(hint)
+		if hint == "" || cardW-6-hintW < 2 {
+			fmt.Fprintln(w, indent+borderStyle.Render("╰"+strings.Repeat("─", max(1, cardW-2))+"╯"))
+			return
+		}
+		fill := cardW - 5 - hintW
+		fmt.Fprintln(w, indent+borderStyle.Render("╰"+strings.Repeat("─", fill)+" ")+hintStyle.Render(hint)+borderStyle.Render(" ─╯"))
+	}
+
+	// Top border with distinct secondary subagent badge and live state tag.
+	tagW := style.CellWidth(statusTag)
+	if maxTitle := cardW - 9 - tagW; maxTitle >= 6 {
+		truncTitle := style.TruncateCells(title, maxTitle)
+		fill := max(1, cardW-8-style.CellWidth(truncTitle)-tagW)
+		fmt.Fprintln(
+			w,
+			indent+
+				borderStyle.Render("╭─ ")+
+				titleStyle.Render(truncTitle)+
+				borderStyle.Render(" "+strings.Repeat("─", fill)+" ")+
+				tagStyle.Render(statusTag)+
+				borderStyle.Render(" ─╮"),
+		)
+	} else {
+		maxTitle := max(1, cardW-6)
+		truncTitle := style.TruncateCells(title, maxTitle)
+		fill := cardW - 6 - style.CellWidth(truncTitle)
+		if fill <= 0 {
+			fmt.Fprintln(w, indent+borderStyle.Render("╭─ ")+titleStyle.Render(truncTitle)+borderStyle.Render(" ─╮"))
+		} else {
+			fmt.Fprintln(w, indent+borderStyle.Render("╭─ ")+titleStyle.Render(truncTitle)+borderStyle.Render(" "+strings.Repeat("─", fill)+"─╮"))
+		}
+	}
+
+	if collapse {
+		writeRow(statusLine, statusStyle)
+		if len(bodyLines) > 0 {
+			writeBottom("Ctrl+O expand")
+		} else {
+			writeBottom("")
+		}
+		return
+	}
+
+	expandedStatus := strings.TrimSpace(strings.TrimPrefix(statusLine, "↳ "))
+	if expandedStatus == "" {
+		expandedStatus = statusLine
+	}
+	writeRow(expandedStatus, statusStyle)
+	if len(bodyLines) > 0 {
+		fmt.Fprintln(w, indent+borderStyle.Render("├"+strings.Repeat("─", max(1, cardW-2))+"┤"))
+		for _, line := range bodyLines {
+			writeRow(line, lineStyle(line))
+		}
+		writeBottom("Ctrl+O collapse")
+		return
+	}
+	writeBottom("")
+}
+
 func renderToolTitleLine(w io.Writer, toolName, argsJSON string, status ToolRenderStatus, theme style.UITheme, bashSyntaxColor, collapse bool) {
 	normName := domaintool.NormalizeName(toolName)
 	symbol := RenderToolSymbol(toolName, status, theme)
@@ -199,14 +341,17 @@ func PrintSessionHistory(
 
 		switch msg.Role {
 		case "user":
-			if cmdStr, output, ok := extractBacktickCommandAndOutput(msg.Content, "[user manually executed slash command: `"); ok {
+			if cmdStr, output, ok := extractBacktickCommandAndOutput(msg.Content, message.ManualSlashCommandPrefix+" `"); ok {
 				if lastRole != "" && lastRole != "tool" {
 					fmt.Fprintln(w)
 				}
 				printPromptDivider(w, borderStyle)
-				fmt.Fprintf(w, "%s%s\n", promptStyle.Render("▹ "), textStyle.Render(cmdStr))
+				fmt.Fprintf(w, "%s%s\n", promptStyle.Render("▹ "), textStyle.Render(style.SanitizeTerminalText(cmdStr)))
 				if output != "" {
-					fmt.Fprint(w, output)
+					fmt.Fprint(w, style.SanitizeTerminalText(output))
+					if !strings.HasSuffix(output, "\n") {
+						fmt.Fprintln(w)
+					}
 				}
 				lastRole = "user"
 				continue
@@ -216,7 +361,8 @@ func PrintSessionHistory(
 				if lastRole != "" {
 					fmt.Fprintln(w)
 				}
-				rawCmdLines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(cmdStr, "\r\n", "\n"), "\r", "\n"), "\n")
+				safeCmd := style.SanitizeTerminalText(cmdStr)
+				rawCmdLines := strings.Split(strings.ReplaceAll(strings.ReplaceAll(safeCmd, "\r\n", "\n"), "\r", "\n"), "\n")
 				if bashSyntaxColor {
 					cmdLines := syntax.HighlightBashCommandLines(rawCmdLines, theme)
 					for idx, styled := range cmdLines {
@@ -237,9 +383,9 @@ func PrintSessionHistory(
 				}
 				if output != "" {
 					if bashSyntaxColor {
-						renderManualShellHistoryOutput(w, cmdStr, output, theme)
+						renderManualShellHistoryOutput(w, safeCmd, style.SanitizeTerminalText(output), theme)
 					} else {
-						fmt.Fprint(w, output)
+						fmt.Fprint(w, style.SanitizeTerminalText(output))
 					}
 					if !strings.HasSuffix(output, "\n") {
 						fmt.Fprintln(w)
@@ -253,7 +399,7 @@ func PrintSessionHistory(
 				if lastRole != "" {
 					fmt.Fprintln(w)
 				}
-				fmt.Fprintf(w, "%s\n", style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render("✦ "+msg.Content))
+				fmt.Fprintf(w, "%s\n", style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render("✦ "+style.SanitizeTerminalText(msg.Content)))
 				lastRole = "system_event"
 				continue
 			}
@@ -262,7 +408,7 @@ func PrintSessionHistory(
 				spacing.EnsureActivityGap()
 			}
 			printPromptDivider(w, borderStyle)
-			fmt.Fprintf(w, "%s%s\n", promptStyle.Render("▹ "), textStyle.Render(msg.Content))
+			fmt.Fprintf(w, "%s%s\n", promptStyle.Render("▹ "), textStyle.Render(style.SanitizeTerminalText(msg.Content)))
 
 		case "assistant":
 			reasoningVisible := cfg != nil && cfg.ShowThinking && strings.TrimSpace(msg.ReasoningContent) != ""
@@ -387,15 +533,37 @@ func PrintSessionHistory(
 						fmt.Fprintln(w)
 					}
 				}
+				if isActiveTail && domaintool.NormalizeName(tc.Function.Name) == "subagent" {
+					renderActiveSubagentCard(w, tc.Function.Arguments, hooks.LiveToolStatuses[tc.ID], collapse, theme)
+					renderedToolBlockCount++
+					continue
+				}
 				renderToolTitleLine(w, tc.Function.Name, tc.Function.Arguments, ToolStatusPending, theme, bashSyntaxColor, collapse)
 
 				if isActiveTail {
 					runningStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
 					label := RunningToolStatusLabel(tc.Function.Name)
 					if custom := strings.TrimSpace(hooks.LiveToolStatuses[tc.ID]); custom != "" {
-						label = "  " + custom
+						first, rest, hasRest := strings.Cut(custom, "\n")
+						fmt.Fprintln(w, runningStyle.Render("  "+strings.TrimSpace(first)))
+						if hasRest && !collapse {
+							bar := style.NewStyle().Foreground(theme.Border).Render("  │ ")
+							textStyle := style.NewStyle().Foreground(theme.TextMuted)
+							maxCells := max(20, markdown.RenderWidth(w)-6)
+							for line := range strings.SplitSeq(rest, "\n") {
+								trimmed := strings.TrimSpace(line)
+								if trimmed == "" {
+									continue
+								}
+								if markdown.RenderWidth(w) > 0 {
+									trimmed = style.TruncateCells(trimmed, maxCells)
+								}
+								fmt.Fprintln(w, bar+textStyle.Render(trimmed))
+							}
+						}
+					} else {
+						fmt.Fprintln(w, runningStyle.Render(label))
 					}
-					fmt.Fprintln(w, runningStyle.Render(label))
 				} else {
 					if len(tc.Function.Arguments) > 0 && IsWriteLikeTool(tc.Function.Name) {
 						RenderToolOutputWithOptions(w, "", false, collapse, theme, tc.Function.Name, tc.Function.Arguments, false, bashSyntaxColor)

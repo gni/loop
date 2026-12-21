@@ -10,26 +10,13 @@ import (
 	"runtime"
 	"strings"
 	"time"
-	"unicode/utf8"
+
+	"loop/pkg/domain/output"
 )
 
 // MaxOSC52PayloadBytes caps raw text encoded into an OSC 52 escape sequence so
 // terminals with ~100 KB base64 limits do not drop or stall the sequence.
 const MaxOSC52PayloadBytes = 74 * 1024
-
-func truncateUTF8Bytes(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	if len(s) <= maxBytes {
-		return s
-	}
-	cut := maxBytes
-	for cut > 0 && !utf8.RuneStart(s[cut]) {
-		cut--
-	}
-	return s[:cut]
-}
 
 // WriteOSC52 sends an OSC 52 clipboard write request to w.
 // Uses standard OSC 52 for direct terminals and tmux (where set-clipboard handles
@@ -39,7 +26,7 @@ func WriteOSC52(w io.Writer, content string) error {
 	if w == nil || content == "" {
 		return nil
 	}
-	payload := truncateUTF8Bytes(content, MaxOSC52PayloadBytes)
+	payload := output.UTF8Prefix(content, MaxOSC52PayloadBytes)
 	if payload == "" {
 		return nil
 	}

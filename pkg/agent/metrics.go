@@ -24,7 +24,7 @@ type InferenceMetrics struct {
 }
 
 func (a *Agent) recordInferenceMetrics(provider LLMProvider, started time.Time, count, attempts int, msg *db.Message, err error) {
-	if a == nil || a.EventSink == nil {
+	if a == nil || a.eventSink() == nil {
 		return
 	}
 	metrics := InferenceMetrics{ElapsedMS: time.Since(started).Milliseconds(), Tools: count, HTTPAttempts: attempts, Failed: err != nil}

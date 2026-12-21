@@ -9,7 +9,7 @@ import (
 
 	"loop/pkg/db"
 	"loop/pkg/ui"
-	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/scrollback"
 )
 
 type displayHistorySource interface {
@@ -181,7 +181,7 @@ func (h *ChatHistory) getPageSize() int {
 	if h.buffer != nil {
 		return h.buffer.PageSize()
 	}
-	return render.HistoryPageSize
+	return scrollback.HistoryPageSize
 }
 
 // Synchronous callers share the same page builder as the background loader.

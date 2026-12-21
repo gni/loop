@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"loop/pkg/agent/run"
+	"loop/pkg/agent/skills"
 	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
@@ -99,7 +100,7 @@ func compactionTranscript(messages []db.Message, maxBytes int) string {
 }
 
 func compactionSegment(msg db.Message, maxBytes int) string {
-	if isSkillInstruction(msg) {
+	if skills.IsInstruction(msg) {
 		return fmt.Sprintf("Loaded skill %q: instructions retained separately.", msg.SkillName)
 	}
 	if isContextSummary(msg) {
@@ -107,7 +108,7 @@ func compactionSegment(msg db.Message, maxBytes int) string {
 	}
 	switch msg.Role {
 	case "user":
-		if msg.ContextKind == "runtime" || strings.HasPrefix(msg.Content, "[user manually executed slash command:") {
+		if msg.ContextKind == "runtime" || msg.IsManualSlashCommand() {
 			return ""
 		}
 		return "User: " + truncateTranscriptSegment(msg.Content, maxBytes)
@@ -222,7 +223,7 @@ func pinnedTaskInstructions(ctx context.Context, kept, source []db.Message) []db
 			}
 			content := strings.TrimSpace(msg.Content)
 			if msg.ContextKind == "objective" {
-				content = strings.TrimPrefix(content, "[Original task; later user instructions take precedence]\n")
+				content = message.TrimOriginalTaskPrefix(content)
 				if msg.TaskState != nil {
 					obj := strings.TrimSpace(msg.TaskState.Objective)
 					if obj == instruction && strings.HasSuffix(content, "\n\n"+obj) {

@@ -18,6 +18,7 @@ import (
 	"loop/pkg/terminal"
 	"loop/pkg/ui/input"
 	"loop/pkg/ui/style"
+	"slices"
 )
 
 type ReadResult struct {
@@ -45,12 +46,12 @@ type SessionReader struct {
 	closeOnce   sync.Once
 	pending     []byte
 	pendingErr  error
+	escTimer    *time.Timer
 }
 
 const (
 	maxMenuInputBytes      = input.MaxPasteBytes
 	maxTerminalEscapeBytes = 256
-	maxTerminalStringBytes = 4096
 )
 
 type inputContextProvider interface{ GetInputContext() context.Context }
@@ -154,7 +155,7 @@ func newSessionReader(rlInput io.Reader, readSize int) *SessionReader {
 			} else {
 				emptyReads = 0
 			}
-			data := append([]byte(nil), readBuf[:n]...)
+			data := slices.Clone(readBuf[:n])
 			select {
 			case <-done:
 				return
@@ -207,7 +208,7 @@ func (sr *SessionReader) Read(p []byte) (int, error) {
 	}
 	n := 0
 	for n < len(p) {
-		b, _, err := sr.readByte(nil)
+		b, _, err := sr.readByte(nil, nil)
 		if err != nil {
 			return n, err
 		}
@@ -220,7 +221,7 @@ func (sr *SessionReader) Read(p []byte) (int, error) {
 	return n, nil
 }
 
-func (sr *SessionReader) readByte(sigChan chan os.Signal) (byte, bool, error) {
+func (sr *SessionReader) readByte(sigChan chan os.Signal, timeout <-chan time.Time) (byte, bool, error) {
 	for {
 		select {
 		case <-sr.doneChan:
@@ -256,6 +257,8 @@ func (sr *SessionReader) readByte(sigChan chan os.Signal) (byte, bool, error) {
 				return 0, false, io.EOF
 			case <-sigChan:
 				return 0, true, nil
+			case <-timeout:
+				return 0, true, nil
 			case b, ok := <-sr.chanInput:
 				if !ok {
 					return 0, false, io.EOF
@@ -280,6 +283,8 @@ func (sr *SessionReader) readByte(sigChan chan os.Signal) (byte, bool, error) {
 			select {
 			case <-sigChan:
 				return 0, true, nil
+			case <-timeout:
+				return 0, true, nil
 			default:
 			}
 			select {
@@ -288,6 +293,8 @@ func (sr *SessionReader) readByte(sigChan chan os.Signal) (byte, bool, error) {
 			case <-sr.doneChan:
 				return 0, false, io.EOF
 			case <-sigChan:
+				return 0, true, nil
+			case <-timeout:
 				return 0, true, nil
 			case sr.readRequest <- struct{}{}:
 				sr.readPending = true
@@ -306,6 +313,8 @@ func (sr *SessionReader) readByte(sigChan chan os.Signal) (byte, bool, error) {
 			return 0, false, io.EOF
 		case <-sigChan:
 			return 0, true, nil
+		case <-timeout:
+			return 0, true, nil
 		case res, ok := <-sr.inputChan:
 			sr.readPending = false
 			if !ok {
@@ -318,50 +327,36 @@ func (sr *SessionReader) readByte(sigChan chan os.Signal) (byte, bool, error) {
 
 func (sr *SessionReader) readByteWithTimeout(d time.Duration) (byte, bool, error) {
 	if len(sr.pending) > 0 {
-		return sr.readByte(nil)
+		return sr.readByte(nil, nil)
 	}
-	timeout := make(chan os.Signal, 1)
-	timer := time.AfterFunc(d, func() {
-		select {
-		case timeout <- os.Interrupt:
-		default:
-		}
-	})
-	defer timer.Stop()
-	return sr.readByte(timeout)
+	if sr.escTimer == nil {
+		sr.escTimer = time.NewTimer(d)
+	} else {
+		sr.escTimer.Reset(d)
+	}
+	defer sr.escTimer.Stop()
+	return sr.readByte(nil, sr.escTimer.C)
 }
 
-func (sr *SessionReader) consumeTerminalString(timeout time.Duration) error {
-	prevEsc := false
-	for range maxTerminalStringBytes {
-		b, expired, err := sr.readByteWithTimeout(timeout)
+func (sr *SessionReader) consumeTerminalString(introducer byte, timeout time.Duration) error {
+	var readErr error
+	input.ConsumeStringSequence(func(d time.Duration) (byte, bool, bool) {
+		b, expired, err := sr.readByteWithTimeout(d)
 		if err != nil {
-			if errors.Is(err, io.EOF) {
-				return nil
+			if !errors.Is(err, io.EOF) {
+				readErr = err
 			}
-			return err
+			return 0, false, false
 		}
 		if expired {
-			return nil
+			return 0, false, false
 		}
-		if b == 0x07 {
-			return nil
-		}
-		if prevEsc {
-			if b == '\\' {
-				return nil
-			}
-			prevEsc = (b == 0x1b)
-			continue
-		}
-		if b == 0x1b {
-			prevEsc = true
-		}
-	}
-	return nil
+		return b, true, true
+	}, introducer, timeout)
+	return readErr
 }
 
-func (sr *SessionReader) readCSI(key []byte, timeout time.Duration) ([]byte, bool, error) {
+func (sr *SessionReader) readEscapeSeq(key []byte, timeout time.Duration, isCSI bool) ([]byte, bool, error) {
 	for {
 		if len(key) >= maxTerminalEscapeBytes {
 			return nil, false, fmt.Errorf("terminal escape sequence exceeds %d bytes", maxTerminalEscapeBytes)
@@ -379,49 +374,29 @@ func (sr *SessionReader) readCSI(key []byte, timeout time.Duration) ([]byte, boo
 		}
 		key = append(key, next)
 		if next >= 0x40 && next <= 0x7e {
-			if len(key) == 3 && next == 'M' {
-				// X10 mouse event: ESC [ M cb cx cy
-				for range 3 {
-					mb, mExpired, mErr := sr.readByteWithTimeout(timeout)
-					if mErr != nil && !errors.Is(mErr, io.EOF) {
-						return nil, false, mErr
+			if isCSI {
+				if len(key) == 3 && next == 'M' {
+					// X10 mouse event: ESC [ M cb cx cy
+					for range 3 {
+						mb, mExpired, mErr := sr.readByteWithTimeout(timeout)
+						if mErr != nil && !errors.Is(mErr, io.EOF) {
+							return nil, false, mErr
+						}
+						if mErr != nil || mExpired {
+							return key, false, nil
+						}
+						key = append(key, mb)
 					}
-					if mErr != nil || mExpired {
-						return key, false, nil
-					}
-					key = append(key, mb)
+					return key, false, nil
+				}
+				if string(key) == input.BracketedPasteStart {
+					return sr.readPaste(key)
+				}
+				if norm, ok := input.NormalizeCSI(key); ok {
+					return norm, false, nil
 				}
 				return key, false, nil
 			}
-			if string(key) == input.BracketedPasteStart {
-				return sr.readPaste(key)
-			}
-			if norm, ok := input.NormalizeCSI(key); ok {
-				return norm, false, nil
-			}
-			return key, false, nil
-		}
-	}
-}
-
-func (sr *SessionReader) readSS3(key []byte, timeout time.Duration) ([]byte, bool, error) {
-	for {
-		if len(key) >= maxTerminalEscapeBytes {
-			return nil, false, fmt.Errorf("terminal escape sequence exceeds %d bytes", maxTerminalEscapeBytes)
-		}
-		next, expired, err := sr.readByteWithTimeout(timeout)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, false, err
-		}
-		if err != nil || expired {
-			return key, false, nil
-		}
-		if next < 0x20 || next >= 0x7f {
-			sr.pending = append([]byte{next}, sr.pending...)
-			return key, false, nil
-		}
-		key = append(key, next)
-		if next >= 0x40 && next <= 0x7e {
 			if norm, ok := input.NormalizeSS3(key); ok {
 				return norm, false, nil
 			}
@@ -440,7 +415,7 @@ func (sr *SessionReader) readUTF8Continuation(key []byte, runeStart int, timeout
 		if timeout > 0 {
 			next, expired, err = sr.readByteWithTimeout(timeout)
 		} else {
-			next, _, err = sr.readByte(nil)
+			next, _, err = sr.readByte(nil, nil)
 		}
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
@@ -464,7 +439,7 @@ func (sr *SessionReader) readUTF8Continuation(key []byte, runeStart int, timeout
 // in one read or splits an escape sequence across reads.
 func (sr *SessionReader) ReadKeyOrResize(sigChan chan os.Signal) ([]byte, bool, error) {
 	for {
-		b, resized, err := sr.readByte(sigChan)
+		b, resized, err := sr.readByte(sigChan, nil)
 		if err != nil || resized {
 			return nil, resized, err
 		}
@@ -480,20 +455,20 @@ func (sr *SessionReader) ReadKeyOrResize(sigChan chan os.Signal) ([]byte, bool, 
 			}
 			switch next {
 			case ']', 'P', 'X', '^', '_':
-				if err := sr.consumeTerminalString(escTimeout); err != nil {
+				if err := sr.consumeTerminalString(next, escTimeout); err != nil {
 					return nil, false, err
 				}
 				continue
 			case '[':
 				key = append(key, next)
-				res, resized, err := sr.readCSI(key, escTimeout)
+				res, resized, err := sr.readEscapeSeq(key, escTimeout, true)
 				if err != nil || resized || len(res) > 0 {
 					return res, resized, err
 				}
 				continue
 			case 'O':
 				key = append(key, next)
-				res, resized, err := sr.readSS3(key, escTimeout)
+				res, resized, err := sr.readEscapeSeq(key, escTimeout, false)
 				if err != nil || resized || len(res) > 0 {
 					return res, resized, err
 				}
@@ -525,7 +500,7 @@ func (sr *SessionReader) readPaste(key []byte) ([]byte, bool, error) {
 	var tail [len(input.BracketedPasteEnd)]byte
 	tailLen := 0
 	for {
-		b, _, err := sr.readByte(nil)
+		b, _, err := sr.readByte(nil, nil)
 		if err != nil {
 			if errors.Is(err, io.EOF) {
 				err = io.ErrUnexpectedEOF

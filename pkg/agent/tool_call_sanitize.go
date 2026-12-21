@@ -6,9 +6,9 @@ import (
 	"regexp"
 	"strings"
 
-	"loop/pkg/agent/tool"
 	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/db"
+	domaintool "loop/pkg/domain/tool"
 )
 
 var (
@@ -55,7 +55,7 @@ func sanitizeToolCallArguments(name, arguments string) (string, bool) {
 	if err := dec.Decode(&obj); err != nil || obj == nil {
 		return arguments, false
 	}
-	normName := tool.NormalizeName(name)
+	normName := domaintool.NormalizeName(name)
 	if !sanitizeToolArgObject(normName, obj) {
 		return arguments, false
 	}

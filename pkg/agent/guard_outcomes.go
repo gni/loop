@@ -10,6 +10,8 @@ import (
 	"loop/pkg/agent/tool"
 	"loop/pkg/domain/diagnostic"
 	"loop/pkg/domain/evidence"
+	domaintool "loop/pkg/domain/tool"
+	"loop/pkg/storage"
 )
 
 const maxGuardOutcomes = 128
@@ -130,19 +132,12 @@ func (g *TurnExecutionGuard) recordOutcome(name, key, arguments, output string, 
 	if same {
 		current.repeats = previous.repeats + 1
 	}
-	if !exists {
-		if len(g.outcomeOrder) >= maxGuardOutcomes {
-			delete(g.outcomes, g.outcomeOrder[0])
-			g.outcomeOrder = g.outcomeOrder[1:]
-		}
-		g.outcomeOrder = append(g.outcomeOrder, key)
-	}
-	g.outcomes[key] = current
+	storage.PutBounded(g.outcomes, &g.outcomeOrder, maxGuardOutcomes, key, current)
 	return same
 }
 
 func isStatusPollingTool(name string) bool {
-	return tool.NormalizeName(name) == "get_task_status"
+	return domaintool.NormalizeName(name) == "get_task_status"
 }
 
 func (g *TurnExecutionGuard) outcomeRejection(name, key string) error {

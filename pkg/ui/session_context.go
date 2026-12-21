@@ -2,6 +2,7 @@ package ui
 
 import (
 	"loop/pkg/agent"
+	"loop/pkg/ui/style"
 )
 
 // SessionDisplayLabel returns the short display label for a session ID and
@@ -9,7 +10,7 @@ import (
 func SessionDisplayLabel(a *agent.Agent, id string) (string, bool) {
 	label := id
 	if len(label) > 8 {
-		label = label[:8]
+		label = style.TruncateRunes(label, 8)
 	}
 	if id == "" {
 		return "unsaved", true

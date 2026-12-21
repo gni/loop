@@ -12,7 +12,9 @@ import (
 	"sync"
 	"unicode/utf8"
 
+	"loop/pkg/domain/evidence"
 	domaintool "loop/pkg/domain/tool"
+	"loop/pkg/storage"
 )
 
 // MutationError reports a completed replacement whose durability could not be
@@ -33,44 +35,26 @@ func mutationCommitted(err error, path string) bool {
 	return errors.As(err, &committed) && committed.Path == path
 }
 
-func AtomicWriteFile(filename string, data []byte, perm os.FileMode) error {
-	dir := filepath.Dir(filename)
-	if err := os.MkdirAll(dir, 0755); err != nil {
-		return err
-	}
-
-	tmpFile, err := os.CreateTemp(dir, fmt.Sprintf(".tmp-%s-*", filepath.Base(filename)))
+func executeFileMutation(ctx domaintool.AgentContext, arguments string, run func(domaintool.AgentContext, string, *evidence.Record) (string, error)) (domaintool.ToolResult, error) {
+	observed := &evidence.Record{Kind: "file"}
+	output, err := run(ctx, arguments, observed)
+	observed.Outcome = evidence.Succeeded
 	if err != nil {
-		return fmt.Errorf("create temporary file for %s: %w", filename, err)
-	}
-	tmpName := tmpFile.Name()
-	defer func() {
-		if tmpName != "" {
-			_ = os.Remove(tmpName)
+		observed.Outcome = evidence.Failed
+		if mutationCommitted(err, observed.Target) {
+			changed := true
+			observed.Changed = &changed
 		}
-	}()
+	}
+	return domaintool.ToolResult{Output: output, IsError: err != nil, Evidence: observed}, err
+}
 
-	if _, err := tmpFile.Write(data); err != nil {
-		_ = tmpFile.Close()
+func AtomicWriteFile(filename string, data []byte, perm os.FileMode) error {
+	if err := storage.AtomicWriteFile(filename, data, perm); err != nil {
+		if errors.Is(err, storage.ErrSyncDirectory) {
+			return &MutationError{Path: filename, Err: err}
+		}
 		return err
-	}
-	if err := tmpFile.Chmod(perm); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("set temporary file permissions: %w", err)
-	}
-	if err := tmpFile.Sync(); err != nil {
-		_ = tmpFile.Close()
-		return fmt.Errorf("sync temporary file: %w", err)
-	}
-	if err := tmpFile.Close(); err != nil {
-		return fmt.Errorf("close temporary file: %w", err)
-	}
-	if err := os.Rename(tmpName, filename); err != nil {
-		return fmt.Errorf("atomically replace %s: %w", filename, err)
-	}
-	tmpName = ""
-	if err := syncParentDirectory(dir); err != nil {
-		return &MutationError{Path: filename, Err: err}
 	}
 	return nil
 }

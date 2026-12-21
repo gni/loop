@@ -3,7 +3,8 @@ package render
 import (
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"loop/pkg/agent"
@@ -32,20 +33,10 @@ func RenderToolsList(w io.Writer, a *agent.Agent, theme style.UITheme) {
 	termW := markdown.RenderWidth(w)
 	inner := max(1, min(termW-3, 82))
 	hline := strings.Repeat("─", inner)
-	titleText := style.TruncateCells("TOOLS CATALOG & PERMISSIONS", max(1, inner-4))
-	vbar := borderStyle.Render("│")
-	titleLine := vbar + "  " + headerStyle.Render(titleText) + strings.Repeat(" ", max(0, inner-2-style.CellWidth(titleText))) + vbar
-
-	fmt.Fprintln(w, borderStyle.Render("╭"+hline+"╮"))
-	fmt.Fprintln(w, titleLine)
-	fmt.Fprintln(w, borderStyle.Render("├"+hline+"┤"))
+	printBoxHeader(w, "TOOLS CATALOG & PERMISSIONS", inner, theme)
 
 	executors := a.Registry.GetAllExecutors()
-	var names []string
-	for name := range executors {
-		names = append(names, name)
-	}
-	sort.Strings(names)
+	names := slices.Sorted(maps.Keys(executors))
 
 	enabledCount := 0
 	disabledCount := 0
@@ -66,7 +57,7 @@ func RenderToolsList(w io.Writer, a *agent.Agent, theme style.UITheme) {
 
 		desc := ""
 		if exec != nil {
-			desc = strings.Join(strings.Fields(SanitizeTerminalText(exec.Definition().Function.Description)), " ")
+			desc = singleLineSanitized(exec.Definition().Function.Description)
 			desc = style.TruncateCells(desc, descBudget)
 		}
 
@@ -94,7 +85,7 @@ func RenderToolsList(w io.Writer, a *agent.Agent, theme style.UITheme) {
 	fmt.Fprintf(w, "  %s %s\n", padRightCells(cmdStyle.Render("/tools toggle <name>"), 32), hintStyle.Render("toggle tool enabled/disabled"))
 	fmt.Fprintf(w, "  %s %s\n", padRightCells(cmdStyle.Render("/tools reset"), 32), hintStyle.Render("enable all tools"))
 	fmt.Fprintf(w, "  %s %s\n", padRightCells(cmdStyle.Render("/tools menu"), 32), hintStyle.Render("interactive toggle menu"))
-	fmt.Fprintln(w, borderStyle.Render("╰"+hline+"╯"))
+	printBoxFooter(w, inner, theme)
 }
 
 func classifyTool(name string) string {

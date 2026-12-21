@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"loop/pkg/agent/tool"
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/style"
 )
 
@@ -29,7 +29,7 @@ func formatRunningToolsLabel(plans []callPlan, completed []bool) string {
 		if p.skipped || p.guardHit || p.duplicateOf != "" {
 			continue
 		}
-		name := tool.NormalizeName(p.call.Function.Name)
+		name := domaintool.NormalizeName(p.call.Function.Name)
 		if name == "" {
 			continue
 		}
@@ -122,6 +122,17 @@ func (e *TurnEngine) ExecuteToolCalls(
 // ExecuteToolCallAt runs one completed call through the same allowlist,
 // schema, approval, observation and hook checks as the batch executor. It
 // keeps the original batch index for inline completion and lifecycle events.
+type turnCallContext struct {
+	ctx              context.Context
+	sink             HistorySink
+	sr               StreamRenderer
+	loader           EngineLoader
+	w                io.Writer
+	theme            style.UITheme
+	render           EngineRenderer
+	assistantContent string
+}
+
 func (e *TurnEngine) ExecuteToolCallAt(
 	ctx context.Context, idx int, tc db.ToolCall, remaining []db.ToolCall,
 	assistantContent string, sink HistorySink, sr StreamRenderer,
@@ -129,6 +140,16 @@ func (e *TurnEngine) ExecuteToolCallAt(
 	render EngineRenderer,
 	afterCall func(db.ToolCall, string, error),
 ) (halted bool, aborted bool) {
+	tcx := turnCallContext{
+		ctx:              ctx,
+		sink:             sink,
+		sr:               sr,
+		loader:           loader,
+		w:                w,
+		theme:            theme,
+		render:           render,
+		assistantContent: assistantContent,
+	}
 	if e.agent != nil && e.policy.AgentName == "" && tc.ID != "" {
 		e.agent.SetActiveParallelBatch([]string{tc.ID})
 		defer e.agent.ClearLiveParallelBatch()
@@ -148,7 +169,7 @@ func (e *TurnEngine) ExecuteToolCallAt(
 	if liveRepaint && tc.ID != "" {
 		hasInlineWrite := false
 		if tc.Function.Name == "write" || tc.Function.Name == "edit" {
-			if pending, ok := sr.(interface{ HasPendingWriteResult(int) bool }); ok {
+			if pending, ok := sr.(PendingWriteQuery); ok {
 				hasInlineWrite = pending.HasPendingWriteResult(idx)
 			}
 		}
@@ -157,7 +178,7 @@ func (e *TurnEngine) ExecuteToolCallAt(
 			if inspector, ok := sr.(PreviewTailInspector); ok && inspector.HasPreviewAfter(idx) {
 				hasPreviewAfter = true
 			}
-			if tc.Function.Name == "subagent" || hasPreviewAfter {
+			if domaintool.NormalizeName(tc.Function.Name) == "subagent" || hasPreviewAfter {
 				repaintedSingle = true
 				repaintSingle()
 				if hasPreviewAfter {
@@ -168,7 +189,7 @@ func (e *TurnEngine) ExecuteToolCallAt(
 			}
 		}
 	}
-	plan, halted, aborted := e.prepareToolCallPlan(ctx, idx, tc, remaining, assistantContent, false, repaintedSingle, sink, sr, loader, w, theme, render)
+	plan, halted, aborted := e.prepareToolCallPlan(tcx, idx, tc, remaining, false, repaintedSingle)
 	if halted || aborted {
 		if repaintedSingle {
 			e.agent.ClearLiveParallelBatch()
@@ -184,7 +205,7 @@ func (e *TurnEngine) ExecuteToolCallAt(
 			repaintSingle()
 			return false, false
 		}
-		e.emitRejectedToolCall(idx, tc, plan.output, !plan.approvalRendered, sr.DidStreamToolBody(idx), sink, sr, w, theme, render, plan.dependencySkipped)
+		e.emitRejectedToolCall(tcx, idx, tc, plan.output, !plan.approvalRendered, sr.DidStreamToolBody(idx), plan.dependencySkipped)
 		return false, false
 	}
 	if !plan.guardHit {
@@ -202,7 +223,7 @@ func (e *TurnEngine) ExecuteToolCallAt(
 			plan.rich.Evidence = &evidence.Record{Kind: "tool", Target: tc.Function.Name, Outcome: evidence.NotExecuted}
 		} else {
 			if loader != nil {
-				if name := tool.NormalizeName(tc.Function.Name); name != "" {
+				if name := domaintool.NormalizeName(tc.Function.Name); name != "" {
 					loader.SetStatusLabel("running " + name)
 				} else {
 					loader.ShowDots()
@@ -239,7 +260,7 @@ func (e *TurnEngine) ExecuteToolCallAt(
 		}
 		repaintSingle()
 	} else {
-		e.finalizeToolCall(idx, tc, plan.output, plan.toolErr, plan.approvalRendered, true, sink, sr, w, theme, render, afterCall, plan.rich)
+		e.finalizeToolCall(tcx, idx, tc, plan.output, plan.toolErr, plan.approvalRendered, true, afterCall, plan.rich)
 	}
 	if e.consecutiveGuardRejections >= e.guard.maxConsecutiveCalls {
 		if len(remaining) > 1 {
@@ -267,10 +288,20 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 	calls := assistantMsg.ToolCalls[startIndex:endIndex]
 	plans := make([]callPlan, len(calls))
 
+	tcx := turnCallContext{
+		ctx:              ctx,
+		sink:             sink,
+		sr:               sr,
+		loader:           loader,
+		w:                w,
+		theme:            theme,
+		render:           render,
+		assistantContent: assistantMsg.Content,
+	}
 	seenBatch := make(map[string]string, len(calls))
 	for batchIndex, tc := range calls {
 		callIndex := startIndex + batchIndex
-		plan, halted, aborted := e.prepareToolCallPlan(ctx, callIndex, tc, assistantMsg.ToolCalls[callIndex:], assistantMsg.Content, true, true, sink, sr, loader, w, theme, render)
+		plan, halted, aborted := e.prepareToolCallPlan(tcx, callIndex, tc, assistantMsg.ToolCalls[callIndex:], true, true)
 		if halted || aborted {
 			reason := "cancelled before execution"
 			if aborted {
@@ -510,11 +541,11 @@ func (e *TurnEngine) executeToolCallsParallelRange(
 			}
 			e.ensureToolHeaderRendered(callIndex, plan.call, assistantMsg.Content, false, sr, w, theme, render)
 			if plan.duplicateOf != "" {
-				e.emitDuplicateToolCall(callIndex, plan.call, plan.output, sink, sr, w, theme, render)
+				e.emitDuplicateToolCall(tcx, callIndex, plan.call, plan.output)
 			} else if plan.skipped {
-				e.emitRejectedToolCall(callIndex, plan.call, plan.output, !plan.approvalRendered, false, sink, sr, w, theme, render, plan.dependencySkipped)
+				e.emitRejectedToolCall(tcx, callIndex, plan.call, plan.output, !plan.approvalRendered, false, plan.dependencySkipped)
 			} else {
-				e.finalizeToolCall(callIndex, plan.call, plan.output, plan.toolErr, plan.approvalRendered, false, sink, sr, w, theme, render, afterCall, plan.rich)
+				e.finalizeToolCall(tcx, callIndex, plan.call, plan.output, plan.toolErr, plan.approvalRendered, false, afterCall, plan.rich)
 			}
 			if plan.guardHit && e.consecutiveGuardRejections >= e.guard.maxConsecutiveCalls {
 				shouldHalt = true

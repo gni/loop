@@ -16,6 +16,7 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/domain/limits"
 	"loop/pkg/ui/style"
+	"slices"
 )
 
 // PromptHistory matches ui.CustomHistory without coupling to golang.org/x/term.
@@ -48,6 +49,7 @@ type KeyInterceptorReader struct {
 	InputChan                chan byte
 	ApprovalChan             chan byte
 	ApprovalReader           *ApprovalByteReader
+	approvalMu               sync.Mutex
 	approvalCancel           func()
 	InjectChan               chan byte
 	TypeAheadBuffer          []byte
@@ -85,6 +87,7 @@ type KeyInterceptorReader struct {
 	OnQueueChanged          func()
 	OnOpenQueueModal        func()
 	OnUserInput             func()
+	OnLockTerminal          func(func())
 
 	ActiveTurn             atomic.Bool   // A foreground turn is still streaming.
 	PendingCollapseToggles atomic.Uint64 // Apply active Ctrl+O presses on the foreground renderer.
@@ -100,11 +103,39 @@ func (ki *KeyInterceptorReader) ConsumePendingThemeRefresh() bool {
 	return ki.PendingThemeRefresh.Swap(false)
 }
 
+func (ki *KeyInterceptorReader) takeOnUserInput() func() {
+	ki.DraftMu.Lock()
+	cb := ki.OnUserInput
+	ki.OnUserInput = nil
+	ki.DraftMu.Unlock()
+	return cb
+}
+
+// ConsumeCtrlCInterrupted atomically reads and clears CtrlCInterrupted.
+func (ki *KeyInterceptorReader) ConsumeCtrlCInterrupted() bool {
+	if ki == nil {
+		return false
+	}
+	ki.DraftMu.Lock()
+	interrupted := ki.CtrlCInterrupted
+	ki.CtrlCInterrupted = false
+	ki.DraftMu.Unlock()
+	return interrupted
+}
+
+func (ki *KeyInterceptorReader) setCtrlCInterrupted(v bool) {
+	ki.DraftMu.Lock()
+	ki.CtrlCInterrupted = v
+	ki.DraftMu.Unlock()
+}
+
 func (ki *KeyInterceptorReader) copyReadData(p, data []byte) int {
 	n := copy(p, data)
 	if n < len(data) {
-		overflow := append([]byte(nil), data[n:]...)
+		overflow := slices.Clone(data[n:])
+		ki.DraftMu.Lock()
 		ki.PasteRemaining = append(overflow, ki.PasteRemaining...)
+		ki.DraftMu.Unlock()
 	}
 	return n
 }
@@ -342,8 +373,8 @@ func (ki *KeyInterceptorReader) TakeTypeAheadWithBlocksAndPos() ([]byte, []strin
 	ki.DraftMu.Lock()
 	pos := ki.clampTypeAheadPosLocked()
 	runePos := utf8.RuneCount(ki.TypeAheadBuffer[:pos])
-	buf := append([]byte(nil), ki.TypeAheadBuffer...)
-	pastes := append([]string(nil), ki.TypeAheadPastes...)
+	buf := slices.Clone(ki.TypeAheadBuffer)
+	pastes := slices.Clone(ki.TypeAheadPastes)
 	var blocks map[string]string
 	if len(ki.TypeAheadCodeBlocks) > 0 {
 		blocks = make(map[string]string, len(ki.TypeAheadCodeBlocks))
@@ -451,7 +482,6 @@ func (ki *KeyInterceptorReader) ResetEditorState() {
 	ki.HasPendingLineReplace = false
 	ki.PendingCursorPos = 0
 	ki.HasPendingCursorPos = false
-	ki.DraftMu.Unlock()
 	ki.PendingPastes = nil
 	ki.PastedLiterals = nil
 	ki.PasteRemaining = nil
@@ -461,6 +491,7 @@ func (ki *KeyInterceptorReader) ResetEditorState() {
 	ki.bracketedTruncated = false
 	ki.bracketedTail = nil
 	ki.InBracketedPaste = false
+	ki.DraftMu.Unlock()
 }
 
 func (ki *KeyInterceptorReader) Drain() {
@@ -550,9 +581,7 @@ func (ki *KeyInterceptorReader) readFromChannels(p []byte) (int, error) {
 		b = input
 	}
 
-	if ki.OnUserInput != nil {
-		cb := ki.OnUserInput
-		ki.OnUserInput = nil
+	if cb := ki.takeOnUserInput(); cb != nil {
 		cb()
 	}
 
@@ -691,18 +720,24 @@ readInput:
 
 	var n int
 	var err error
-	if len(ki.InputRemaining) > 0 {
+	ki.DraftMu.Lock()
+	hasRemaining := len(ki.InputRemaining) > 0
+	if hasRemaining {
 		n = copy(p, ki.InputRemaining)
 		ki.InputRemaining = ki.InputRemaining[n:]
+	}
+	ki.DraftMu.Unlock()
+	if hasRemaining {
+		// Remaining bytes already came from an earlier read.
 	} else if ki.InputChan == nil {
 		if ki.R == nil {
 			return 0, io.EOF
 		}
 		n, err = ki.R.Read(p)
-		if n > 0 && ki.OnUserInput != nil {
-			cb := ki.OnUserInput
-			ki.OnUserInput = nil
-			cb()
+		if n > 0 {
+			if cb := ki.takeOnUserInput(); cb != nil {
+				cb()
+			}
 		}
 	} else {
 		n, err = ki.readFromChannels(p)
@@ -735,7 +770,7 @@ readInput:
 					}
 					fmt.Fprintf(dest, "\n[stopped streaming %s]\n", streamingID)
 					if ki.IsAtMainPrompt.Load() {
-						ki.CtrlCInterrupted = true
+						ki.setCtrlCInterrupted(true)
 						filtered = append(filtered, '\n')
 					}
 					continue
@@ -743,7 +778,7 @@ readInput:
 				ki.Agent.TasksMu.Unlock()
 			}
 			if ki.IsAtMainPrompt.Load() {
-				ki.CtrlCInterrupted = true
+				ki.setCtrlCInterrupted(true)
 				filtered = append(filtered, '\n')
 			} else {
 				filtered = append(filtered, b)

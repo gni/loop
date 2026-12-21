@@ -13,6 +13,7 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/ui/interactive"
 	"loop/pkg/ui/style"
+	"slices"
 )
 
 func RunSessionExplorerContext(ctx context.Context, theme style.UITheme, rlInput io.Reader, rlOutput io.Writer) (string, bool, error) {
@@ -50,14 +51,8 @@ func runSessionFallbackContext(ctx context.Context, sr *interactive.SessionReade
 			fmt.Fprint(rlOutput, "no past sessions found.\r\n")
 		} else {
 			for i, s := range sessions {
-				preview := s.Preview
-				if len([]rune(preview)) > 50 {
-					preview = string([]rune(preview)[:50]) + "..."
-				}
-				timestamp := s.Timestamp
-				if len(timestamp) > 16 {
-					timestamp = timestamp[:16]
-				}
+				preview := style.TruncateRunes(style.SanitizeSingleLine(s.Preview), 50)
+				timestamp := style.TruncateRunes(style.SanitizeSingleLine(s.Timestamp), 16)
 				fmt.Fprintf(rlOutput, "  [%d] %s (%d messages) - %s\r\n", i+1, timestamp, s.MsgCount, preview)
 			}
 		}
@@ -119,22 +114,19 @@ func runSessionPickerContext(ctx context.Context, sr *interactive.SessionReader,
 		}
 		items := make([]string, 0, len(sessions)+2)
 		for _, session := range sessions {
-			label := session.Name
+			label := style.SanitizeSingleLine(session.Name)
 			if label == "" {
-				label = session.SessionID
+				label = style.SanitizeSingleLine(session.SessionID)
 			}
-			preview := strings.Join(strings.Fields(session.Preview), " ")
-			date := session.Timestamp
-			if len(date) > 16 {
-				date = date[:16]
-			}
-			workspace := filepath.Base(session.Cwd)
+			preview := style.SanitizeSingleLine(session.Preview)
+			date := style.TruncateRunes(style.SanitizeSingleLine(session.Timestamp), 16)
+			workspace := style.SanitizeSingleLine(filepath.Base(session.Cwd))
 			if session.Cwd == "" {
 				workspace = "unknown workspace"
 			}
 			items = append(items, fmt.Sprintf("%s · %s · %s · %d messages · %s", label, date, workspace, session.MsgCount, preview))
 		}
-		labels := append([]string(nil), items...)
+		labels := slices.Clone(items)
 		items = append(items, "Start a new session")
 		if len(sessions) > 0 {
 			items = append(items, "Delete a session…")

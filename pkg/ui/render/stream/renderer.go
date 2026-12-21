@@ -46,7 +46,6 @@ type StreamRenderer struct {
 	bashSyntaxColor      bool
 	hasWrittenText       bool
 	hasWrittenThoughts   bool
-	parser               *JSONStreamParser
 	live                 *markdown.LiveMarkdownRenderer
 	liveThinking         *markdown.LiveMarkdownRenderer
 	writeResultLines     map[int]int
@@ -87,8 +86,6 @@ func NewStreamRenderer(w io.Writer, theme style.UITheme, showThinking bool, stre
 		liveActiveCall:       -1,
 		reasoningSummaryLine: -1,
 	}
-	sr.parser = NewJSONStreamParser(streamWrites)
-	sr.parser.BashSyntaxColor = options.BashSyntaxColor
 	return sr
 }
 
@@ -119,17 +116,23 @@ func (sr *StreamRenderer) runBeforeWrite() {
 	}
 }
 
-func (sr *StreamRenderer) rehydrateLiveMarkdownLocked() {
-	rebuilt := markdown.NewLiveMarkdownRenderer(discardSizedWriter{width: markdown.RenderWidth(sr.w)}, sr.theme)
+func (sr *StreamRenderer) rehydrateLiveRendererLocked(
+	kind string,
+	build func(io.Writer, style.UITheme) *markdown.LiveMarkdownRenderer,
+) (*markdown.LiveMarkdownRenderer, bool) {
+	rebuilt := build(discardSizedWriter{width: markdown.RenderWidth(sr.w)}, sr.theme)
 	if len(sr.liveReplayEvents) > 0 {
 		last := sr.liveReplayEvents[len(sr.liveReplayEvents)-1]
-		if last.kind == "text" {
+		if last.kind == kind {
 			rebuilt.Write(last.text)
 		}
 	}
 	rebuilt.SetWriter(sr.w)
-	sr.live = rebuilt
-	sr.lastEndedWithNewline = sr.live.EndedWithNewline()
+	return rebuilt, rebuilt.EndedWithNewline()
+}
+
+func (sr *StreamRenderer) rehydrateLiveMarkdownLocked() {
+	sr.live, sr.lastEndedWithNewline = sr.rehydrateLiveRendererLocked("text", markdown.NewLiveMarkdownRenderer)
 }
 
 // InvalidateTrackedRows is called after an external full-screen replay.
@@ -195,11 +198,6 @@ func (sr *StreamRenderer) InvalidateTrackedRows() {
 				view.bytes = 0
 			}
 		}
-		if sr.parser != nil {
-			for i := range sr.parser.ToolTitleLineNumbers {
-				sr.parser.ToolTitleLineNumbers[i] = -1
-			}
-		}
 		return
 	}
 	for _, view := range sr.liveCallViews {
@@ -243,19 +241,11 @@ func (sr *StreamRenderer) InvalidateTrackedRows() {
 			}
 		}
 	}
-	if sr.parser != nil {
-		for i := range sr.parser.ToolTitleLineNumbers {
-			sr.parser.ToolTitleLineNumbers[i] = -1
-		}
-	}
 }
 
 // SafeToReplay reports whether semantic replay covers the active output.
-// The legacy JSON parser can hold tool text outside the replay transcript.
 func (sr *StreamRenderer) SafeToReplay() bool {
-	sr.mu.Lock()
-	defer sr.mu.Unlock()
-	return sr.parser == nil || sr.parser.ActiveToolName == ""
+	return true
 }
 
 func (sr *StreamRenderer) HasOutput() bool {
@@ -337,50 +327,13 @@ func (sr *StreamRenderer) Flush() {
 func (sr *StreamRenderer) flushLocked() {
 	sr.liveReplayTextFlushed = true
 	sr.endThinking()
-	if sr.pendingThoughtTextGap && sr.parser != nil && sr.parser.ActiveToolName != "" {
-		fmt.Fprint(sr.w, "\n")
-		sr.pendingThoughtTextGap = false
-	}
 	sr.pendingThoughtTextGap = false
 	// The terminal already reserves one blank row above the stats line.
 	// Finalizing streamed text must not emit another blank terminal row.
 	// StartToolCall still uses finishLiveTextLocked to separate text and tools.
 	if !sr.markdownEnabled {
-		sr.flushActiveToolLocked()
 		return
 	}
 	sr.live.Flush()
 	sr.lastEndedWithNewline = sr.live.EndedWithNewline()
-	sr.flushActiveToolLocked()
-}
-
-func (sr *StreamRenderer) flushActiveToolLocked() {
-	if sr.parser != nil && sr.parser.ActiveToolName != "" {
-		sr.parser.FlushPending(sr.w, sr.theme)
-		if !sr.parser.TitlePrinted && sr.parser.CanPrintTitle() {
-			sr.parser.PrintStreamTitle(sr.w, sr.theme)
-		}
-		sr.parser.FlushOutputBuf(sr.w, sr.theme)
-		sr.parser.FlushContentLine(sr.w, sr.theme)
-		if sr.parser.ActiveToolName == "write" && sr.parser.ActiveToolIndex >= 0 &&
-			sr.parser.ActiveToolIndex < len(sr.parser.ToolBodyStreamed) &&
-			sr.parser.ToolBodyStreamed[sr.parser.ActiveToolIndex] {
-			if !sr.parser.BodyEndsWithNewline {
-				fmt.Fprint(sr.w, "\n")
-				sr.parser.BodyEndsWithNewline = true
-			}
-			// The model can finish several calls before any tool executes.
-			// Reserve a result row beside this preview and replace it after
-			// the matching tool has actually completed. Never write a file here.
-			if !sr.sequentialResults && CanReplaceTrackedStreamLine(sr.w) {
-				if line := GetNewlineCount(sr.w); line >= 0 {
-					sr.writeResultLines[sr.parser.ActiveToolIndex] = line
-					fmt.Fprintln(sr.w, style.NewStyle().Foreground(sr.theme.TextMuted).Render("⎿  writing..."))
-				}
-			}
-		}
-		sr.parser.resetEscapeState()
-		sr.parser.ActiveToolName = ""
-		sr.parser.ActiveToolIndex = -1
-	}
 }

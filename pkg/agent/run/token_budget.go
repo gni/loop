@@ -18,6 +18,7 @@ type totalBudget struct {
 type requestBudget struct {
 	sync.Mutex
 	limit, input, output int
+	lastReserved         int
 	spent                int
 	usageRecorded        bool
 }
@@ -141,6 +142,7 @@ func RecordRequestAttempt(ctx context.Context) error {
 		}
 		total.remaining -= cost
 	}
+	budget.lastReserved = cost
 	budget.spent += cost
 	return nil
 }
@@ -148,7 +150,7 @@ func RecordRequestAttempt(ctx context.Context) error {
 // RecordRequestUsage refunds only known unused tokens on the final attempt.
 // Failed attempts retain their conservative reservation when usage is unknown.
 func RecordRequestUsage(ctx context.Context, input, output int) {
-	if input <= 0 || output <= 0 {
+	if input < 0 || output < 0 || (input == 0 && output == 0) {
 		return
 	}
 	budget, _ := ctx.Value(requestBudgetKey{}).(*requestBudget)
@@ -168,8 +170,9 @@ func RecordRequestUsage(ctx context.Context, input, output int) {
 	total.Lock()
 	defer total.Unlock()
 	capacity := total.remaining
-	if budget.spent > 0 {
-		capacity += budget.input + budget.output
+	if budget.lastReserved > 0 {
+		capacity += budget.lastReserved
+		budget.lastReserved = 0
 	}
 	if input > capacity || output > capacity-input {
 		total.remaining = 0

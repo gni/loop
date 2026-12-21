@@ -4,8 +4,11 @@ import (
 	"bufio"
 	"bytes"
 	"io/fs"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 
 	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/domain/ignore"
@@ -67,15 +70,44 @@ func IsIgnoredFileName(name string) bool {
 	return low == ".ds_store" || low == "thumbs.db"
 }
 
-// LoadGitIgnore reads and parses .gitignore from workspace root.
-func LoadGitIgnore(workspaceRoot string) []string {
-	var patterns []string
-	gitIgnorePath := filepath.Join(workspaceRoot, ".gitignore")
-	data, err := storage.ReadFile(gitIgnorePath, 1<<20)
+const maxGitIgnoreCacheEntries = 64
+
+type cachedGitIgnore struct {
+	stamp    storage.FileStamp
+	patterns []string
+	compiled *compiledGitIgnore
+}
+
+var (
+	gitIgnoreCacheMu    sync.Mutex
+	gitIgnoreCache      = make(map[string]cachedGitIgnore)
+	gitIgnoreCacheOrder []string
+)
+
+func loadCachedGitIgnore(workspaceRoot string) cachedGitIgnore {
+	cleanRoot := filepath.Clean(workspaceRoot)
+	gitIgnorePath := filepath.Join(cleanRoot, ".gitignore")
+	info, err := os.Stat(gitIgnorePath)
 	if err != nil {
-		return nil
+		gitIgnoreCacheMu.Lock()
+		delete(gitIgnoreCache, cleanRoot)
+		gitIgnoreCacheMu.Unlock()
+		return cachedGitIgnore{compiled: compileGitIgnore(cleanRoot, nil)}
 	}
 
+	gitIgnoreCacheMu.Lock()
+	if entry, ok := gitIgnoreCache[cleanRoot]; ok && entry.stamp.Matches(info) {
+		gitIgnoreCacheMu.Unlock()
+		return entry
+	}
+	gitIgnoreCacheMu.Unlock()
+
+	data, err := storage.ReadFile(gitIgnorePath, 1<<20)
+	if err != nil {
+		return cachedGitIgnore{compiled: compileGitIgnore(cleanRoot, nil)}
+	}
+
+	var patterns []string
 	scanner := bufio.NewScanner(bytes.NewReader(data))
 	for scanner.Scan() {
 		line := strings.TrimSpace(scanner.Text())
@@ -84,7 +116,25 @@ func LoadGitIgnore(workspaceRoot string) []string {
 		}
 		patterns = append(patterns, line)
 	}
-	return patterns
+	entry := cachedGitIgnore{
+		stamp:    storage.NewFileStamp(info),
+		patterns: patterns,
+		compiled: compileGitIgnore(cleanRoot, patterns),
+	}
+
+	gitIgnoreCacheMu.Lock()
+	storage.PutBounded(gitIgnoreCache, &gitIgnoreCacheOrder, maxGitIgnoreCacheEntries, cleanRoot, entry)
+	gitIgnoreCacheMu.Unlock()
+	return entry
+}
+
+func loadCompiledGitIgnore(workspaceRoot string) *compiledGitIgnore {
+	return loadCachedGitIgnore(workspaceRoot).compiled
+}
+
+// LoadGitIgnore reads and parses .gitignore from workspace root, cached by file stamp.
+func LoadGitIgnore(workspaceRoot string) []string {
+	return slices.Clone(loadCachedGitIgnore(workspaceRoot).patterns)
 }
 
 // expandBracePatterns expands {a,b,c} brace groups iteratively, capped to avoid

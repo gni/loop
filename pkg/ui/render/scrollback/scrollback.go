@@ -28,30 +28,36 @@ type scrollRow struct {
 	size         int
 }
 
-func (r *scrollRow) classifyMeta() {
-	if r.metaChecked && !r.dirty {
-		return
+func parseRowMeta(text string, soft bool) (question string, isPromptRule bool) {
+	if text == "" {
+		return "", false
 	}
-	if r.dirty || r.text == "" {
-		return
-	}
-	plain := strings.TrimRight(style.StripAnsi(r.text), " \t\r\n")
-	trimmed := strings.TrimSpace(plain)
-	r.isPromptRule = !r.soft && strings.HasPrefix(trimmed, "───") && strings.Count(trimmed, "─") >= 3
+	plain := strings.TrimRight(style.StripAnsi(text), " \t\r\n")
+	isPromptRule = !soft && strings.HasPrefix(strings.TrimSpace(plain), "─── prompt ")
 	if after, ok := strings.CutPrefix(plain, "▹ "); ok {
-		q := strings.TrimSpace(after)
-		if q != "" {
-			r.question = q
+		if q := strings.TrimSpace(after); q != "" {
+			question = q
 		}
-	} else if after, ok := strings.CutPrefix(plain, "> "); ok {
-		q := strings.TrimSpace(after)
-		if q != "" {
-			r.question = q
-		}
-	} else {
-		r.question = ""
 	}
+	return question, isPromptRule
+}
+
+func (r *scrollRow) classifyMeta() {
+	if (r.metaChecked && !r.dirty) || r.dirty || r.text == "" {
+		return
+	}
+	r.question, r.isPromptRule = parseRowMeta(r.text, r.soft)
 	r.metaChecked = true
+}
+
+func (r *scrollRow) peekMeta() (question string, isPromptRule bool) {
+	if r.dirty {
+		return parseRowMeta(r.renderText(), r.soft)
+	}
+	if r.metaChecked {
+		return r.question, r.isPromptRule
+	}
+	return parseRowMeta(r.text, r.soft)
 }
 
 // QuestionAnchor identifies the scrollback rows and single-line text of a user question.
@@ -74,7 +80,12 @@ func (b *Scrollback) FirstContentRow() int {
 			return i
 		}
 		if r.dirty {
-			_ = r.String()
+			for _, cell := range r.cells {
+				if cell.r != 0 && !unicode.IsSpace(cell.r) {
+					return i
+				}
+			}
+			continue
 		}
 		if r.text != "" && strings.TrimSpace(style.StripAnsi(r.text)) != "" {
 			return i
@@ -91,44 +102,30 @@ func (b *Scrollback) QuestionAnchors() []QuestionAnchor {
 	}
 	var out []QuestionAnchor
 	for i, r := range b.rows {
-		if r.dirty {
-			_ = r.String()
-		} else if !r.metaChecked && r.text != "" {
-			r.classifyMeta()
-		}
-		if r.question == "" {
+		question, _ := r.peekMeta()
+		if question == "" {
 			continue
 		}
 		if i > 0 && b.rows[i-1].soft {
 			continue
 		}
-		isQuestion := strings.HasPrefix(r.question, "!")
-		if !isQuestion && i > 0 {
-			prev := b.rows[i-1]
-			if prev.dirty {
-				_ = prev.String()
-			} else if !prev.metaChecked && prev.text != "" {
-				prev.classifyMeta()
-			}
-			isQuestion = prev.isPromptRule
+		prevRule := false
+		if i > 0 {
+			_, prevRule = b.rows[i-1].peekMeta()
 		}
-		if isQuestion {
-			ruleRow := i
-			if i > 0 && b.rows[i-1].isPromptRule {
-				ruleRow = i - 1
-			}
-			out = append(out, QuestionAnchor{RuleRow: ruleRow, PromptRow: i, Text: r.question})
+		if !strings.HasPrefix(question, "!") && !prevRule {
+			continue
 		}
+		ruleRow := i
+		if prevRule {
+			ruleRow = i - 1
+		}
+		out = append(out, QuestionAnchor{RuleRow: ruleRow, PromptRow: i, Text: question})
 	}
 	return out
 }
 
-func (r *scrollRow) String() string {
-	if !r.dirty {
-		r.load()
-		r.classifyMeta()
-		return r.text
-	}
+func (r *scrollRow) renderText() string {
 	var out strings.Builder
 	out.Grow(len(r.cells) + 32)
 	var active style.SGRState
@@ -158,7 +155,16 @@ func (r *scrollRow) String() string {
 	if !active.IsZero() {
 		out.WriteString(terminal.ResetAttributes)
 	}
-	r.text, r.dirty = out.String(), false
+	return out.String()
+}
+
+func (r *scrollRow) String() string {
+	if !r.dirty {
+		r.load()
+		r.classifyMeta()
+		return r.text
+	}
+	r.text, r.dirty = r.renderText(), false
 	r.size = 0
 	r.metaChecked = false
 	r.classifyMeta()
@@ -602,7 +608,7 @@ func (b *Scrollback) Write(data []byte) (int, error) {
 				}
 				end++
 				b.csi(string(data[i:end]))
-			case ']', 'P', '_', '^':
+			case ']', 'P', '_', '^', 'X':
 				for end < len(data) && data[end] != 7 && !(data[end] == 27 && end+1 < len(data) && data[end+1] == '\\') {
 					end++
 				}
@@ -741,7 +747,7 @@ func (b *Scrollback) Resize(width, height, outputRow, outputCol, top int, anchor
 		for i := 0; i < len(oldRows); {
 			base := len(rows)
 			var group strings.Builder
-			position := wrapCursor{}
+			position := style.WrapCursor{}
 			for {
 				line := oldRows[i]
 				text := line.String()
@@ -749,33 +755,33 @@ func (b *Scrollback) Resize(width, height, outputRow, outputCol, top int, anchor
 				rowStart := position
 				if plain != "" {
 					firstCluster, firstW, _ := style.NextGrapheme(plain)
-					rowStart.prepareCluster(firstCluster, firstW, width)
+					rowStart.PrepareCluster(firstCluster, firstW, width)
 				}
 				// Row anchors refer to their first character. At a wrap boundary
 				// that character starts the next row; the output cursor below
 				// still retains its distinct pending-wrap position.
-				mapping[i] = base + rowStart.row
+				mapping[i] = base + rowStart.Row
 				if i == oldAnchor {
 					cursor := position
 					cells := 0
 					for j := 0; j < len(plain); {
 						cluster, gw, sz := style.NextGrapheme(plain[j:])
-						w := wrapClusterWidth(cluster, gw, cells, width)
+						w := style.WrapClusterWidth(cluster, gw, cells, width)
 						if cells+w > col {
 							break
 						}
-						count, _ := cursor.prepareCluster(cluster, gw, width)
-						cursor.advanceCluster(cluster, count)
+						count, _ := cursor.PrepareCluster(cluster, gw, width)
+						cursor.AdvanceCluster(cluster, count)
 						cells += w
 						j += sz
 					}
 					for remaining := col - cells; remaining > 0; remaining-- {
-						count, _ := cursor.prepareCluster(" ", 1, width)
-						cursor.advanceCluster(" ", count)
+						count, _ := cursor.PrepareCluster(" ", 1, width)
+						cursor.AdvanceCluster(" ", count)
 					}
-					anchor, col = base+cursor.row, cursor.column
+					anchor, col = base+cursor.Row, cursor.Column
 				}
-				position.advanceText(plain, width)
+				position.AdvanceText(plain, width)
 				group.WriteString(text)
 				// Release resident text of already-archived old rows without writing
 				// discarded rows back to disk.
@@ -960,56 +966,4 @@ func (b *Scrollback) FindRow(query string, start, direction int, limits ...int) 
 		}
 	}
 	return -1
-}
-
-type wrapCursor struct {
-	row, column int
-}
-
-func wrapClusterWidth(cluster string, graphemeWidth, column, columns int) int {
-	if cluster == "\t" {
-		return min(style.TabAdvance(column, style.DefaultTabWidth), columns)
-	}
-	first, _ := utf8.DecodeRuneInString(cluster)
-	if unicode.IsControl(first) {
-		return 0
-	}
-	return graphemeWidth
-}
-
-func (c *wrapCursor) prepareCluster(cluster string, graphemeWidth, columns int) (cells int, wrapped bool) {
-	if cluster == "\n" {
-		return 0, false
-	}
-	cells = wrapClusterWidth(cluster, graphemeWidth, c.column, columns)
-	wrapped = c.column > 0 && c.column+cells > columns
-	if wrapped {
-		c.row++
-		c.column = 0
-		if cluster == "\t" {
-			cells = min(style.TabAdvance(0, style.DefaultTabWidth), columns)
-		}
-	}
-	return cells, wrapped
-}
-
-func (c *wrapCursor) advanceCluster(cluster string, cells int) {
-	if cluster == "\n" {
-		c.row++
-		c.column = 0
-		return
-	}
-	first, _ := utf8.DecodeRuneInString(cluster)
-	if cluster == "\t" || !unicode.IsControl(first) {
-		c.column += cells
-	}
-}
-
-func (c *wrapCursor) advanceText(text string, columns int) {
-	for i := 0; i < len(text); {
-		cluster, gw, sz := style.NextGrapheme(text[i:])
-		cells, _ := c.prepareCluster(cluster, gw, columns)
-		c.advanceCluster(cluster, cells)
-		i += sz
-	}
 }

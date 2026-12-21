@@ -170,6 +170,7 @@ func extractTodoTargetFromMap(argsMap map[string]any) string {
 }
 
 func ExtractToolTarget(toolName string, argsJSON string) string {
+	toolName = domaintool.NormalizeName(toolName)
 	trimmed := strings.TrimSpace(argsJSON)
 	if trimmed == "" {
 		return ""

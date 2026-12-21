@@ -417,7 +417,6 @@ type shellSyntaxWriter struct {
 	mode                         shellOutputMode
 	grepActive                   bool
 	sampledBytes                 int
-	nativeColor                  bool
 }
 
 // NewShellOutputWriter colors source, diffs, grep matches, and JSON printed by
@@ -532,10 +531,7 @@ func (w *shellSyntaxWriter) resolveStreamLanguage(sample string) string {
 }
 
 func (w *shellSyntaxWriter) writeFragment(p []byte) (int, error) {
-	if bytes.ContainsRune(p, '\x1b') {
-		w.nativeColor = true
-	}
-	if w.nativeColor || !utf8.Valid(p) || style.IsSyntaxDisabled(w.chromaStyle) {
+	if bytes.ContainsRune(p, '\x1b') || !utf8.Valid(p) || style.IsSyntaxDisabled(w.chromaStyle) {
 		w.prefix = ""
 		return w.writer.Write(p)
 	}

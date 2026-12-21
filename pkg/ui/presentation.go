@@ -9,6 +9,8 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/terminal"
 	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/chrome"
+	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/style"
 )
 
@@ -40,60 +42,30 @@ func PrintSessionHistoryWithOptions(
 		ui.StateMu.Unlock()
 	}
 	hooks := render.HistoryRenderHooks{
-		RenderMarkdown:       render.RenderMarkdownContent,
-		RenderReasoning:      render.RenderReasoningMarkdownContent,
+		RenderMarkdown:       markdown.RenderMarkdownContent,
+		RenderReasoning:      markdown.RenderReasoningMarkdownContent,
 		ActiveToolCallIDs:    activeToolCallIDs,
 		LiveToolStatuses:     liveToolStatuses,
 		CollapseOverrides:    collapseOverrides,
 		OnCollapsibleSection: onCollapsible,
 	}
 	if cfg != nil && !cfg.MarkdownRender {
-		hooks.RenderMarkdown = render.RenderRawMarkdownContent
-		hooks.RenderReasoning = render.RenderRawReasoningContent
+		hooks.RenderMarkdown = markdown.RenderRawMarkdownContent
+		hooks.RenderReasoning = markdown.RenderRawReasoningContent
 	}
 	render.PrintSessionHistory(w, messages, theme, cfg, isGen, collapse, hooks)
 }
 
 func getWriterHeight(w io.Writer) int {
-	type heightGetter interface {
-		Height() int
-	}
-	type wrapper interface {
-		Unwrap() io.Writer
-	}
-
-	curr := w
-	for curr != nil {
-		if hg, ok := curr.(heightGetter); ok {
-			return hg.Height()
-		}
-		if wr, ok := curr.(wrapper); ok {
-			curr = wr.Unwrap()
-		} else {
-			break
-		}
+	if hg, ok := style.FindWriter[interface{ Height() int }](w); ok {
+		return hg.Height()
 	}
 	return 0
 }
 
 func getWriterWidth(w io.Writer) int {
-	type widthGetter interface {
-		Width() int
-	}
-	type wrapper interface {
-		Unwrap() io.Writer
-	}
-
-	curr := w
-	for curr != nil {
-		if wg, ok := curr.(widthGetter); ok {
-			return wg.Width()
-		}
-		if wr, ok := curr.(wrapper); ok {
-			curr = wr.Unwrap()
-		} else {
-			break
-		}
+	if wg, ok := style.FindWriter[interface{ Width() int }](w); ok {
+		return wg.Width()
 	}
 	return 0
 }
@@ -169,7 +141,7 @@ func DrawStaticStatsLineLocked(w io.Writer, theme UITheme, spinnerFrame string, 
 		}
 	}
 	textToDraw = clampStaticStatsText(spinnerFrame, textToDraw, width)
-	render.DrawStaticStatsLine(agent.UnwrapWriter(w), theme, spinnerFrame, textToDraw, height, pasteLinesOffset)
+	chrome.DrawStaticStatsLine(agent.UnwrapWriter(w), theme, spinnerFrame, textToDraw, height, pasteLinesOffset)
 }
 
 // RedrawCurrentStatsLineLocked repaints whichever stats line is currently
@@ -207,7 +179,7 @@ func RedrawCurrentStatsLineLocked(w io.Writer, theme UITheme) {
 		}
 	}
 	textToDraw = clampStaticStatsText(spinnerFrame, textToDraw, width)
-	render.DrawStaticStatsLine(agent.UnwrapWriter(w), theme, spinnerFrame, textToDraw, height, pasteLinesOffset)
+	chrome.DrawStaticStatsLine(agent.UnwrapWriter(w), theme, spinnerFrame, textToDraw, height, pasteLinesOffset)
 }
 
 func DrawStaticPromptSeparator(w io.Writer, showThinking bool, reasoningEffort string, theme UITheme) {
@@ -250,7 +222,7 @@ func DrawStaticPromptSeparatorWithSpinnerLocked(w io.Writer, showThinking bool, 
 		autoApprove = ui.Config.AutoApprove
 		expandTooltips = ui.Config.HoverTooltips
 		if ui.Config.NativeScroll {
-			hovered = render.HoverNone
+			hovered = chrome.HoverNone
 		}
 	}
 	ui.StateMu.Unlock()
@@ -272,7 +244,7 @@ func DrawStaticPromptSeparatorWithSpinnerLocked(w io.Writer, showThinking bool, 
 	if !showReasoning {
 		reasoningEffort = "hidden"
 	}
-	hitboxes := render.DrawStaticPromptSeparatorWithHover(agent.UnwrapWriter(w), showThinking, reasoningEffort, showAutoBadge, autoApprove, slashMenuOpen, activeThemeName, hovered, expandTooltips, theme, width, height, pasteLinesOffset, branch)
+	hitboxes := chrome.DrawStaticPromptSeparatorWithHover(agent.UnwrapWriter(w), showThinking, reasoningEffort, showAutoBadge, autoApprove, slashMenuOpen, activeThemeName, hovered, expandTooltips, theme, width, height, pasteLinesOffset, branch)
 	ui.StateMu.Lock()
 	ui.PromptHitboxes = hitboxes
 	ui.StateMu.Unlock()

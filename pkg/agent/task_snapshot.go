@@ -3,9 +3,9 @@ package agent
 import (
 	"errors"
 	"os/exec"
-	"unicode/utf8"
 
 	"loop/pkg/domain/evidence"
+	"loop/pkg/domain/output"
 	domaintool "loop/pkg/domain/tool"
 )
 
@@ -37,14 +37,7 @@ func (a *Agent) GetTaskOutputSnapshot(id string, full bool) (*domaintool.Backgro
 }
 
 func taskOutputTail(data []byte, maxBytes int) ([]byte, int) {
-	start := 0
-	if maxBytes > 0 {
-		start = max(0, len(data)-maxBytes)
-	}
-	for start > 0 && start < len(data) && !utf8.RuneStart(data[start]) {
-		start++
-	}
-	return data[start:], start
+	return output.UTF8TailBytes(data, maxBytes)
 }
 
 func taskDiagnostic(err error) string {

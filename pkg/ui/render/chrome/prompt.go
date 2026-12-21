@@ -31,49 +31,6 @@ type PromptLayoutMetrics struct {
 	Height        int
 }
 
-type promptCursor struct {
-	row, column int
-}
-
-func promptClusterWidth(cluster string, graphemeWidth, column, columns int) int {
-	if cluster == "\t" {
-		return min(style.TabAdvance(column, style.DefaultTabWidth), columns)
-	}
-	first, _ := utf8.DecodeRuneInString(cluster)
-	if unicode.IsControl(first) {
-		return 0
-	}
-	return graphemeWidth
-}
-
-func (c *promptCursor) prepareCluster(cluster string, graphemeWidth, columns int) (cells int, wrapped bool) {
-	if cluster == "\n" {
-		return 0, false
-	}
-	cells = promptClusterWidth(cluster, graphemeWidth, c.column, columns)
-	wrapped = c.column > 0 && c.column+cells > columns
-	if wrapped {
-		c.row++
-		c.column = 0
-		if cluster == "\t" {
-			cells = min(style.TabAdvance(0, style.DefaultTabWidth), columns)
-		}
-	}
-	return cells, wrapped
-}
-
-func (c *promptCursor) advanceCluster(cluster string, cells int) {
-	if cluster == "\n" {
-		c.row++
-		c.column = 0
-		return
-	}
-	first, _ := utf8.DecodeRuneInString(cluster)
-	if cluster == "\t" || !unicode.IsControl(first) {
-		c.column += cells
-	}
-}
-
 func LayoutPrompt(text string, position, columns int) PromptLayout {
 	columns = max(1, columns)
 	totalRunes := utf8.RuneCountInString(text)
@@ -82,7 +39,7 @@ func LayoutPrompt(text string, position, columns int) PromptLayout {
 	var content strings.Builder
 	start := 0
 	runeIdx := 0
-	cursor := promptCursor{}
+	cursor := style.WrapCursor{}
 	finish := func(end int) {
 		layout.Rows = append(layout.Rows, PromptRow{Text: content.String(), Start: start, End: end})
 		content.Reset()
@@ -91,20 +48,20 @@ func LayoutPrompt(text string, position, columns int) PromptLayout {
 		cluster, gw, sz := style.NextGrapheme(text[i:])
 		i += sz
 		clusterRunes := utf8.RuneCountInString(cluster)
-		cells, wrapped := cursor.prepareCluster(cluster, gw, columns)
+		cells, wrapped := cursor.PrepareCluster(cluster, gw, columns)
 		if wrapped {
 			finish(runeIdx)
 			start = runeIdx
 		}
 		if runeIdx <= position && position < runeIdx+clusterRunes {
-			layout.CursorRow = cursor.row
-			layout.CursorColumn = cursor.column
+			layout.CursorRow = cursor.Row
+			layout.CursorColumn = cursor.Column
 		}
 		if cluster == "\n" {
 			finish(runeIdx)
 			runeIdx += clusterRunes
 			start = runeIdx
-			cursor.advanceCluster(cluster, cells)
+			cursor.AdvanceCluster(cluster, cells)
 			continue
 		}
 		first, _ := utf8.DecodeRuneInString(cluster)
@@ -115,12 +72,12 @@ func LayoutPrompt(text string, position, columns int) PromptLayout {
 		default:
 			content.WriteString(cluster)
 		}
-		cursor.advanceCluster(cluster, cells)
+		cursor.AdvanceCluster(cluster, cells)
 		runeIdx += clusterRunes
 	}
 	if position == totalRunes {
-		layout.CursorRow = cursor.row
-		layout.CursorColumn = cursor.column
+		layout.CursorRow = cursor.Row
+		layout.CursorColumn = cursor.Column
 	}
 	finish(totalRunes)
 	return layout
@@ -140,7 +97,7 @@ func MovePromptVertical(text string, position, columns, direction int) (int, boo
 	col, pos := 0, row.Start
 	for i := 0; i < len(rowText); {
 		cluster, gw, sz := style.NextGrapheme(rowText[i:])
-		cells := promptClusterWidth(cluster, gw, col, columns)
+		cells := style.WrapClusterWidth(cluster, gw, col, columns)
 		if col+cells > layout.CursorColumn {
 			break
 		}
@@ -176,7 +133,7 @@ func PromptRuneIndexAt(text string, currentPos int, metrics PromptLayoutMetrics,
 	col, pos := 0, row.Start
 	for i := 0; i < len(rowText); {
 		cluster, gw, sz := style.NextGrapheme(rowText[i:])
-		cells := promptClusterWidth(cluster, gw, col, columns)
+		cells := style.WrapClusterWidth(cluster, gw, col, columns)
 		if targetCol < col+cells {
 			if cells > 1 && targetCol >= col+(cells+1)/2 {
 				pos += utf8.RuneCountInString(cluster)

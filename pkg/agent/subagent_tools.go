@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"loop/pkg/agent/tool"
+	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/config"
 	domaintool "loop/pkg/domain/tool"
 	transporthttp "loop/pkg/transport/http"
@@ -35,12 +36,12 @@ func (t *subagentTool) Definition() tool.Tool {
 		map[string]tool.SchemaProp{
 			"name":             tool.StringProp("Saved subagent profile name or ad-hoc role name (e.g. 'researcher', 'reviewer', 'backend')."),
 			"task":             tool.StringProp("Clear, bounded objective and expected deliverable for the subagent."),
-			"task_kind":        {Type: "string", Description: "Task capability preset: research (read-only), code (edit/write/bash), review (read-only), verify (read/bash), custom.", Enum: config.SubagentTaskKinds()},
+			"task_kind":        {Type: "string", Description: "Task capability preset (defaults to code): research (read-only), code (edit/write/bash), review (read-only), verify (read/bash), custom.", Enum: config.SubagentTaskKinds()},
 			"execution_mode":   {Type: "string", Description: "Optional mode override: inherit, sequential, or parallel.", Enum: config.ProfileExecutionModes()},
 			"skills":           {Type: "array", Description: "Optional registered skill names to preload into this subagent.", Items: &tool.SchemaProp{Type: "string"}},
 			"tools":            {Type: "array", Description: "Optional explicit tool allowlist for custom task kinds.", Items: &tool.SchemaProp{Type: "string"}},
-			"max_tokens":       tool.NumberProp("Optional hard token budget cap for this subagent run."),
-			"max_steps":        tool.NumberProp("Optional maximum reasoning steps for this subagent run."),
+			"max_tokens":       tool.NumberProp("Optional total cumulative token budget across ALL steps (system prompt + tool schemas + input + output + safety headroom), NOT max completion tokens per reply. Omit to inherit the configured default; small values like 200 fail immediately."),
+			"max_steps":        tool.NumberProp("Optional maximum LLM turns for this subagent run. Calling any tool requires at least 2 steps to return a final answer. Omit to inherit the configured default."),
 			"timeout":          tool.NumberProp("Optional timeout in seconds."),
 			"model":            tool.StringProp("Optional model override."),
 			"provider":         tool.StringProp("Optional saved /provider name to route this subagent to a specific endpoint."),
@@ -313,7 +314,7 @@ func FormatSubagentTranscriptIn(rec SubagentRunRecord, currency string) string {
 		case "tool":
 			content := strings.TrimSpace(m.Content)
 			if len(content) > 600 {
-				content = content[:600] + "…"
+				content = filetool.UTF8SafePrefix(content, 600) + "…"
 			}
 			fmt.Fprintf(&b, "[tool_result:%s] %s\n", m.Name, content)
 		}

@@ -38,6 +38,24 @@ func taskIDString(v any) (string, error) {
 	return "", fmt.Errorf("task_id must be a string or a nonnegative integer")
 }
 
+func resolveSingleTaskID(values ...any) (string, error) {
+	var id string
+	for _, value := range values {
+		candidate, err := taskIDString(value)
+		if err != nil {
+			return "", err
+		}
+		if candidate == "" {
+			continue
+		}
+		if id != "" && candidate != id {
+			return "", fmt.Errorf("conflicting task IDs")
+		}
+		id = candidate
+	}
+	return id, nil
+}
+
 type taskStatusRequest struct {
 	ids          []string
 	explicitList bool
@@ -89,19 +107,9 @@ func parseTaskStatusRequest(arguments string) (taskStatusRequest, error) {
 	}
 	req.waitSeconds = waitSecs
 
-	var singleID string
-	for _, value := range []any{raw, args.TaskID, args.TaskIDAlt, args.ID, args.Task} {
-		candidate, err := taskIDString(value)
-		if err != nil {
-			return req, err
-		}
-		if candidate == "" {
-			continue
-		}
-		if singleID != "" && candidate != singleID {
-			return req, fmt.Errorf("conflicting task IDs")
-		}
-		singleID = candidate
+	singleID, err := resolveSingleTaskID(raw, args.TaskID, args.TaskIDAlt, args.ID, args.Task)
+	if err != nil {
+		return req, err
 	}
 
 	seen := make(map[string]bool)
@@ -316,19 +324,9 @@ func NewTaskKillTool() ToolExecutor {
 		),
 		Fallback: func(a *taskKillArgs, s string) { a.TaskID = s },
 		Run: func(ctx AgentContext, args taskKillArgs) (string, error) {
-			var id string
-			for _, value := range []any{args.TaskID, args.TaskIDAlt, args.ID, args.Task} {
-				candidate, err := taskIDString(value)
-				if err != nil {
-					return "", err
-				}
-				if candidate == "" {
-					continue
-				}
-				if id != "" && candidate != id {
-					return "", fmt.Errorf("conflicting task IDs")
-				}
-				id = candidate
+			id, err := resolveSingleTaskID(args.TaskID, args.TaskIDAlt, args.ID, args.Task)
+			if err != nil {
+				return "", err
 			}
 			if id == "" {
 				return "", errors.New("missing required argument 'task_id'. Provide the ID of the background task to kill (e.g. 'task-1').")

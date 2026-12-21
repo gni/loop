@@ -2,13 +2,14 @@ package run
 
 import (
 	"context"
+	"slices"
 	"strings"
 )
 
 type delegationInstructionsKey struct{}
 
 func WithDelegationInstructions(ctx context.Context, instructions []string) context.Context {
-	return context.WithValue(ctx, delegationInstructionsKey{}, append([]string(nil), instructions...))
+	return context.WithValue(ctx, delegationInstructionsKey{}, slices.Clone(instructions))
 }
 
 // DelegationInstructions retains prior explicit user turns as constraints and
@@ -16,7 +17,7 @@ func WithDelegationInstructions(ctx context.Context, instructions []string) cont
 // Keep the last occurrence so repeated instructions retain their latest priority.
 func DelegationInstructions(ctx context.Context) []string {
 	prior, _ := ctx.Value(delegationInstructionsKey{}).([]string)
-	all := append(append([]string(nil), prior...), Instructions(ctx)...)
+	all := slices.Concat(prior, Instructions(ctx))
 	return latestInstructions(all)
 }
 

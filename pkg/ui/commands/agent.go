@@ -7,7 +7,6 @@ import (
 	"maps"
 	"os"
 	"slices"
-	"sort"
 	"strings"
 
 	"loop/pkg/agent"
@@ -53,16 +52,11 @@ func handleAgentCommand(
 				skillNames = append(skillNames, s.Name)
 			}
 		}
-		sort.Strings(skillNames)
+		slices.Sort(skillNames)
 		return skillNames
 	}
 	runModalNoRestore := func(fn func(input io.Reader, output io.Writer) error) error {
-		input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
-		defer cleanup()
-		ui.ShutdownStatusBar(os.Stderr)
-		err := fn(input, output)
-		ui.InitStatusBar(os.Stderr)
-		return err
+		return runCommandModal(kiReader, fn)
 	}
 	runModal := func(fn func(input io.Reader, output io.Writer) error) error {
 		err := runModalNoRestore(fn)
@@ -102,6 +96,7 @@ func handleAgentCommand(
 	sub := strings.ToLower(strings.TrimSpace(parts[1]))
 	switch sub {
 	case "mode":
+		var mode string
 		if len(parts) < 3 {
 			curMode := a.SubagentsConfig().ExecutionMode
 			initial := 0
@@ -128,26 +123,14 @@ func handleAgentCommand(
 			if chosen < 0 || chosen >= len(modes) {
 				return
 			}
-			mode := modes[chosen]
-			next, err := a.Configuration()
+			mode = modes[chosen]
+		} else {
+			var err error
+			mode, err = config.NormalizeSubagentExecutionMode(parts[2], false)
 			if err != nil {
 				fmt.Fprintln(w, err)
 				return
 			}
-			next.Subagents.ExecutionMode = mode
-			if applyAndSave(next) {
-				desc := "Ansible turn-by-turn (one by one)"
-				if mode == "parallel" {
-					desc = fmt.Sprintf("parallel (up to %d concurrent)", max(1, next.Subagents.MaxParallel))
-				}
-				fmt.Fprintf(w, "subagent execution mode set to %s (%s).\n", mode, desc)
-			}
-			return
-		}
-		mode, err := config.NormalizeSubagentExecutionMode(parts[2], false)
-		if err != nil {
-			fmt.Fprintln(w, err)
-			return
 		}
 		next, err := a.Configuration()
 		if err != nil {
@@ -173,8 +156,12 @@ func handleAgentCommand(
 		if !cfg.Enabled || cfg.MaxDepth <= 0 {
 			state = "disabled"
 		}
-		fmt.Fprintf(w, "%s %s · mode=%s · max_parallel=%d · parallel_inference=%t · depth=%d · default_tokens=%d · default_steps=%d\n",
-			header.Render("◈ subagents:"), state, cfg.ExecutionMode, cfg.MaxParallel, cfg.ParallelInference, cfg.MaxDepth, cfg.DefaultMaxTokens, cfg.DefaultMaxSteps)
+		active := cfg.ActiveProfile
+		if active == "" {
+			active = "default"
+		}
+		fmt.Fprintf(w, "%s %s · active=%s · mode=%s · max_parallel=%d · parallel_inference=%t · depth=%d · default_tokens=%d · default_steps=%d\n",
+			header.Render("◈ agents:"), state, active, cfg.ExecutionMode, cfg.MaxParallel, cfg.ParallelInference, cfg.MaxDepth, cfg.DefaultMaxTokens, cfg.DefaultMaxSteps)
 
 		if len(cfg.Profiles) == 0 {
 			fmt.Fprintln(w, muted.Render("  no saved profiles yet. run /agent to configure profiles or /agent add <name> <kind> <prompt>."))
@@ -200,17 +187,22 @@ func handleAgentCommand(
 					tags = append(tags, "skills:"+strings.Join(p.Skills, ","))
 				}
 				if p.Provider != "" {
-					tags = append(tags, "provider:"+p.Provider)
+					tags = append(tags, "provider:"+style.SanitizeSingleLine(p.Provider))
 				}
 				if p.Endpoint != "" {
-					tags = append(tags, "endpoint:"+transporthttp.RedactURL(p.Endpoint))
+					tags = append(tags, "endpoint:"+style.SanitizeSingleLine(transporthttp.RedactURL(p.Endpoint)))
 				}
 				if p.Model != "" {
-					tags = append(tags, "model:"+p.Model)
+					tags = append(tags, "model:"+style.SanitizeSingleLine(p.Model))
 				}
-				fmt.Fprintf(w, "  - %s [%s]\n", sec.Render(fmt.Sprintf("%-16s", name)), strings.Join(tags, " · "))
+				mark := " "
+				if cfg.ActiveProfile == name {
+					mark = header.Render("➔")
+					tags = append([]string{"ACTIVE"}, tags...)
+				}
+				fmt.Fprintf(w, "  %s - %s [%s]\n", mark, sec.Render(fmt.Sprintf("%-16s", style.SanitizeSingleLine(name))), strings.Join(tags, " · "))
 				if p.Description != "" {
-					fmt.Fprintf(w, "    %s\n", muted.Render(p.Description))
+					fmt.Fprintf(w, "    %s\n", muted.Render(style.SanitizeSingleLine(p.Description)))
 				}
 			}
 		}
@@ -219,7 +211,11 @@ func handleAgentCommand(
 			fmt.Fprintln(w, header.Render("\nrecent runs:"))
 			for _, r := range runs {
 				fmt.Fprintf(w, "  - %s %-14s %-8s %s · %d steps · ~%d tok · %s\n",
-					sec.Render(fmt.Sprintf("%-8s", r.ID)), r.Name, r.TaskKind, r.Status, r.Step, r.TokensUsed, style.FormatElapsedDuration(r.Duration, false))
+					sec.Render(fmt.Sprintf("%-8s", style.SanitizeSingleLine(r.ID))),
+					style.SanitizeSingleLine(r.Name),
+					style.SanitizeSingleLine(r.TaskKind),
+					style.SanitizeSingleLine(r.Status),
+					r.Step, r.TokensUsed, style.FormatElapsedDuration(r.Duration, false))
 			}
 		}
 
@@ -316,39 +312,21 @@ func handleAgentCommand(
 			return
 		}
 		lowerTarget := strings.ToLower(target)
+		var msg string
 		switch {
 		case lowerTarget == "clear" || lowerTarget == "inherit" || lowerTarget == "none" || lowerTarget == "default":
-			prof.Provider = ""
-			prof.Endpoint = ""
-			prof.APIKey = ""
-			if len(parts) >= 5 {
-				prof.Model = strings.TrimSpace(parts[4])
-			}
-			next.Subagents.Profiles[profName] = prof
-			if applyAndSave(next) {
-				fmt.Fprintf(w, "subagent '%s' reset to inherit the active endpoint.\n", profName)
-			}
+			prof.Provider, prof.Endpoint, prof.APIKey = "", "", ""
+			msg = fmt.Sprintf("subagent '%s' reset to inherit the active endpoint.", profName)
 		case strings.HasPrefix(lowerTarget, "http://") || strings.HasPrefix(lowerTarget, "https://"):
 			if err := config.ValidateSubagentEndpoint(target); err != nil {
 				fmt.Fprintln(w, err)
 				return
 			}
-			prof.Provider = ""
-			prof.Endpoint = target
-			if len(parts) >= 5 {
-				prof.Model = strings.TrimSpace(parts[4])
-			}
+			prof.Provider, prof.Endpoint = "", target
 			if len(parts) >= 6 {
 				prof.APIKey = strings.TrimSpace(parts[5])
 			}
-			next.Subagents.Profiles[profName] = prof
-			if applyAndSave(next) {
-				fmt.Fprintf(w, "subagent '%s' connected to endpoint %s", profName, transporthttp.RedactURL(prof.Endpoint))
-				if prof.Model != "" {
-					fmt.Fprintf(w, " (model=%s)", prof.Model)
-				}
-				fmt.Fprintln(w, ".")
-			}
+			msg = fmt.Sprintf("subagent '%s' connected to endpoint %s", profName, transporthttp.RedactURL(prof.Endpoint))
 		default:
 			if _, ok := next.Providers[target]; !ok {
 				known := slices.Sorted(maps.Keys(next.Providers))
@@ -359,19 +337,81 @@ func handleAgentCommand(
 				}
 				return
 			}
-			prof.Provider = target
-			prof.Endpoint = ""
-			prof.APIKey = ""
-			if len(parts) >= 5 {
-				prof.Model = strings.TrimSpace(parts[4])
-			}
-			next.Subagents.Profiles[profName] = prof
-			if applyAndSave(next) {
-				fmt.Fprintf(w, "subagent '%s' connected to provider '%s'", profName, prof.Provider)
+			prof.Provider, prof.Endpoint, prof.APIKey = target, "", ""
+			msg = fmt.Sprintf("subagent '%s' connected to provider '%s'", profName, prof.Provider)
+		}
+		if len(parts) >= 5 {
+			prof.Model = strings.TrimSpace(parts[4])
+		}
+		next.Subagents.Profiles[profName] = prof
+		if applyAndSave(next) {
+			if !strings.HasSuffix(msg, ".") {
 				if prof.Model != "" {
-					fmt.Fprintf(w, " (model=%s)", prof.Model)
+					msg += fmt.Sprintf(" (model=%s)", prof.Model)
 				}
-				fmt.Fprintln(w, ".")
+				msg += "."
+			}
+			fmt.Fprintln(w, msg)
+		}
+
+	case "switch", "use", "activate":
+		next, err := a.Configuration()
+		if err != nil {
+			fmt.Fprintln(w, err)
+			return
+		}
+		var target string
+		if len(parts) >= 3 {
+			target = parts[2]
+		} else {
+			if len(next.Subagents.Profiles) == 0 {
+				fmt.Fprintln(w, "no saved agent profiles yet. run /agent add or /agent to create one.")
+				return
+			}
+			names := append([]string{"default"}, slices.Sorted(maps.Keys(next.Subagents.Profiles))...)
+			labels := make([]string, len(names))
+			initial := 0
+			for i, name := range names {
+				if name == "default" {
+					labels[i] = "default          [baseline main agent]"
+					if next.Subagents.ActiveProfile == "" {
+						initial = i
+					}
+					continue
+				}
+				p := next.Subagents.Profiles[name]
+				labels[i] = fmt.Sprintf("%-16s [%s · %s]", name, p.TaskKind, p.ExecutionMode)
+				if next.Subagents.ActiveProfile == name {
+					initial = i
+				}
+			}
+			chosen := -1
+			selErr := runModal(func(input io.Reader, output io.Writer) error {
+				var e error
+				chosen, e = interactive.RunInteractiveSelectOption("Switch active agent profile", labels, initial, *theme, input, output)
+				return e
+			})
+			if selErr != nil {
+				if !errors.Is(selErr, interactive.ErrSelectionCancelled) {
+					fmt.Fprintf(w, "switch agent menu failed: %v\n", selErr)
+				}
+				return
+			}
+			if chosen < 0 || chosen >= len(names) {
+				return
+			}
+			target = names[chosen]
+		}
+		if err := next.ApplyAgentProfile(target); err != nil {
+			fmt.Fprintf(w, "error: %v\n", err)
+			return
+		}
+		if applyAndSave(next) {
+			active := next.Subagents.ActiveProfile
+			if active == "" {
+				fmt.Fprintln(w, "switched active agent to default.")
+			} else {
+				fmt.Fprintf(w, "switched active agent to '%s' (model=%s, provider=%s).\n", active, next.Model, next.ActiveProvider)
 			}
 		}
 
@@ -417,6 +457,9 @@ func handleAgentCommand(
 			return
 		}
 		delete(next.Subagents.Profiles, target)
+		if next.Subagents.ActiveProfile == target {
+			next.Subagents.ActiveProfile = ""
+		}
 		if applyAndSave(next) {
 			fmt.Fprintf(w, "removed subagent profile '%s'.\n", target)
 		}
@@ -429,7 +472,11 @@ func handleAgentCommand(
 		}
 		for _, r := range runs {
 			fmt.Fprintf(w, "  %-8s %-14s %-8s %-9s %d steps  ~%d/%d tok  %s\n",
-				r.ID, r.Name, r.TaskKind, r.Status, r.Step, r.TokensUsed, r.MaxTokens, style.FormatElapsedDuration(r.Duration, false))
+				style.SanitizeSingleLine(r.ID),
+				style.SanitizeSingleLine(r.Name),
+				style.SanitizeSingleLine(r.TaskKind),
+				style.SanitizeSingleLine(r.Status),
+				r.Step, r.TokensUsed, r.MaxTokens, style.FormatElapsedDuration(r.Duration, false))
 		}
 
 	case "inspect", "show":
@@ -444,7 +491,12 @@ func handleAgentCommand(
 			}
 			labels := make([]string, len(runs))
 			for i, r := range runs {
-				labels[i] = fmt.Sprintf("%-8s %-14s %-8s %s · %d steps · ~%d tok", r.ID, r.Name, r.TaskKind, r.Status, r.Step, r.TokensUsed)
+				labels[i] = fmt.Sprintf("%-8s %-14s %-8s %s · %d steps · ~%d tok",
+					style.SanitizeSingleLine(r.ID),
+					style.SanitizeSingleLine(r.Name),
+					style.SanitizeSingleLine(r.TaskKind),
+					style.SanitizeSingleLine(r.Status),
+					r.Step, r.TokensUsed)
 			}
 			chosen := -1
 			selErr := runModal(func(input io.Reader, output io.Writer) error {
@@ -471,7 +523,7 @@ func handleAgentCommand(
 		fmt.Fprintln(w, agent.FormatSubagentTranscriptIn(rec, a.LiveSettings().Currency))
 
 	default:
-		fmt.Fprintln(w, "usage: /agent [list | mode <sequential|parallel> | add <name> <kind> <prompt> | endpoint <profile> <url|provider|clear> [model] [api_key] | remove <name> | runs | inspect <id>]")
+		fmt.Fprintln(w, "usage: /agent [list | switch [name|default] | mode <sequential|parallel> | add <name> <kind> <prompt> | endpoint <profile> <url|provider|clear> [model] [api_key] | remove <name> | runs | inspect <id>]")
 	}
 }
 
@@ -515,7 +567,7 @@ func handlePluginsCommand(a *agent.Agent, theme *style.UITheme, w io.Writer) {
 			pluginNames = append(pluginNames, name)
 		}
 	}
-	sort.Strings(pluginNames)
+	slices.Sort(pluginNames)
 	if len(pluginNames) == 0 {
 		fmt.Fprintln(w, "no custom plugins registered.")
 		return
@@ -523,8 +575,8 @@ func handlePluginsCommand(a *agent.Agent, theme *style.UITheme, w io.Writer) {
 	fmt.Fprintln(w, style.NewStyle().Foreground(theme.Primary).Bold(true).Render("⊞ custom plugin tools:"))
 	for _, name := range pluginNames {
 		fmt.Fprintf(w, "  - %-25s : %s\n",
-			style.NewStyle().Foreground(theme.Secondary).Bold(true).Render(name),
-			executors[name].Definition().Function.Description,
+			style.NewStyle().Foreground(theme.Secondary).Bold(true).Render(style.SanitizeSingleLine(name)),
+			style.SanitizeSingleLine(executors[name].Definition().Function.Description),
 		)
 	}
 }
@@ -539,9 +591,9 @@ func handleExtensionsCommand(a *agent.Agent, theme *style.UITheme, w io.Writer) 
 	fmt.Fprintln(w, style.NewStyle().Foreground(theme.Primary).Bold(true).Render("⌁ custom slash command extensions:"))
 	for _, ext := range exts {
 		fmt.Fprintf(w, "  - %-20s : %s (%s)\n",
-			style.NewStyle().Foreground(theme.Secondary).Bold(true).Render(ext.Name),
-			ext.Path,
-			ext.Location,
+			style.NewStyle().Foreground(theme.Secondary).Bold(true).Render(style.SanitizeSingleLine(ext.Name)),
+			style.SanitizeSingleLine(ext.Path),
+			style.SanitizeSingleLine(ext.Location),
 		)
 	}
 }

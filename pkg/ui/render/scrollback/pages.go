@@ -263,16 +263,17 @@ func (b *Scrollback) compactArchive() error {
 	}
 	var entries []compactedEntry
 	var chunkBuf bytes.Buffer
+	var chunkStart int64
 	flushChunk := func() error {
 		if chunkBuf.Len() == 0 {
 			return nil
 		}
 		data := chunkBuf.Bytes()
-		offset := newArch.end - int64(len(data))
-		n, writeErr := newArch.file.WriteAt(data, offset)
+		n, writeErr := newArch.file.WriteAt(data, chunkStart)
 		if writeErr == nil && n != len(data) {
 			writeErr = io.ErrShortWrite
 		}
+		chunkStart += int64(len(data))
 		chunkBuf.Reset()
 		return writeErr
 	}

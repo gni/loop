@@ -5,10 +5,10 @@ import (
 	"slices"
 
 	"loop/pkg/agent"
-	"loop/pkg/agent/tool"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 	domainsession "loop/pkg/domain/session"
+	domaintool "loop/pkg/domain/tool"
 )
 
 func (s *Session) adoptInteractive(messages []db.Message, tools []string, id string) error {
@@ -43,7 +43,7 @@ func (s *Session) adoptInteractiveContext(ctx context.Context, messages []db.Mes
 		if err != nil {
 			return err
 		}
-		var todos []tool.TodoItem
+		var todos []domaintool.TodoItem
 		if s.Store != nil {
 			var entries []domainsession.Record
 			if s.Store.HasMessages(id) {

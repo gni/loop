@@ -7,13 +7,13 @@ import (
 	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"sort"
 	"strings"
 
 	"loop/pkg/agent/tool"
 	"loop/pkg/config"
 	"loop/pkg/domain/message"
 	"loop/pkg/resources"
+	"slices"
 )
 
 type mcpResourceTool struct {
@@ -69,7 +69,7 @@ func (t *mcpResourceTool) ExecuteResult(ctx tool.AgentContext, arguments string)
 			}
 		}
 		t.agent.LLMProviderMu.RUnlock()
-		sort.Strings(names)
+		slices.Sort(names)
 	}
 	if t.method == "resources/read" && (len(names) != 1 || args.URI == "") {
 		return tool.ToolResult{}, fmt.Errorf("read_mcp_resource requires server and uri")

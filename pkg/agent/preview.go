@@ -4,8 +4,8 @@ import (
 	"os"
 	"strings"
 
-	"loop/pkg/agent/tool"
 	filetool "loop/pkg/agent/tool/file"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/storage"
 )
 
@@ -22,7 +22,7 @@ func PreviewToolDiff(a *Agent, toolName, arguments string) string {
 	if len(arguments) > maxBytes*8 {
 		return ""
 	}
-	norm := tool.NormalizeName(toolName)
+	norm := domaintool.NormalizeName(toolName)
 	if norm != "write" && norm != "edit" {
 		return ""
 	}

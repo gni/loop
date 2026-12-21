@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"loop/pkg/domain/message"
 	transport "loop/pkg/transport/http"
 )
 
@@ -37,79 +38,114 @@ type responsesEvent struct {
 	} `json:"error"`
 }
 
-func (responsesProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequestInput) (string, map[string]any, error) {
-	var turns []map[string]any
+type responsesContentPart struct {
+	Type     string `json:"type"`
+	Text     string `json:"text,omitempty"`
+	ImageURL string `json:"image_url,omitempty"`
+}
+
+type responsesInputItem struct {
+	Role      string                 `json:"role,omitempty"`
+	Content   []responsesContentPart `json:"content,omitempty"`
+	Type      string                 `json:"type,omitempty"`
+	CallID    string                 `json:"call_id,omitempty"`
+	Name      string                 `json:"name,omitempty"`
+	Arguments string                 `json:"arguments,omitempty"`
+	Output    any                    `json:"output,omitempty"`
+}
+
+type responsesTool struct {
+	Type        string `json:"type"`
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	Parameters  any    `json:"parameters"`
+	Strict      bool   `json:"strict"`
+}
+
+type responsesReasoning struct {
+	Effort string `json:"effort"`
+}
+
+type responsesRequest struct {
+	Model           string               `json:"model"`
+	Stream          bool                 `json:"stream"`
+	Input           []responsesInputItem `json:"input"`
+	Instructions    string               `json:"instructions"`
+	MaxOutputTokens int                  `json:"max_output_tokens"`
+	Store           bool                 `json:"store"`
+	Tools           []responsesTool      `json:"tools,omitempty"`
+	Reasoning       *responsesReasoning  `json:"reasoning,omitempty"`
+}
+
+func (responsesProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequestInput) (string, any, error) {
+	var turns []responsesInputItem
 	for _, msg := range in.history {
 		if msg.Role == "tool" {
 			var output any = msg.Content
 			if images := responsesBlockParts(msg.ContentBlocks, "input_text"); len(images) > 0 {
-				parts := make([]map[string]any, 0, len(images)+1)
+				parts := make([]responsesContentPart, 0, len(images)+1)
 				if msg.Content != "" {
-					parts = append(parts, map[string]any{"type": "input_text", "text": msg.Content})
+					parts = append(parts, responsesContentPart{Type: "input_text", Text: msg.Content})
 				}
 				output = append(parts, images...)
 			}
-			turns = append(turns, map[string]any{"type": "function_call_output", "call_id": msg.ToolCallID, "output": output})
+			turns = append(turns, responsesInputItem{Type: "function_call_output", CallID: msg.ToolCallID, Output: output})
 			continue
 		}
-		parts := make([]map[string]any, 0)
+		parts := make([]responsesContentPart, 0)
 		kind := "input_text"
 		if msg.Role == "assistant" {
 			kind = "output_text"
 		}
 		if msg.Content != "" {
-			parts = append(parts, map[string]any{"type": kind, "text": msg.Content})
+			parts = append(parts, responsesContentPart{Type: kind, Text: msg.Content})
 		}
 		parts = append(parts, responsesBlockParts(msg.ContentBlocks, kind)...)
 		if len(parts) > 0 {
-			turns = append(turns, map[string]any{"role": msg.Role, "content": parts})
+			turns = append(turns, responsesInputItem{Role: msg.Role, Content: parts})
 		}
 		for _, call := range msg.ToolCalls {
-			turns = append(turns, map[string]any{"type": "function_call", "call_id": call.ID, "name": call.Function.Name, "arguments": call.Function.Arguments})
+			turns = append(turns, responsesInputItem{Type: "function_call", CallID: call.ID, Name: call.Function.Name, Arguments: call.Function.Arguments})
 		}
 	}
-	if len(turns) > 0 && turns[0]["role"] != "user" {
-		turns = append([]map[string]any{{
-			"role":    "user",
-			"content": []map[string]any{{"type": "input_text", "text": "[earlier conversation context omitted]"}},
+	if len(turns) > 0 && turns[0].Role != "user" {
+		turns = append([]responsesInputItem{{
+			Role:    "user",
+			Content: []responsesContentPart{{Type: "input_text", Text: message.OmittedContextPlaceholder}},
 		}}, turns...)
 	}
 
-	definitions := make([]map[string]any, 0, len(in.tools))
+	definitions := make([]responsesTool, 0, len(in.tools))
 	for _, definition := range in.tools {
 		fn := definition.Function
-		definitions = append(definitions, map[string]any{
-			"type":        "function",
-			"name":        fn.Name,
-			"description": fn.Description,
-			"parameters":  fn.Parameters,
-			"strict":      false,
+		definitions = append(definitions, responsesTool{
+			Type:        "function",
+			Name:        fn.Name,
+			Description: fn.Description,
+			Parameters:  fn.Parameters,
+			Strict:      false,
 		})
 	}
 
-	payload := map[string]any{
-		"model":             in.modelName,
-		"stream":            true,
-		"input":             turns,
-		"instructions":      strings.Join(in.system, "\n\n"),
-		"max_output_tokens": in.maxTokens,
-		"store":             false,
+	payload := responsesRequest{
+		Model:           in.modelName,
+		Stream:          true,
+		Input:           turns,
+		Instructions:    strings.Join(in.system, "\n\n"),
+		MaxOutputTokens: in.maxTokens,
+		Store:           false,
 	}
 	if len(definitions) > 0 {
-		payload["tools"] = definitions
+		payload.Tools = definitions
 	}
 	if effort := normalizedReasoningEffort(p.Config); effort != "" && effort != "off" && effort != "none" {
 		if effort == "max" {
 			effort = "high"
 		}
-		payload["reasoning"] = map[string]string{"effort": effort}
-	} else {
-		modelID := strings.ToLower(strings.TrimSpace(in.modelName))
-		if in.hasReasoningCap || strings.HasPrefix(modelID, "gpt-5") || strings.HasPrefix(modelID, "gpt-6") || strings.HasPrefix(modelID, "o1") || strings.HasPrefix(modelID, "o3") || strings.HasPrefix(modelID, "o4") {
-			// A missing reasoning field allows the backend to use its default.
-			// Models that cannot disable reasoning must reject this setting.
-			payload["reasoning"] = map[string]string{"effort": "none"}
-		}
+		payload.Reasoning = &responsesReasoning{Effort: effort}
+	} else if in.hasReasoningCap && in.canDisableReasoning {
+		// A missing reasoning field allows the backend to use its default.
+		payload.Reasoning = &responsesReasoning{Effort: "none"}
 	}
 
 	base := in.base

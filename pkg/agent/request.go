@@ -26,7 +26,7 @@ func appendRequestMessages(dst, inputMsgs []db.Message, preserveReasoning bool) 
 	}
 
 	for _, msg := range inputMsgs {
-		if strings.HasPrefix(msg.Content, "[user manually executed slash command:") {
+		if msg.IsManualSlashCommand() {
 			continue
 		}
 		switch msg.Role {
@@ -51,7 +51,7 @@ func appendRequestMessages(dst, inputMsgs []db.Message, preserveReasoning bool) 
 		}
 		if msg.Role == "tool" {
 			if msg.Name != "" {
-				msg.Name = tool.NormalizeName(msg.Name)
+				msg.Name = domaintool.NormalizeName(msg.Name)
 			}
 			msg.Content = sanitizeHistoricalToolError(msg.Content, msg.IsError)
 		}
@@ -61,7 +61,7 @@ func appendRequestMessages(dst, inputMsgs []db.Message, preserveReasoning bool) 
 				normalisedTCs := make([]db.ToolCall, len(msg.ToolCalls))
 				copy(normalisedTCs, msg.ToolCalls)
 				for i, tc := range normalisedTCs {
-					normalisedTCs[i].Function.Name = tool.NormalizeName(tc.Function.Name)
+					normalisedTCs[i].Function.Name = domaintool.NormalizeName(tc.Function.Name)
 					var dummy map[string]any
 					if json.Unmarshal([]byte(tc.Function.Arguments), &dummy) != nil {
 						repaired := domaintool.RepairJSON(tc.Function.Arguments)
@@ -210,10 +210,12 @@ func (p *OpenAICompatibleProvider) chatCompletionRequest(messages []db.Message, 
 	}
 
 	reqBody := ChatCompletionRequest{
-		Model:    model,
+		chatCompletionOptions: chatCompletionOptions{
+			Model:  model,
+			Tools:  tools,
+			Stream: true,
+		},
 		Messages: mergeAdjacentUserMessages(messages),
-		Tools:    tools,
-		Stream:   true,
 	}
 
 	if caps.Temperature {
@@ -372,7 +374,7 @@ func buildWireChatMessages(messages []db.Message, preserveReasoning bool) []wire
 			continue
 		}
 		if msg.Role != "user" {
-			placeholder := wireChatMessage{Role: "user", Content: "[earlier conversation context omitted]"}
+			placeholder := wireChatMessage{Role: "user", Content: message.OmittedContextPlaceholder}
 			wireMessages = append(wireMessages, wireChatMessage{})
 			copy(wireMessages[i+1:], wireMessages[i:])
 			wireMessages[i] = placeholder
@@ -383,30 +385,14 @@ func buildWireChatMessages(messages []db.Message, preserveReasoning bool) []wire
 }
 
 func marshalChatCompletionRequestWithOptions(reqBody ChatCompletionRequest, preserveReasoning bool) ([]byte, error) {
-	wireMessages := buildWireChatMessages(reqBody.Messages, preserveReasoning)
 	wireReq := chatCompletionWireRequest{
-		Model:                reqBody.Model,
-		Messages:             wireMessages,
-		Tools:                reqBody.Tools,
-		ParallelToolCalls:    reqBody.ParallelToolCalls,
-		Temperature:          reqBody.Temperature,
-		FrequencyPenalty:     reqBody.FrequencyPenalty,
-		PresencePenalty:      reqBody.PresencePenalty,
-		Stream:               reqBody.Stream,
-		StreamOptions:        reqBody.StreamOptions,
-		ReasoningEffort:      reqBody.ReasoningEffort,
-		ReasoningFormat:      reqBody.ReasoningFormat,
-		ThinkingBudgetTokens: reqBody.ThinkingBudgetTokens,
-		ReasoningControl:     reqBody.ReasoningControl,
-		ChatTemplateKwargs:   reqBody.ChatTemplateKwargs,
-		MaxCompletionTokens:  reqBody.MaxCompletionTokens,
-		MaxTokens:            reqBody.MaxTokens,
+		chatCompletionOptions: reqBody.chatCompletionOptions,
+		Messages:              buildWireChatMessages(reqBody.Messages, preserveReasoning),
 	}
 	jsonData, err := json.Marshal(wireReq)
 	if err != nil {
 		return nil, fmt.Errorf("failed to marshal request body: %w", err)
 	}
-
 	return jsonData, nil
 }
 

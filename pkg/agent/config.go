@@ -6,9 +6,11 @@ import (
 	"net/http"
 	"reflect"
 
+	"loop/pkg/agent/skills"
 	"loop/pkg/agent/tool"
 	"loop/pkg/config"
 	"loop/pkg/domain/limits"
+	transporthttp "loop/pkg/transport/http"
 )
 
 // ConfigApplyError reports a configuration that was committed before a
@@ -50,8 +52,11 @@ func (a *Agent) applyConfig(input *config.Config, reloadResources bool) error {
 	}
 	next.NormalizeSafety()
 	next.Limits = limits.Resolve(next.Limits)
+	a.LLMProviderMu.RLock()
 	previous := a.Config
-	client, err := a.httpClientForConfig(next)
+	prevClient := a.HTTPClient
+	a.LLMProviderMu.RUnlock()
+	client, err := httpClientForConfig(previous, prevClient, next)
 	if err != nil {
 		return err
 	}
@@ -65,10 +70,10 @@ func (a *Agent) applyConfig(input *config.Config, reloadResources bool) error {
 		}
 	}
 	skillsChanged := reloadResources || previous == nil || previous.SkillsDir != next.SkillsDir || previous.ProjectResources != next.ProjectResources || !reflect.DeepEqual(previous.SkillDirectories, next.SkillDirectories)
-	var skills []Skill
+	var loadedSkills []tool.Skill
 	var skillWarnings []string
 	if skillsChanged {
-		skills, skillWarnings, err = LoadSkillsFromDirsCaptured(a.skillDirsForConfig(next)...)
+		loadedSkills, skillWarnings, err = skills.LoadFromDirsCaptured(a.skillDirsForConfig(next)...)
 		if err != nil {
 			return fmt.Errorf("load skills: %w", err)
 		}
@@ -108,7 +113,7 @@ func (a *Agent) applyConfig(input *config.Config, reloadResources bool) error {
 		a.Registry.ReplacePrefix("plugin__", plugins.GetAllExecutors())
 	}
 	if skillsChanged {
-		a.SetActiveSkills(skills)
+		a.SetActiveSkills(loadedSkills)
 		a.SetSkillWarnings(skillWarnings)
 	}
 	if loggerChanged {
@@ -123,6 +128,7 @@ func (a *Agent) applyConfig(input *config.Config, reloadResources bool) error {
 		logger.SetIncludePayloads(next.DebugLogPayloads)
 	}
 	committed = true
+	limits.Set(next.Limits)
 
 	a.stateMu.Lock()
 	a.emittedMemoryErrors = nil
@@ -150,33 +156,21 @@ func tlsSettingsChanged(previous, next *config.Config) bool {
 		previous.Crypt.StrictTLS != next.Crypt.StrictTLS
 }
 
-func (a *Agent) httpClientForConfig(next *config.Config) (*http.Client, error) {
-	if a.HTTPClient != nil && !tlsSettingsChanged(a.Config, next) && next.CAFile == "" && next.CertFile == "" && next.KeyFile == "" && !next.Crypt.Enabled {
-		return a.HTTPClient, nil
+func httpClientForConfig(previousCfg *config.Config, previous *http.Client, next *config.Config) (*http.Client, error) {
+	if previous != nil && !tlsSettingsChanged(previousCfg, next) && next.CAFile == "" && next.CertFile == "" && next.KeyFile == "" && !next.Crypt.Enabled {
+		return previous, nil
 	}
 	tlsConfig, err := config.GetTLSConfig(next)
 	if err != nil {
 		return nil, err
 	}
-	previous := a.HTTPClient
 	if previous == nil {
 		previous = &http.Client{}
 	}
-	base := previous.Transport
-	if base == nil {
-		base = http.DefaultTransport
-	}
-	transport, ok := base.(*http.Transport)
-	if !ok {
-		if tlsSettingsChanged(a.Config, next) {
-			return nil, fmt.Errorf("cannot change TLS settings on a custom HTTP transport")
-		}
-		return previous, nil
-	}
-	nextTransport := transport.Clone()
-	nextTransport.TLSClientConfig = tlsConfig
-	nextTransport.MaxIdleConnsPerHost = max(nextTransport.MaxIdleConnsPerHost, 16)
-	client := *previous
-	client.Transport = nextTransport
-	return &client, nil
+	return transporthttp.NewClient(transporthttp.ClientOptions{
+		Base:                  previous,
+		TLSConfig:             tlsConfig,
+		MinIdleConnsPerHost:   16,
+		RequireTransportClone: tlsSettingsChanged(previousCfg, next),
+	})
 }

@@ -7,12 +7,34 @@ import (
 	"loop/pkg/ui/style"
 )
 
+type hitRect struct {
+	termRow  int // 1-based terminal row
+	startCol int // 1-based inclusive start column
+	endCol   int // 1-based inclusive end column
+}
+
+func (r hitRect) contains(x, y int) bool {
+	return r.termRow > 0 && y == r.termRow && x >= r.startCol && x <= r.endCol
+}
+
 type settingRowHit struct {
-	termRow     int // 1-based terminal row
-	startCol    int // 1-based inclusive start column
-	endCol      int // 1-based inclusive end column
+	hitRect
 	valStartCol int // 1-based start column of the value/toggle control
 	index       int
+}
+
+func collectExtraRows(extraRender func(*strings.Builder), capacity int) []string {
+	if extraRender == nil || capacity < 19 {
+		return nil
+	}
+	var extra strings.Builder
+	extraRender(&extra)
+	rawExtras := strings.Split(strings.TrimRight(extra.String(), "\r\n"), "\n")
+	var extras []string
+	for i := 0; i < len(rawExtras) && i < 3; i++ {
+		extras = append(extras, strings.TrimRight(rawExtras[i], "\r"))
+	}
+	return extras
 }
 
 type settingsLayout struct {
@@ -82,13 +104,8 @@ func renderSettingsMenuRows(title, query string, items []*SettingItem, selected,
 		detailRows = 2
 	}
 	var extras []string
-	if extraRender != nil && capacity >= 19 && title != "endpoint providers config" {
-		var extra strings.Builder
-		extraRender(&extra)
-		rawExtras := strings.Split(strings.TrimRight(extra.String(), "\r\n"), "\n")
-		for i := 0; i < len(rawExtras) && i < 3; i++ {
-			extras = append(extras, strings.TrimRight(rawExtras[i], "\r"))
-		}
+	if title != "endpoint providers config" {
+		extras = collectExtraRows(extraRender, capacity)
 	}
 	visible := max(1, capacity-len(rows)-2-detailRows-len(extras))
 	layout.twoColumns = title != "endpoint providers config" && title != "subagents orchestration & profiles" && title != modelPricingMenuTitle && width >= 100 && capacity >= 13 && len(items) > 1
@@ -107,9 +124,7 @@ func renderSettingsMenuRows(title, query string, items []*SettingItem, selected,
 			left := FormatMenuCell(items[i], i == selected, colWidth, theme)
 			keyColW := min(max(colWidth-16, 14), 26)
 			layout.hits = append(layout.hits, settingRowHit{
-				termRow:     termRow,
-				startCol:    1,
-				endCol:      colWidth,
+				hitRect:     hitRect{termRow: termRow, startCol: 1, endCol: colWidth},
 				valStartCol: keyColW + 3,
 				index:       i,
 			})
@@ -118,9 +133,7 @@ func renderSettingsMenuRows(title, query string, items []*SettingItem, selected,
 				right = FormatMenuCell(items[i+layout.rows], i+layout.rows == selected, colWidth, theme)
 				rightStart := colWidth + 4
 				layout.hits = append(layout.hits, settingRowHit{
-					termRow:     termRow,
-					startCol:    rightStart,
-					endCol:      width,
+					hitRect:     hitRect{termRow: termRow, startCol: rightStart, endCol: width},
 					valStartCol: rightStart + keyColW + 2,
 					index:       i + layout.rows,
 				})
@@ -134,9 +147,7 @@ func renderSettingsMenuRows(title, query string, items []*SettingItem, selected,
 			termRow := len(rows) + 1 // 1-based
 			line, valStart := compactSettingCell(items[i], i == selected, width, labelCol, leaderGap, theme)
 			layout.hits = append(layout.hits, settingRowHit{
-				termRow:     termRow,
-				startCol:    1,
-				endCol:      width,
+				hitRect:     hitRect{termRow: termRow, startCol: 1, endCol: width},
 				valStartCol: valStart,
 				index:       i,
 			})

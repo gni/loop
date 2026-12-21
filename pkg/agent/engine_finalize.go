@@ -11,6 +11,7 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/limits"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/style"
 )
 
@@ -26,7 +27,7 @@ func recordRenderedToolResult(sr StreamRenderer, index int, call db.ToolCall, ou
 }
 
 func isBatchNonBlockingTool(name string) bool {
-	switch tool.NormalizeName(name) {
+	switch domaintool.NormalizeName(name) {
 	case "todo":
 		return true
 	default:
@@ -35,7 +36,7 @@ func isBatchNonBlockingTool(name string) bool {
 }
 
 func bypassesParallelIOSem(name string) bool {
-	norm := tool.NormalizeName(name)
+	norm := domaintool.NormalizeName(name)
 	return norm == "todo" || norm == "get_task_status" || norm == "subagent" || norm == "inspect_subagent"
 }
 
@@ -60,19 +61,15 @@ func (e *TurnEngine) prepareDuplicateToolResult(idx int, tc db.ToolCall, output 
 }
 
 func (e *TurnEngine) emitDuplicateToolCall(
+	tcx turnCallContext,
 	idx int,
 	tc db.ToolCall,
 	output string,
-	sink HistorySink,
-	sr StreamRenderer,
-	w io.Writer,
-	theme style.UITheme,
-	render EngineRenderer,
 ) {
-	msg := e.prepareDuplicateToolResult(idx, tc, output, sr)
-	sr.CompleteToolCall(idx, tc.Function.Name, tc.Function.Arguments, false)
-	render.ToolOutput(w, theme, output, false, tc.Function.Name, tc.Function.Arguments, false)
-	sink.Append(msg)
+	msg := e.prepareDuplicateToolResult(idx, tc, output, tcx.sr)
+	tcx.sr.CompleteToolCall(idx, tc.Function.Name, tc.Function.Arguments, false)
+	tcx.render.ToolOutput(tcx.w, tcx.theme, output, false, tc.Function.Name, tc.Function.Arguments, false)
+	tcx.sink.Append(msg)
 }
 
 func (e *TurnEngine) prepareRejectedToolResult(idx int, tc db.ToolCall, output string, dependencySkipped bool, sr StreamRenderer) db.Message {
@@ -97,22 +94,18 @@ func (e *TurnEngine) prepareRejectedToolResult(idx int, tc db.ToolCall, output s
 }
 
 func (e *TurnEngine) emitRejectedToolCall(
+	tcx turnCallContext,
 	idx int,
 	tc db.ToolCall,
 	output string,
 	completeHeader bool,
 	bodyStreamed bool,
-	sink HistorySink,
-	sr StreamRenderer,
-	w io.Writer,
-	theme style.UITheme,
-	render EngineRenderer,
 	dependencySkipped bool,
 ) {
-	msg := e.prepareRejectedToolResult(idx, tc, output, dependencySkipped, sr)
-	normName := tool.NormalizeName(tc.Function.Name)
+	msg := e.prepareRejectedToolResult(idx, tc, output, dependencySkipped, tcx.sr)
+	normName := domaintool.NormalizeName(tc.Function.Name)
 	if (normName == "write" || normName == "edit") && bodyStreamed {
-		if replacer, ok := sr.(WriteResultPresenter); ok {
+		if replacer, ok := tcx.sr.(WriteResultPresenter); ok {
 			label := "⎿  Not saved (details below)"
 			if normName == "edit" {
 				label = "⎿  Not applied (details below)"
@@ -121,10 +114,10 @@ func (e *TurnEngine) emitRejectedToolCall(
 		}
 	}
 	if completeHeader {
-		sr.CompleteToolCall(idx, tc.Function.Name, tc.Function.Arguments, true)
+		tcx.sr.CompleteToolCall(idx, tc.Function.Name, tc.Function.Arguments, true)
 	}
-	render.ToolOutput(w, theme, output, true, tc.Function.Name, tc.Function.Arguments, bodyStreamed)
-	sink.Append(msg)
+	tcx.render.ToolOutput(tcx.w, tcx.theme, output, true, tc.Function.Name, tc.Function.Arguments, bodyStreamed)
+	tcx.sink.Append(msg)
 }
 
 func (e *TurnEngine) prepareFinalizedToolResult(
@@ -142,7 +135,7 @@ func (e *TurnEngine) prepareFinalizedToolResult(
 			if e.batchFailure == "" {
 				e.batchFailure = tc.Function.Name
 			}
-			if tool.NormalizeName(tc.Function.Name) != "bash" {
+			if domaintool.NormalizeName(tc.Function.Name) != "bash" {
 				e.batchFailureHard = true
 			}
 		}
@@ -215,7 +208,7 @@ func (e *TurnEngine) prepareFinalizedToolResult(
 		structured = nil
 	}
 	var metrics any
-	if a.EventSink != nil {
+	if a.eventSink() != nil {
 		metrics = map[string]any{"duration_ms": rich.Evidence.DurationMS, "repeat_count": e.guard.ConsecutiveIdenticalCount(), "checks": rich.Evidence.Checks}
 	}
 	a.emit(Event{Type: "tool_execution_end", SessionID: e.policy.SessionKey, ToolCall: &tc, Output: pruned, IsError: toolErr != nil, Data: metrics})
@@ -230,7 +223,7 @@ func (e *TurnEngine) prepareFinalizedToolResult(
 	if !preserveEditOutput || !tool.PolicyForName(tc.Function.Name, "").ReadOnly || !a.lastToolWasEdit || a.lastToolOutput == "" {
 		a.lastToolOutput = pruned
 		a.lastToolIsError = toolErr != nil
-		a.lastToolWasEdit = tool.NormalizeName(tc.Function.Name) == "edit"
+		a.lastToolWasEdit = domaintool.NormalizeName(tc.Function.Name) == "edit"
 	}
 	a.stateMu.Unlock()
 
@@ -252,20 +245,18 @@ func (e *TurnEngine) prepareFinalizedToolResult(
 }
 
 func (e *TurnEngine) finalizeToolCall(
+	tcx turnCallContext,
 	idx int,
 	tc db.ToolCall,
 	rawOutput string,
 	toolErr error,
 	approvalRendered bool,
 	preserveEditOutput bool,
-	sink HistorySink,
-	sr StreamRenderer,
-	w io.Writer,
-	theme style.UITheme,
-	render EngineRenderer,
 	afterCall func(tc db.ToolCall, output string, toolErr error),
 	rich tool.ToolResult,
 ) {
+	ctx, sink, sr, w, theme, render := tcx.ctx, tcx.sink, tcx.sr, tcx.w, tcx.theme, tcx.render
+	_ = ctx
 	a := e.agent
 	msg, pruned := e.prepareFinalizedToolResult(idx, tc, rawOutput, toolErr, preserveEditOutput, sr, rich)
 
@@ -277,10 +268,10 @@ func (e *TurnEngine) finalizeToolCall(
 		if msg.Evidence != nil {
 			lineChanges = msg.Evidence.LineChanges
 		}
-		normName := tool.NormalizeName(tc.Function.Name)
+		normName := domaintool.NormalizeName(tc.Function.Name)
 		livePreviewed := sr.DidStreamToolBody(idx)
 		hasPendingRow := false
-		if pending, ok := sr.(interface{ HasPendingWriteResult(int) bool }); ok {
+		if pending, ok := sr.(PendingWriteQuery); ok {
 			hasPendingRow = pending.HasPendingWriteResult(idx)
 		}
 		hasPreviewAfter := false

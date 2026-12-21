@@ -128,9 +128,9 @@ func RenderInlinePanelRows(
 	counterStyle := style.NewStyle().Foreground(theme.TextMuted)
 	delStyle := style.NewStyle().Foreground(theme.Error)
 	delSelStyle := style.NewStyle().Foreground(theme.Error).Bold(true)
-	delHoverStyle := hoverButtonStyle(theme, theme.Error)
+	delHoverStyle := style.HoverButtonStyle(theme, theme.Error)
 	closeStyle := style.NewStyle().Foreground(theme.TextMuted)
-	closeHoverStyle := hoverButtonStyle(theme, theme.Primary)
+	closeHoverStyle := style.HoverButtonStyle(theme, theme.Primary)
 
 	var counterRaw string
 	if custom := strings.TrimSpace(opts.Counter); custom != "" {
@@ -180,75 +180,51 @@ func RenderInlinePanelRows(
 
 	var headerLine string
 	compactRightW := closeW + tailW
+	clearSeg := clearW + sepW
+	fullRightW := counterW + sepW + closeW + tailW
 	if opts.AllowClear {
-		fullRightW := counterW + sepW + clearW + sepW + closeW + tailW
-		if available >= leftW+fullRightW+1 {
-			midDashes := available - leftW - fullRightW
-			col := leftW + midDashes + counterW + sepW + 1
+		fullRightW += clearSeg
+	}
+	placeControls := func(showCounter, showClear bool) string {
+		rightW := closeW + tailW
+		if showClear {
+			rightW += clearSeg
+		}
+		if showCounter {
+			rightW += counterW + sepW
+		}
+		midDashes := available - leftW - rightW
+		col := leftW + midDashes + 1
+		var sb strings.Builder
+		sb.WriteString(leftPrefixRendered)
+		sb.WriteString(borderStyle.Render(strings.Repeat("─", midDashes)))
+		if showCounter {
+			sb.WriteString(counterStyle.Render(counterRaw))
+			sb.WriteString(borderStyle.Render(" ─ "))
+			col += counterW + sepW
+		}
+		if showClear {
 			layout.ClearStartCol = col
 			layout.ClearEndCol = col + clearW - 1
-			closeCol := col + clearW + sepW
-			layout.CloseStartCol = closeCol
-			layout.CloseEndCol = closeCol + closeW - 1
-			headerLine = leftPrefixRendered +
-				borderStyle.Render(strings.Repeat("─", midDashes)) +
-				counterStyle.Render(counterRaw) +
-				borderStyle.Render(" ─ ") +
-				clearRendered +
-				borderStyle.Render(" ─ ") +
-				closeRendered +
-				borderStyle.Render(" ───")
-		} else if available >= leftW+clearW+sepW+closeW+tailW+1 {
-			midDashes := available - leftW - (clearW + sepW + closeW + tailW)
-			col := leftW + midDashes + 1
-			layout.ClearStartCol = col
-			layout.ClearEndCol = col + clearW - 1
-			closeCol := col + clearW + sepW
-			layout.CloseStartCol = closeCol
-			layout.CloseEndCol = closeCol + closeW - 1
-			headerLine = leftPrefixRendered +
-				borderStyle.Render(strings.Repeat("─", midDashes)) +
-				clearRendered +
-				borderStyle.Render(" ─ ") +
-				closeRendered +
-				borderStyle.Render(" ───")
-		} else if available >= leftW+compactRightW+1 {
-			midDashes := available - leftW - compactRightW
-			closeCol := leftW + midDashes + 1
-			layout.CloseStartCol = closeCol
-			layout.CloseEndCol = closeCol + closeW - 1
-			headerLine = leftPrefixRendered +
-				borderStyle.Render(strings.Repeat("─", midDashes)) +
-				closeRendered +
-				borderStyle.Render(" ───")
-		} else {
-			headerLine = borderStyle.Render(style.TruncateCells(leftPrefixPlain+strings.Repeat("─", available), available))
+			sb.WriteString(clearRendered)
+			sb.WriteString(borderStyle.Render(" ─ "))
+			col += clearSeg
 		}
-	} else {
-		counterCloseW := counterW + sepW + closeW + tailW
-		if available >= leftW+counterCloseW+1 {
-			midDashes := available - leftW - counterCloseW
-			closeCol := leftW + midDashes + counterW + sepW + 1
-			layout.CloseStartCol = closeCol
-			layout.CloseEndCol = closeCol + closeW - 1
-			headerLine = leftPrefixRendered +
-				borderStyle.Render(strings.Repeat("─", midDashes)) +
-				counterStyle.Render(counterRaw) +
-				borderStyle.Render(" ─ ") +
-				closeRendered +
-				borderStyle.Render(" ───")
-		} else if available >= leftW+compactRightW+1 {
-			midDashes := available - leftW - compactRightW
-			closeCol := leftW + midDashes + 1
-			layout.CloseStartCol = closeCol
-			layout.CloseEndCol = closeCol + closeW - 1
-			headerLine = leftPrefixRendered +
-				borderStyle.Render(strings.Repeat("─", midDashes)) +
-				closeRendered +
-				borderStyle.Render(" ───")
-		} else {
-			headerLine = borderStyle.Render(style.TruncateCells(leftPrefixPlain+strings.Repeat("─", available), available))
-		}
+		layout.CloseStartCol = col
+		layout.CloseEndCol = col + closeW - 1
+		sb.WriteString(closeRendered)
+		sb.WriteString(borderStyle.Render(" ───"))
+		return sb.String()
+	}
+	switch {
+	case available >= leftW+fullRightW+1:
+		headerLine = placeControls(true, opts.AllowClear)
+	case opts.AllowClear && available >= leftW+clearSeg+compactRightW+1:
+		headerLine = placeControls(false, true)
+	case available >= leftW+compactRightW+1:
+		headerLine = placeControls(false, false)
+	default:
+		headerLine = borderStyle.Render(style.TruncateCells(leftPrefixPlain+strings.Repeat("─", available), available))
 	}
 
 	selIndicatorStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
@@ -314,14 +290,7 @@ func RenderInlinePanelRows(
 		if opts.AllowDelete {
 			textBudget = max(4, rightEdge-leadW-delW-2)
 		}
-		displayText := clean
-		if style.CellWidth(displayText) > textBudget {
-			if textBudget > 1 {
-				displayText = style.TruncateCells(displayText, textBudget-1) + "…"
-			} else {
-				displayText = style.TruncateCells(displayText, textBudget)
-			}
-		}
+		displayText := style.TruncateEllipsis(clean, textBudget)
 
 		renderedText := textStyle.Render(displayText)
 		if isSelected {

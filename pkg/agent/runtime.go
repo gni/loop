@@ -83,6 +83,28 @@ type Event struct {
 	Data      any          `json:"data,omitempty"`
 }
 
+// WrapEventSink atomically wraps the agent's EventSink under stateMu so the
+// previous sink is captured before the new wrapper becomes visible.
+// Callers must not hold ui.TerminalMu.
+func (a *Agent) WrapEventSink(wrap func(prev func(Event) error) func(Event) error) {
+	if a == nil || wrap == nil {
+		return
+	}
+	a.stateMu.Lock()
+	a.EventSink = wrap(a.EventSink)
+	a.stateMu.Unlock()
+}
+
+func (a *Agent) eventSink() func(Event) error {
+	if a == nil {
+		return nil
+	}
+	a.stateMu.Lock()
+	sink := a.EventSink
+	a.stateMu.Unlock()
+	return sink
+}
+
 func (a *Agent) emit(event Event) {
 	if err := a.sendEvent(event); err != nil {
 		a.recordPersistenceError(fmt.Errorf("event output: %w", err))
@@ -90,7 +112,8 @@ func (a *Agent) emit(event Event) {
 }
 
 func (a *Agent) sendEvent(event Event) error {
-	if a.EventSink == nil {
+	sink := a.eventSink()
+	if sink == nil {
 		return nil
 	}
 	event.Version = 1
@@ -111,7 +134,7 @@ func (a *Agent) sendEvent(event Event) error {
 		snapshot := event.Result.Clone()
 		event.Result = &snapshot
 	}
-	return a.EventSink(event)
+	return sink(event)
 }
 
 func (a *Agent) recordPersistenceError(err error) {

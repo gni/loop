@@ -210,7 +210,7 @@ func runGrep(ctx domaintool.AgentContext, args grepArgs) (string, error) {
 	}
 
 	workspaceRoot := ctx.GetWorkspaceRoot()
-	gitIgnore := compileGitIgnore(workspaceRoot, LoadGitIgnore(workspaceRoot))
+	gitIgnore := loadCompiledGitIgnore(workspaceRoot)
 	explicitIgnored := gitIgnore.isExplicitIgnoredRoot(safePath, info.IsDir())
 	var globMatcher compiledGlob
 	if globPattern != "" {

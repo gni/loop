@@ -67,10 +67,21 @@ func markdownTableCells(line string) ([]string, bool) {
 	if strings.HasPrefix(line, "|") {
 		cells = cells[1:]
 	}
-	if len(cells) > 0 && cells[len(cells)-1] == "" && strings.HasSuffix(line, "|") {
+	if len(cells) > 0 && cells[len(cells)-1] == "" && hasUnescapedTrailingPipe(line) {
 		cells = cells[:len(cells)-1]
 	}
 	return cells, pipes > 0 && len(cells) > 0 && len(cells) <= maxMarkdownTableColumns
+}
+
+func hasUnescapedTrailingPipe(line string) bool {
+	if !strings.HasSuffix(line, "|") {
+		return false
+	}
+	backslashes := 0
+	for i := len(line) - 2; i >= 0 && line[i] == '\\'; i-- {
+		backslashes++
+	}
+	return backslashes%2 == 0
 }
 
 func markdownTableHeader(header, delimiter string) ([]string, []tableAlignment, bool) {
@@ -139,20 +150,9 @@ func markdownTableRow(line string) ([]string, bool) {
 // available (such as Scrollback or historyPageWriter), falling back to cached
 // terminal dimensions.
 func RenderWidth(w io.Writer) int {
-	for depth := 0; w != nil && depth < 16; depth++ {
-		if sized, ok := w.(interface{ MarkdownWidth() int }); ok {
-			if width := sized.MarkdownWidth(); width > 0 {
-				return width
-			}
-		}
-		if wrapped, ok := w.(interface{ Unwrap() io.Writer }); ok {
-			next := wrapped.Unwrap()
-			if next == nil || next == w {
-				break
-			}
-			w = next
-		} else {
-			break
+	if sized, ok := style.FindWriter[interface{ MarkdownWidth() int }](w); ok {
+		if width := sized.MarkdownWidth(); width > 0 {
+			return width
 		}
 	}
 	width, _ := terminal.GetDimensions()
@@ -183,10 +183,11 @@ type markdownTable struct {
 }
 
 func newMarkdownTable(w io.Writer, header []string, align []tableAlignment, theme style.UITheme, thinking bool) *markdownTable {
-	for i := range header {
-		header[i] = style.SanitizeTerminalText(header[i])
+	sanitized := make([]string, len(header))
+	for i, h := range header {
+		sanitized[i] = style.SanitizeTerminalText(h)
 	}
-	return &markdownTable{header: header, align: align, width: markdownWidth(w), theme: theme, thinking: thinking}
+	return &markdownTable{header: sanitized, align: align, width: markdownWidth(w), theme: theme, thinking: thinking}
 }
 
 func (t *markdownTable) border(left, middle, right string) string {

@@ -3,7 +3,6 @@ package agent
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -18,8 +17,8 @@ import (
 	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/model"
+	domaintool "loop/pkg/domain/tool"
 	transporthttp "loop/pkg/transport/http"
-	transportllm "loop/pkg/transport/llm"
 )
 
 type OpenAICompatibleProvider struct {
@@ -205,9 +204,18 @@ func (p *OpenAICompatibleProvider) wireReasoningEffort(effort string) string {
 // activeIdleTimeout on subsequent kicks so backends that buffer large native
 // tool calls before emitting one final delta.tool_calls chunk do not time out
 // prematurely.
-func startStreamWatchdogWithActiveIdle(ctx context.Context, initialTimeout, activeIdleTimeout time.Duration) (context.Context, func(), func(), *atomic.Bool, func()) {
+type streamWatchdogState struct {
+	fired    atomic.Bool
+	duration atomic.Int64
+}
+
+func (s *streamWatchdogState) Load() bool {
+	return s != nil && s.fired.Load()
+}
+
+func startStreamWatchdogWithActiveIdle(ctx context.Context, initialTimeout, activeIdleTimeout time.Duration) (context.Context, func(), func(), *streamWatchdogState, func()) {
 	streamCtx, cancelStream := context.WithCancel(ctx)
-	var timedOut atomic.Bool
+	var state streamWatchdogState
 	var activeStream atomic.Bool
 	activityChan := make(chan struct{}, 1)
 	watchdogDone := make(chan struct{})
@@ -229,8 +237,10 @@ func startStreamWatchdogWithActiveIdle(ctx context.Context, initialTimeout, acti
 	}
 
 	if initialTimeout > 0 {
+		currentLimit := initialTimeout
+		state.duration.Store(int64(currentLimit))
 		go func() {
-			timer := time.NewTimer(initialTimeout)
+			timer := time.NewTimer(currentLimit)
 			defer timer.Stop()
 
 			for {
@@ -246,13 +256,14 @@ func startStreamWatchdogWithActiveIdle(ctx context.Context, initialTimeout, acti
 						default:
 						}
 					}
-					nextTimeout := initialTimeout
+					currentLimit = initialTimeout
 					if activeStream.Load() {
-						nextTimeout = activeIdleTimeout
+						currentLimit = activeIdleTimeout
 					}
-					timer.Reset(nextTimeout)
+					state.duration.Store(int64(currentLimit))
+					timer.Reset(currentLimit)
 				case <-timer.C:
-					timedOut.Store(true)
+					state.fired.Store(true)
 					cancelStream()
 					return
 				}
@@ -265,7 +276,7 @@ func startStreamWatchdogWithActiveIdle(ctx context.Context, initialTimeout, acti
 		cancelStream()
 	}
 
-	return streamCtx, kick, markActive, &timedOut, stop
+	return streamCtx, kick, markActive, &state, stop
 }
 
 func (p *OpenAICompatibleProvider) streamTimeouts(hasTools bool) (time.Duration, time.Duration) {
@@ -298,7 +309,7 @@ func (p *OpenAICompatibleProvider) finishWireResponse(wireID, wireStatus int, st
 
 func (p *OpenAICompatibleProvider) doStreamPost(
 	ctx, streamCtx context.Context,
-	timedOut *atomic.Bool,
+	timedOut *streamWatchdogState,
 	api, endpoint string,
 	body []byte,
 ) (*http.Response, int, error) {
@@ -364,7 +375,6 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	tools []tool.Tool,
 	chunkChan chan<- StreamChunk,
 ) (result *db.Message, runErr error) {
-	estimatedInput := 0
 	if p == nil || p.Config == nil {
 		return nil, fmt.Errorf("provider config is nil")
 	}
@@ -373,9 +383,6 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 		runErr = classifyInferenceFailure(runErr)
 		p.refreshContextAfterOverflow(ctx, runErr)
 		if result != nil {
-			if result.PromptTokens > 0 && estimatedInput > 0 {
-				p.requestCounter().observe(result.PromptTokens, estimatedInput)
-			}
 			if runErr != nil {
 				result.ToolCalls = nil
 				result.ContentBlocks = nil
@@ -383,7 +390,7 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 			seen := make(map[string]bool, len(result.ToolCalls))
 			for index := range result.ToolCalls {
 				call := &result.ToolCalls[index]
-				call.Function.Name = tool.NormalizeName(call.Function.Name)
+				call.Function.Name = domaintool.NormalizeName(call.Function.Name)
 				call.Function.Arguments = tool.CanonicalArguments(call.Function.Name, call.Function.Arguments)
 				if call.ID == "" || seen[call.ID] {
 					call.ID = "call_" + db.NewUUID()
@@ -422,303 +429,20 @@ func (p *OpenAICompatibleProvider) StreamChatCompletions(
 	if err := p.validateCapabilities(ctx, messages); err != nil {
 		return nil, err
 	}
-	if p.api() != "chat-completions" {
-		return p.streamNative(ctx, messages, tools, chunkChan)
-	}
-
-	requestStarted := time.Now()
-	wireID, wireStatus := 0, 0
-	defer func() { p.finishWireResponse(wireID, wireStatus, requestStarted, runErr, result) }()
-
-	timeoutDuration, activeIdleTimeout := p.streamTimeouts(len(tools) > 0)
-	streamCtx, kickTimer, markStreamActive, timedOut, stopWatchdog := startStreamWatchdogWithActiveIdle(ctx, timeoutDuration, activeIdleTimeout)
-	defer stopWatchdog()
-
-	url := completionURL(p.Config.Endpoint)
-	if !p.ThinkingProbeChecked() {
-		p.ProbeServerCapabilities(streamCtx)
-		kickTimer()
-	}
-
-	var jsonData []byte
-	var err error
-	jsonData, estimatedInput, err = p.prepareChatCompletionRequestContext(streamCtx, messages, tools)
-	if err != nil {
-		return nil, err
-	}
-
-	resp, wireID, err := p.doStreamPost(ctx, streamCtx, timedOut, "chat-completions", url, jsonData)
-	if err != nil && !p.streamOptionsUnsupported() && isStreamOptionsRejectedError(err) {
-		p.markStreamOptionsUnsupported()
-		if retryData, retryEst, prepErr := p.prepareChatCompletionRequestContext(streamCtx, messages, tools); prepErr == nil {
-			jsonData, estimatedInput = retryData, retryEst
-			resp, wireID, err = p.doStreamPost(ctx, streamCtx, timedOut, "chat-completions", url, jsonData)
-		}
-	}
-	if err != nil {
-		return nil, err
-	}
-	wireStatus = resp.StatusCode
-	markStreamActive()
-	defer resp.Body.Close()
-
-	streamReader := transportllm.NewStreamReader(resp.Body)
-	streamReader.OnActivity = kickTimer
-
-	var textBuilder, cleanReasoningBuilder strings.Builder
-	toolCallsMap := make(map[int]*db.ToolCall)
-	argumentBuffers := make(toolArgumentBuffers)
-	observer := p.chunkDropObserver(ctx)
-
-	emitText := func(text string) {
-		if text != "" {
-			textBuilder.WriteString(text)
-			emitChunkObserved(ctx, chunkChan, StreamChunk{Type: "text", Content: text}, observer)
-		}
-	}
-	emitReasoning := func(text string) {
-		if text != "" {
-			cleanReasoningBuilder.WriteString(text)
-			emitChunkObserved(ctx, chunkChan, StreamChunk{Type: "reasoning", Content: text}, observer)
-		}
-	}
-
-	var promptTokens, completionTokens, cacheReadTokens, cacheWriteTokens int
-	var generationStart time.Time
-	var finishReason string
-
-	thinkingFilter := transportllm.NewThinkingStreamFilter(emitText, emitReasoning)
-
-	buildMessage := func() *db.Message {
-		thinkingFilter.Flush()
-
-		return &db.Message{
-			Role:     "assistant",
-			Provider: p.Config.ActiveProvider, Model: p.Config.Model, StopReason: finishReason,
-			Content:          textBuilder.String(),
-			ReasoningContent: cleanReasoningBuilder.String(),
-			PromptTokens:     promptTokens,
-			CompletionTokens: completionTokens,
-			CacheReadTokens:  cacheReadTokens,
-			CacheWriteTokens: cacheWriteTokens,
-		}
-	}
-
-	postFinishCtx, cancelPostFinish := context.WithCancel(streamCtx)
-	var postFinishTimer *time.Timer
-	var postFinishTimedOut atomic.Bool
-	defer func() {
-		if postFinishTimer != nil {
-			postFinishTimer.Stop()
-		}
-		cancelPostFinish()
-	}()
-
-	var budget responseBudget
-	for {
-		chunk, done, err := streamReader.ReadNextChunk(postFinishCtx)
-		if err != nil {
-			if ctx.Err() == nil && streamCtx.Err() == nil && postFinishTimedOut.Load() && finishReason != "" {
-				break
-			}
-			if streamErr := p.checkContextOrTimeout(ctx, streamCtx, timedOut, "LLM stream timed out after "); streamErr != nil {
-				return buildMessage(), streamErr
-			}
-			return buildMessage(), err
-		}
-		if done {
-			break
-		}
-		if len(chunk.Error) > 0 && string(chunk.Error) != "null" {
-			var upstream struct {
-				Message string `json:"message"`
-			}
-			if json.Unmarshal(chunk.Error, &upstream) == nil && upstream.Message != "" {
-				return buildMessage(), fmt.Errorf("model server returned a stream error: %s", transporthttp.RedactDiagnostic(upstream.Message))
-			}
-			return buildMessage(), fmt.Errorf("model server returned a stream error: %.512s", transporthttp.RedactDiagnostic(string(chunk.Error)))
-		}
-
-		if chunk.Usage != nil {
-			// OpenAI/OpenRouter/xAI/vLLM report cached input in prompt_tokens_details.cached_tokens;
-			// OpenAI Responses-compat proxies use input_tokens_details.cached_tokens;
-			// DeepSeek uses prompt_cache_hit_tokens; Anthropic-compat uses cache_read_input_tokens.
-			cacheReadTokens = max(cacheReadTokens, chunk.Usage.CacheReadTokens, chunk.Usage.PromptCacheHitTokens, chunk.Usage.CachedTokens, chunk.Usage.PromptTokensDetails.CachedTokens, chunk.Usage.InputTokensDetails.CachedTokens)
-			cacheWriteTokens = max(cacheWriteTokens, chunk.Usage.CacheWriteTokens, chunk.Usage.PromptTokensDetails.CacheWriteTokens, chunk.Usage.PromptTokensDetails.CacheCreationTokens)
-			in := max(chunk.Usage.PromptTokens, chunk.Usage.InputTokens)
-			if chunk.Usage.PromptTokens == 0 && (chunk.Usage.CacheReadTokens > 0 || chunk.Usage.CacheWriteTokens > 0) {
-				// Anthropic-style usage reports input_tokens exclusive of cache read/creation tokens.
-				in = chunk.Usage.InputTokens + chunk.Usage.CacheReadTokens + chunk.Usage.CacheWriteTokens
-			}
-			if in > 0 {
-				promptTokens = max(promptTokens, in)
-			}
-			if out := max(chunk.Usage.CompletionTokens, chunk.Usage.OutputTokens); out > 0 {
-				completionTokens = max(completionTokens, out)
-			}
-		}
-		if chunk.Timings != nil {
-			if chunk.Timings.CacheN > 0 {
-				cacheReadTokens = max(cacheReadTokens, chunk.Timings.CacheN)
-			}
-			if promptTokens == 0 && (chunk.Timings.PromptN > 0 || chunk.Timings.CacheN > 0) {
-				promptTokens = chunk.Timings.PromptN + chunk.Timings.CacheN
-			}
-			if completionTokens == 0 && chunk.Timings.PredictedN > 0 {
-				completionTokens = chunk.Timings.PredictedN
-			}
-		}
-
-		if len(chunk.Choices) == 0 {
-			continue
-		}
-
-		choice := chunk.Choices[0]
-		if finishReason != "" {
-			switch finishReason {
-			case "length", "max_tokens", "content_filter":
-				continue
-			}
-			if choice.Delta.Content != "" || choice.Delta.ReasoningContent != "" || len(choice.Delta.ToolCalls) > 0 ||
-				choice.FinishReason != "" && choice.FinishReason != finishReason {
-				return buildMessage(), fmt.Errorf("provider sent more output after finish reason %q: %w", finishReason, ErrIncompleteResponse)
-			}
-			continue
-		}
-		if err := budget.add(choice.Delta.Content, choice.Delta.ReasoningContent); err != nil {
-			return buildMessage(), err
-		}
-		if choice.FinishReason != "" {
-			finishReason = choice.FinishReason
-			if postFinishTimer == nil {
-				if grace := p.postFinishGrace(); grace > 0 {
-					postFinishTimer = time.AfterFunc(grace, func() {
-						postFinishTimedOut.Store(true)
-						cancelPostFinish()
-					})
-				}
-			}
-		}
-		if (choice.Delta.ReasoningContent != "" || choice.Delta.Content != "" || len(choice.Delta.ToolCalls) > 0) && generationStart.IsZero() {
-			generationStart = time.Now()
-		}
-
-		if choice.Delta.ReasoningContent != "" {
-			emitReasoning(choice.Delta.ReasoningContent)
-		}
-		if choice.Delta.Content != "" {
-			thinkingFilter.Feed(choice.Delta.Content)
-		}
-
-		if len(choice.Delta.ToolCalls) > 0 {
-			thinkingFilter.Flush()
-			observer := p.chunkDropObserver(ctx)
-
-			for _, tc := range choice.Delta.ToolCalls {
-				if err := budget.add(tc.ID, tc.Function.Name, tc.Function.Arguments); err != nil {
-					return buildMessage(), err
-				}
-				idx := -1
-				if tc.Index != nil {
-					idx = *tc.Index
-				} else {
-					if tc.ID != "" {
-						for existingIdx, existingCall := range toolCallsMap {
-							if existingCall.ID == tc.ID {
-								idx = existingIdx
-								break
-							}
-						}
-					}
-					if idx < 0 {
-						if tc.ID != "" || (tc.Function.Name != "" && len(toolCallsMap) > 0) {
-							idx = len(toolCallsMap)
-							for _, exists := toolCallsMap[idx]; exists; _, exists = toolCallsMap[idx] {
-								idx++
-							}
-						} else if len(toolCallsMap) > 0 {
-							for existingIdx := range toolCallsMap {
-								if existingIdx > idx {
-									idx = existingIdx
-								}
-							}
-						} else {
-							idx = 0
-						}
-					}
-				}
-				if idx < 0 {
-					return buildMessage(), fmt.Errorf("invalid tool call index %d", idx)
-				}
-				existing, ok := toolCallsMap[idx]
-				if !ok {
-					if len(toolCallsMap) >= maxResponseToolCalls {
-						return buildMessage(), fmt.Errorf("provider response exceeds %d tool calls", maxResponseToolCalls)
-					}
-					newTC := tc
-					newTC.Function.Arguments = ""
-					if newTC.ID == "" {
-						newTC.ID = fmt.Sprintf("call_%d_%s", idx, db.NewUUID()[:8])
-					}
-					toolCallsMap[idx] = &newTC
-					existing = &newTC
-				} else {
-					if tc.ID != "" {
-						existing.ID = tc.ID
-					}
-					if tc.Type != "" {
-						existing.Type = tc.Type
-					}
-				}
-				argumentBuffers.append(idx, tc.Function.Arguments)
-				if tc.Function.Name != "" {
-					tcName := tool.NormalizeName(tc.Function.Name)
-					existing.Function.Name = tcName
-					emitChunkObserved(ctx, chunkChan, StreamChunk{Type: "tool_name", Content: tcName, ToolCallIndex: idx}, observer)
-				}
-				if tc.Function.Arguments != "" {
-					emitChunkObserved(ctx, chunkChan, StreamChunk{Type: "tool_call", Content: tc.Function.Arguments, ToolCallIndex: idx}, observer)
-				}
-			}
-		}
-	}
-
-	if finishReason == "" && !streamReader.Complete {
-		return buildMessage(), fmt.Errorf("provider stream ended before a completion marker: %w", ErrIncompleteResponse)
-	}
-	if finishReason == "length" || finishReason == "max_tokens" {
-		return buildMessage(), fmt.Errorf("completion terminated with finish reason %q: %w", finishReason, ErrOutputTruncated)
-	}
-	if finishReason == "content_filter" {
-		return buildMessage(), fmt.Errorf("completion terminated with finish reason %q; response is incomplete", finishReason)
-	}
-
-	assistantMsg := buildMessage()
-	if len(toolCallsMap) > 0 {
-		argumentBuffers.flush(toolCallsMap)
-		if err := validateProviderCalls(toolCallsMap); err != nil {
-			return assistantMsg, err
-		}
-		assistantMsg.ToolCalls = orderedToolCalls(toolCallsMap)
-	}
-	if !hasUsableAssistantResponse(assistantMsg) {
-		return assistantMsg, fmt.Errorf("model server closed the stream after %s without a usable answer or tool call (HTTP %d, finish reason %q): %w", time.Since(requestStarted).Round(time.Second), resp.StatusCode, finishReason, ErrEmptyResponse)
-	}
-
-	var duration time.Duration
-	if !generationStart.IsZero() {
-		duration = time.Since(generationStart)
-	}
-	if callback, ok := ctx.Value(contextKeyGenerationDuration).(func(time.Duration)); ok {
-		callback(duration)
-	}
-
-	return assistantMsg, nil
+	return p.streamNative(ctx, messages, tools, chunkChan)
 }
 
-func (p *OpenAICompatibleProvider) checkContextOrTimeout(ctx, streamCtx context.Context, timedOut *atomic.Bool, prefix string) error {
-	if timedOut.Load() && p.Config != nil && p.Config.Timeout > 0 {
-		return fmt.Errorf("%s%d seconds: %w", prefix, p.Config.Timeout, context.DeadlineExceeded)
+func (p *OpenAICompatibleProvider) checkContextOrTimeout(ctx, streamCtx context.Context, timedOut *streamWatchdogState, prefix string) error {
+	if timedOut.Load() {
+		secs := 0
+		if d := time.Duration(timedOut.duration.Load()); d > 0 {
+			secs = max(1, int(d.Round(time.Second)/time.Second))
+		} else if p.Config != nil && p.Config.Timeout > 0 {
+			secs = p.Config.Timeout
+		}
+		if secs > 0 {
+			return fmt.Errorf("%s%d seconds: %w", prefix, secs, context.DeadlineExceeded)
+		}
 	}
 	if ctx.Err() != nil {
 		return ctx.Err()

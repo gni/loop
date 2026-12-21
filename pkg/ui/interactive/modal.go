@@ -13,8 +13,10 @@ import (
 	"golang.org/x/term"
 
 	"loop/pkg/agent"
+	domainoutput "loop/pkg/domain/output"
 	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/terminal"
+	uiinput "loop/pkg/ui/input"
 	"loop/pkg/ui/style"
 )
 
@@ -27,64 +29,31 @@ type cursorHider interface {
 }
 
 func getScrollBlockReplacer(w io.Writer) scrollBlockReplacer {
-	type unwrapper interface {
-		Unwrap() io.Writer
-	}
-	curr := w
-	for curr != nil {
-		if sbr, ok := curr.(scrollBlockReplacer); ok {
-			return sbr
-		}
-		if u, ok := curr.(unwrapper); ok {
-			next := u.Unwrap()
-			if next == nil || next == curr {
-				break
-			}
-			curr = next
-		} else {
-			break
-		}
+	if sbr, ok := style.FindWriter[scrollBlockReplacer](w); ok {
+		return sbr
 	}
 	return nil
 }
 
 func getCursorHider(w io.Writer) cursorHider {
-	type unwrapper interface {
-		Unwrap() io.Writer
-	}
-	curr := w
-	for curr != nil {
-		if ch, ok := curr.(cursorHider); ok {
-			return ch
-		}
-		if u, ok := curr.(unwrapper); ok {
-			next := u.Unwrap()
-			if next == nil || next == curr {
-				break
-			}
-			curr = next
-		} else {
-			break
-		}
+	if ch, ok := style.FindWriter[cursorHider](w); ok {
+		return ch
 	}
 	return nil
 }
 
 func unwrapTerminalWriter(w io.Writer) io.Writer {
-	type unwrapper interface {
-		Unwrap() io.Writer
-	}
 	curr := w
-	for curr != nil {
-		if u, ok := curr.(unwrapper); ok {
-			next := u.Unwrap()
-			if next == nil || next == curr {
-				break
-			}
-			curr = next
-		} else {
+	for range 16 {
+		u, ok := curr.(interface{ Unwrap() io.Writer })
+		if !ok {
 			break
 		}
+		next := u.Unwrap()
+		if next == nil || next == curr {
+			break
+		}
+		curr = next
 	}
 	return curr
 }
@@ -127,6 +96,7 @@ type choiceCardStyle struct {
 	Badge      string
 	Title      string
 	FooterHint string
+	PlainTop   bool
 }
 
 func defaultChoiceCardStyle(options []ChoiceMenuOption) choiceCardStyle {
@@ -162,23 +132,10 @@ func defaultChoiceCardStyle(options []ChoiceMenuOption) choiceCardStyle {
 	}
 }
 
-// sanitizeCardLine strips ANSI escape sequences and control characters while
-// expanding tabs so single-line headers and footers never break card borders.
+// sanitizeCardLine strips ANSI escape sequences, control characters, and bidi
+// overrides so single-line headers and footers never break card borders.
 func sanitizeCardLine(s string) string {
-	s = style.StripAnsi(strings.ToValidUTF8(s, ""))
-	var b strings.Builder
-	b.Grow(len(s))
-	for _, r := range s {
-		switch {
-		case r == '\t':
-			b.WriteString("  ")
-		case r == '\r' || unicode.IsControl(r):
-			continue
-		default:
-			b.WriteRune(r)
-		}
-	}
-	return b.String()
+	return style.SanitizeSingleLine(s)
 }
 
 func renderChoiceCardFrame(theme style.UITheme, width int, card choiceCardStyle) (useBox bool, boxW, innerW int, topBorder, midBorder, botBorder string, wrapRow func(string) string) {
@@ -195,21 +152,25 @@ func renderChoiceCardFrame(theme style.UITheme, width int, card choiceCardStyle)
 	titleStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
 	footerStyle := style.NewStyle().Foreground(theme.TextMuted)
 
-	// Top border: ╭─ ? Question ──────╮
-	badgeText := sanitizeCardLine(card.Badge)
-	badgeReserve := 0
-	if badgeText != "" {
-		badgeReserve = style.CellWidth(badgeText) + 1
+	// Top border: ╭─ ? Question ──────╮ (or plain ╭─────────╮ when PlainTop is set).
+	if card.PlainTop {
+		topBorder = "  " + borderStyle.Render("╭"+strings.Repeat("─", boxW-2)+"╮")
+	} else {
+		badgeText := sanitizeCardLine(card.Badge)
+		badgeReserve := 0
+		if badgeText != "" {
+			badgeReserve = style.CellWidth(badgeText) + 1
+		}
+		titleText := style.TruncateCells(sanitizeCardLine(card.Title), max(4, boxW-10-badgeReserve))
+		headerContent := titleStyle.Render(titleText)
+		headerCells := style.CellWidth(titleText)
+		if badgeText != "" {
+			headerContent = badgeStyle.Render(badgeText) + " " + headerContent
+			headerCells += badgeReserve
+		}
+		topFill := max(1, boxW-5-headerCells)
+		topBorder = "  " + borderStyle.Render("╭─ ") + headerContent + borderStyle.Render(" "+strings.Repeat("─", topFill)+"╮")
 	}
-	titleText := style.TruncateCells(sanitizeCardLine(card.Title), max(4, boxW-10-badgeReserve))
-	headerContent := titleStyle.Render(titleText)
-	headerCells := style.CellWidth(titleText)
-	if badgeText != "" {
-		headerContent = badgeStyle.Render(badgeText) + " " + headerContent
-		headerCells += badgeReserve
-	}
-	topFill := max(1, boxW-5-headerCells)
-	topBorder = "  " + borderStyle.Render("╭─ ") + headerContent + borderStyle.Render(" "+strings.Repeat("─", topFill)+"╮")
 	midBorder = "  " + borderStyle.Render("├"+strings.Repeat("─", boxW-2)+"┤")
 
 	// Bottom border: ╰─ ↑↓ move · 1-3 pick · Enter confirm · Esc cancel ──╯
@@ -310,6 +271,7 @@ func runChoiceMenuEx(input io.Reader, output io.Writer, theme style.UITheme, pro
 
 	card := defaultChoiceCardStyle(options)
 	if len(cardOpt) > 0 {
+		card.PlainTop = cardOpt[0].PlainTop
 		if cardOpt[0].Badge != "" {
 			card.Badge = cardOpt[0].Badge
 		}
@@ -563,9 +525,8 @@ func readFreeTextAnswer(sr *SessionReader, output io.Writer, promptStyle, active
 	if _, err := fmt.Fprint(output, "\r\x1b[K", activeStyle.Render(initPrefix)); err != nil {
 		return "", true
 	}
-	var runes []rune
-	byteLen := 0
-	cursor := 0
+	var text string
+	pos := 0
 	viewStart := 0
 
 	// renderLine returns the visible single-row slice keeping cursor (including
@@ -577,42 +538,44 @@ func readFreeTextAnswer(sr *SessionReader, output io.Writer, promptStyle, active
 		}
 		prefix, prefixW := freeTextPrefix(termW)
 		avail := max(1, termW-prefixW-1)
-		if viewStart > cursor {
-			viewStart = cursor
+		if viewStart > pos {
+			viewStart = pos
+		}
+		for viewStart < len(text) && !utf8.RuneStart(text[viewStart]) {
+			viewStart++
 		}
 		cursorNeed := 1
-		if cursor < len(runes) {
-			cursorNeed = max(1, style.CellWidth(inlineWhitespaceReplacer.Replace(string(runes[cursor:cursor+1]))))
+		if pos < len(text) {
+			_, sz := utf8.DecodeRuneInString(text[pos:])
+			cursorNeed = max(1, style.CellWidth(inlineWhitespaceReplacer.Replace(text[pos:pos+sz])))
 		}
-		// Walk backwards from cursor at most maxBefore cells so large pastes stay O(width).
 		maxBefore := max(0, avail-cursorNeed)
 		usedBefore := 0
-		minStart := cursor
+		minStart := pos
 		for minStart > viewStart {
-			ch := inlineWhitespaceReplacer.Replace(string(runes[minStart-1 : minStart]))
-			cw := style.CellWidth(ch)
+			_, sz := utf8.DecodeLastRuneInString(text[:minStart])
+			cw := style.CellWidth(inlineWhitespaceReplacer.Replace(text[minStart-sz : minStart]))
 			if usedBefore+cw > maxBefore {
 				break
 			}
 			usedBefore += cw
-			minStart--
+			minStart -= sz
 		}
 		viewStart = minStart
 		end := viewStart
 		used := 0
-		for end < len(runes) {
-			ch := inlineWhitespaceReplacer.Replace(string(runes[end : end+1]))
-			cw := style.CellWidth(ch)
+		for end < len(text) {
+			_, sz := utf8.DecodeRuneInString(text[end:])
+			cw := style.CellWidth(inlineWhitespaceReplacer.Replace(text[end : end+sz]))
 			if end > viewStart && used+cw > avail {
 				break
 			}
 			used += cw
-			end++
+			end += sz
 		}
-		vis := inlineWhitespaceReplacer.Replace(string(runes[viewStart:end]))
-		if cursor < end {
-			tail := inlineWhitespaceReplacer.Replace(string(runes[cursor:end]))
-			tailCells = style.CellWidth(tail)
+		vis := inlineWhitespaceReplacer.Replace(text[viewStart:end])
+		if pos < end {
+			tailCells = style.CellWidth(inlineWhitespaceReplacer.Replace(text[pos:end]))
 		}
 		return prefix, vis, tailCells
 	}
@@ -635,172 +598,72 @@ func readFreeTextAnswer(sr *SessionReader, output io.Writer, promptStyle, active
 			return "", true
 		}
 		if pastedStr, pasted := pastedKeyText(key); pasted {
-			remaining := maxMenuInputBytes - byteLen
+			remaining := maxMenuInputBytes - len(text)
 			if remaining <= 0 {
 				continue
 			}
-			if len(pastedStr) > remaining {
-				pastedStr = pastedStr[:remaining]
-				for len(pastedStr) > 0 && !utf8.ValidString(pastedStr) {
-					pastedStr = pastedStr[:len(pastedStr)-1]
-				}
-			}
-			inserted := []rune(pastedStr)
-			if len(inserted) == 0 {
+			pastedStr = domainoutput.UTF8Prefix(pastedStr, remaining)
+			if pastedStr == "" {
 				continue
 			}
-			runes = append(runes[:cursor], append(inserted, runes[cursor:]...)...)
-			byteLen += len(pastedStr)
-			cursor += len(inserted)
+			text = text[:pos] + pastedStr + text[pos:]
+			pos += len(pastedStr)
 			if !redraw() {
 				return "", true
 			}
 			continue
 		}
+		origText, origPos := text, pos
 		switch string(key) {
 		case "\r", "\n":
 			if _, err := fmt.Fprint(output, "\r\n"); err != nil {
 				return "", true
 			}
-			return strings.TrimSpace(string(runes)), false
+			return strings.TrimSpace(text), false
 		case "\x03", "\x04", "\x1b":
 			fmt.Fprint(output, "\r\n")
 			return "", true
-		case "\x1b[D", "\x1bOD": // Left
-			if cursor > 0 {
-				cursor--
-				if !redraw() {
-					return "", true
-				}
+		case "\x1b[D", "\x1bOD":
+			pos = uiinput.MoveLeft(text, pos)
+		case "\x1b[C", "\x1bOC":
+			pos = uiinput.MoveRight(text, pos)
+		case "\x1b[1;5D", "\x1b[5D", "\x1bb":
+			pos = uiinput.MoveWordLeft(text, pos)
+		case "\x1b[1;5C", "\x1b[5C", "\x1bf":
+			pos = uiinput.MoveWordRight(text, pos)
+		case "\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~", "\x01":
+			pos = uiinput.LineHome(text, pos)
+		case "\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~", "\x05":
+			pos = uiinput.LineEnd(text, pos)
+		case "\x7f", "\x08":
+			text, pos = uiinput.Backspace(text, pos)
+		case "\x1b[3~", "\x1b[3;2~":
+			text, pos = uiinput.DeleteForward(text, pos)
+		case "\x15":
+			text, pos = uiinput.KillToStart(text, pos)
+		case "\x0b":
+			text, pos = uiinput.KillToEnd(text, pos)
+		case "\x17", "\x1b\x7f":
+			text, pos = uiinput.DeleteWordBackward(text, pos)
+		default:
+			if len(key) == 0 || key[0] == 27 {
+				continue
 			}
-			continue
-		case "\x1b[C", "\x1bOC": // Right
-			if cursor < len(runes) {
-				cursor++
-				if !redraw() {
-					return "", true
-				}
+			r, size := utf8.DecodeRune(key)
+			if unicode.IsControl(r) || (r == utf8.RuneError && size == 1) {
+				continue
 			}
-			continue
-		case "\x1b[1;5D", "\x1b[5D", "\x1bb": // Ctrl+Left / Alt+B: previous word
-			if cursor > 0 {
-				for cursor > 0 && unicode.IsSpace(runes[cursor-1]) {
-					cursor--
-				}
-				for cursor > 0 && !unicode.IsSpace(runes[cursor-1]) {
-					cursor--
-				}
-				if !redraw() {
-					return "", true
-				}
+			ins := string(r)
+			if len(ins) > maxMenuInputBytes-len(text) {
+				continue
 			}
-			continue
-		case "\x1b[1;5C", "\x1b[5C", "\x1bf": // Ctrl+Right / Alt+F: next word
-			if cursor < len(runes) {
-				for cursor < len(runes) && !unicode.IsSpace(runes[cursor]) {
-					cursor++
-				}
-				for cursor < len(runes) && unicode.IsSpace(runes[cursor]) {
-					cursor++
-				}
-				if !redraw() {
-					return "", true
-				}
-			}
-			continue
-		case "\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~", "\x01": // Home / Ctrl+A
-			if cursor != 0 {
-				cursor = 0
-				if !redraw() {
-					return "", true
-				}
-			}
-			continue
-		case "\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~", "\x05": // End / Ctrl+E
-			if cursor != len(runes) {
-				cursor = len(runes)
-				if !redraw() {
-					return "", true
-				}
-			}
-			continue
-		case "\x7f", "\x08": // Backspace
-			if cursor > 0 {
-				byteLen -= utf8.RuneLen(runes[cursor-1])
-				runes = append(runes[:cursor-1], runes[cursor:]...)
-				cursor--
-				if !redraw() {
-					return "", true
-				}
-			}
-			continue
-		case "\x1b[3~", "\x1b[3;2~": // Delete
-			if cursor < len(runes) {
-				byteLen -= utf8.RuneLen(runes[cursor])
-				runes = append(runes[:cursor], runes[cursor+1:]...)
-				if !redraw() {
-					return "", true
-				}
-			}
-			continue
-		case "\x15": // Ctrl+U: delete to start of line
-			if cursor > 0 {
-				for _, r := range runes[:cursor] {
-					byteLen -= utf8.RuneLen(r)
-				}
-				runes = runes[cursor:]
-				cursor = 0
-				if !redraw() {
-					return "", true
-				}
-			}
-			continue
-		case "\x0b": // Ctrl+K: delete to end of line
-			if cursor < len(runes) {
-				for _, r := range runes[cursor:] {
-					byteLen -= utf8.RuneLen(r)
-				}
-				runes = runes[:cursor]
-				if !redraw() {
-					return "", true
-				}
-			}
-			continue
-		case "\x17", "\x1b\x7f": // Ctrl+W / Alt+Backspace: delete previous word
-			if cursor > 0 {
-				orig := cursor
-				for cursor > 0 && unicode.IsSpace(runes[cursor-1]) {
-					cursor--
-				}
-				for cursor > 0 && !unicode.IsSpace(runes[cursor-1]) {
-					cursor--
-				}
-				for _, r := range runes[cursor:orig] {
-					byteLen -= utf8.RuneLen(r)
-				}
-				runes = append(runes[:cursor], runes[orig:]...)
-				if !redraw() {
-					return "", true
-				}
-			}
-			continue
+			text = text[:pos] + ins + text[pos:]
+			pos += len(ins)
 		}
-		if len(key) == 0 || key[0] == 27 {
-			continue
-		}
-		r, size := utf8.DecodeRune(key)
-		if unicode.IsControl(r) || (r == utf8.RuneError && size == 1) {
-			continue
-		}
-		rLen := utf8.RuneLen(r)
-		if rLen < 0 || byteLen+rLen > maxMenuInputBytes {
-			continue
-		}
-		runes = append(runes[:cursor], append([]rune{r}, runes[cursor:]...)...)
-		byteLen += rLen
-		cursor++
-		if !redraw() {
-			return "", true
+		if text != origText || pos != origPos {
+			if !redraw() {
+				return "", true
+			}
 		}
 	}
 }
@@ -1121,8 +984,7 @@ func AskUserOptionsQuestion(w io.Writer, theme style.UITheme, question string, o
 	}
 
 	selected, dismissed, freeText := runModalChoiceEx(w, theme, prompt, menuOptions, defaultIdx, choiceCardStyle{
-		Badge: "?",
-		Title: "Question",
+		PlainTop: true,
 	})
 	if dismissed {
 		return "operation cancelled by user", nil

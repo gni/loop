@@ -3,12 +3,15 @@ package agent
 import (
 	"context"
 	"crypto/sha256"
+	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/cookiejar"
 	"os"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -61,18 +64,21 @@ func (a *Agent) MCPToolServer(name string) (string, bool) {
 		}
 		return "", false
 	}
-	if a.Config == nil {
-		return "", false
-	}
-	owner := ""
-	for server := range a.Config.MCPServers {
-		if strings.HasPrefix(name, mcpToolPrefix(server)) {
-			if owner != "" {
-				return "", false
+	a.LLMProviderMu.RLock()
+	cfg := a.Config
+	var owner string
+	if cfg != nil {
+		for server := range cfg.MCPServers {
+			if strings.HasPrefix(name, mcpToolPrefix(server)) {
+				if owner != "" {
+					a.LLMProviderMu.RUnlock()
+					return "", false
+				}
+				owner = server
 			}
-			owner = server
 		}
 	}
+	a.LLMProviderMu.RUnlock()
 	return owner, owner != ""
 }
 
@@ -118,7 +124,10 @@ func (a *Agent) StartMCPServers(configs map[string]config.MCPServerConfig) error
 	if a == nil {
 		return fmt.Errorf("nil agent")
 	}
-	if a.Config == nil || !a.Config.MCP {
+	a.LLMProviderMu.RLock()
+	mcpEnabled := a.Config != nil && a.Config.MCP
+	a.LLMProviderMu.RUnlock()
+	if !mcpEnabled {
 		return nil
 	}
 
@@ -151,7 +160,7 @@ func (a *Agent) StartMCPServers(configs map[string]config.MCPServerConfig) error
 	}
 	a.MCPClientsMu.Unlock()
 
-	sort.Strings(eager)
+	slices.Sort(eager)
 
 	workers := max(min(a.GetLimits().MCPServerWorkers, len(eager)), 1)
 
@@ -174,7 +183,7 @@ func (a *Agent) StartMCPServers(configs map[string]config.MCPServerConfig) error
 	}
 	wg.Wait()
 	if len(failures) > 0 {
-		sort.Strings(failures)
+		slices.Sort(failures)
 		return fmt.Errorf("MCP startup failed: %s", strings.Join(failures, "; "))
 	}
 	return nil
@@ -184,7 +193,10 @@ func (a *Agent) LoadMCPServer(name string) (string, error) {
 	if a == nil {
 		return "", fmt.Errorf("nil agent")
 	}
-	if a.Config == nil || !a.Config.MCP {
+	a.LLMProviderMu.RLock()
+	mcpEnabled := a.Config != nil && a.Config.MCP
+	a.LLMProviderMu.RUnlock()
+	if !mcpEnabled {
 		return "", fmt.Errorf("MCP is disabled; set mcp=true")
 	}
 
@@ -202,7 +214,7 @@ func (a *Agent) LoadMCPServer(name string) (string, error) {
 			loaded = append(loaded, toolName)
 		}
 	}
-	sort.Strings(loaded)
+	slices.Sort(loaded)
 
 	if len(loaded) == 0 {
 		return fmt.Sprintf("connected MCP server '%s' (no tools reported)", name), nil
@@ -214,12 +226,7 @@ func (a *Agent) DeferredMCPServers() []string {
 	a.MCPClientsMu.Lock()
 	defer a.MCPClientsMu.Unlock()
 
-	names := make([]string, 0, len(a.mcpPending))
-	for name := range a.mcpPending {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	return names
+	return slices.Sorted(maps.Keys(a.mcpPending))
 }
 
 func (a *Agent) connectServer(ctx context.Context, name string, cfg config.MCPServerConfig, generation int) (*mcpClient, error) {
@@ -403,12 +410,18 @@ func (a *Agent) ResolveUnknownTool(name string) (tool.ToolExecutor, bool) {
 }
 
 func (a *Agent) connectMCPServer(ctx context.Context, name string) (*mcpClient, error) {
-	a.MCPClientsMu.Lock()
-	if a.Config == nil || !a.Config.MCP {
-		a.MCPClientsMu.Unlock()
+	a.LLMProviderMu.RLock()
+	mcpEnabled := a.Config != nil && a.Config.MCP
+	var cfg config.MCPServerConfig
+	var exists bool
+	if mcpEnabled {
+		cfg, exists = a.Config.MCPServers[name]
+	}
+	a.LLMProviderMu.RUnlock()
+	if !mcpEnabled {
 		return nil, fmt.Errorf("MCP is disabled; set mcp=true")
 	}
-	cfg, exists := a.Config.MCPServers[name]
+	a.MCPClientsMu.Lock()
 	generation := a.mcpGeneration
 	a.MCPClientsMu.Unlock()
 
@@ -424,28 +437,26 @@ func (a *Agent) connectMCPServer(ctx context.Context, name string) (*mcpClient, 
 func (a *Agent) newMCPClient(name string, cfg config.MCPServerConfig) (*mcpClient, error) {
 	connectTimeout := a.GetLimits().MCPConnectTimeout
 
-	var transport *http.Transport
-	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
-		transport = base.Clone()
-	} else {
-		transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
-	}
+	var tlsConfig *tls.Config
 	a.LLMProviderMu.RLock()
 	cfgSnapshot := a.Config
 	a.LLMProviderMu.RUnlock()
 	if cfgSnapshot != nil && (cfgSnapshot.CAFile != "" || cfgSnapshot.CertFile != "" || cfgSnapshot.KeyFile != "" || !cfgSnapshot.TLSVerify) {
-		tlsConfig, err := config.GetTLSConfig(cfgSnapshot)
+		var err error
+		tlsConfig, err = config.GetTLSConfig(cfgSnapshot)
 		if err != nil {
 			return nil, fmt.Errorf("MCP server '%s' TLS configuration error: %w", name, err)
 		}
-		if tlsConfig != nil {
-			transport.TLSClientConfig = tlsConfig
-		}
 	}
 
-	mcpHTTPClient := &http.Client{
+	var jar http.CookieJar
+	if j, err := cookiejar.New(nil); err == nil {
+		jar = j
+	}
+	mcpHTTPClient, err := transporthttp.NewClient(transporthttp.ClientOptions{
+		TLSConfig: tlsConfig,
 		Timeout:   a.GetLimits().MCPRequestTimeout,
-		Transport: transport,
+		Jar:       jar,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 10 {
 				return fmt.Errorf("stopped after 10 redirects")
@@ -455,9 +466,9 @@ func (a *Agent) newMCPClient(name string, cfg config.MCPServerConfig) (*mcpClien
 			}
 			return nil
 		},
-	}
-	if jar, err := cookiejar.New(nil); err == nil {
-		mcpHTTPClient.Jar = jar
+	})
+	if err != nil {
+		return nil, err
 	}
 
 	lifetime := a.Lifetime

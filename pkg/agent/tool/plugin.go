@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,46 +112,35 @@ func dedupeExistingDirs(candidates []string) []string {
 	return dirs
 }
 
-func PluginSearchDirs(workspaceRoot string) []string {
-	var candidates []string
+func addonSearchDirs(workspaceRoot, kind string, workspaceFirst bool) []string {
+	var workspaceDirs, homeDirs []string
 	if workspaceRoot != "" {
-		candidates = append(candidates,
-			filepath.Join(workspaceRoot, ".loop", "plugins"),
-			filepath.Join(workspaceRoot, "plugins"),
-			filepath.Join(workspaceRoot, "addons", "plugins"),
+		workspaceDirs = []string{
+			filepath.Join(workspaceRoot, ".loop", kind),
+			filepath.Join(workspaceRoot, kind),
+			filepath.Join(workspaceRoot, "addons", kind),
 			filepath.Join(workspaceRoot, "addons"),
-		)
+		}
 	}
 	if home, err := os.UserHomeDir(); err == nil {
-		candidates = append(candidates,
-			filepath.Join(home, ".loop", "plugins"),
-			filepath.Join(home, ".loop", "addons", "plugins"),
+		homeDirs = []string{
+			filepath.Join(home, ".loop", kind),
+			filepath.Join(home, ".loop", "addons", kind),
 			filepath.Join(home, ".loop", "addons"),
-		)
+		}
 	}
+	if workspaceFirst {
+		return dedupeExistingDirs(append(workspaceDirs, homeDirs...))
+	}
+	return dedupeExistingDirs(append(homeDirs, workspaceDirs...))
+}
 
-	return dedupeExistingDirs(candidates)
+func PluginSearchDirs(workspaceRoot string) []string {
+	return addonSearchDirs(workspaceRoot, "plugins", true)
 }
 
 func ExtensionSearchDirs(workspaceRoot string) []string {
-	var candidates []string
-	if home, err := os.UserHomeDir(); err == nil {
-		candidates = append(candidates,
-			filepath.Join(home, ".loop", "extensions"),
-			filepath.Join(home, ".loop", "addons", "extensions"),
-			filepath.Join(home, ".loop", "addons"),
-		)
-	}
-	if workspaceRoot != "" {
-		candidates = append(candidates,
-			filepath.Join(workspaceRoot, ".loop", "extensions"),
-			filepath.Join(workspaceRoot, "extensions"),
-			filepath.Join(workspaceRoot, "addons", "extensions"),
-			filepath.Join(workspaceRoot, "addons"),
-		)
-	}
-
-	return dedupeExistingDirs(candidates)
+	return addonSearchDirs(workspaceRoot, "extensions", false)
 }
 
 func HasPluginDescriptor(pluginPath string) (string, bool) {
@@ -175,6 +165,11 @@ func RegisterPluginsContext(ctx context.Context, registry *ToolRegistry, dir str
 	if err != nil {
 		return err
 	}
+	root, err := os.OpenRoot(absDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
 
 	entries, err := os.ReadDir(absDir)
 	if err != nil {
@@ -189,21 +184,28 @@ func RegisterPluginsContext(ctx context.Context, registry *ToolRegistry, dir str
 			continue
 		}
 
-		pluginPath := filepath.Join(absDir, entry.Name())
-		info, err := os.Stat(pluginPath)
-		if err != nil || info.Mode()&0111 == 0 {
+		name := entry.Name()
+		pluginPath := filepath.Join(absDir, name)
+		info, err := root.Lstat(name)
+		if err != nil || !info.Mode().IsRegular() || info.Mode()&0111 == 0 {
 			continue
 		}
 
 		var jsonBytes []byte
-		if descPath, ok := HasPluginDescriptor(pluginPath); ok {
-			info, statErr := os.Lstat(descPath)
-			if statErr != nil || !info.Mode().IsRegular() || info.Size() > maxPluginDescriptorBytes {
+		for _, descName := range []string{name + ".json", strings.TrimSuffix(name, filepath.Ext(name)) + ".json"} {
+			descInfo, statErr := root.Lstat(descName)
+			if statErr != nil || !descInfo.Mode().IsRegular() || descInfo.Size() > maxPluginDescriptorBytes {
 				continue
 			}
-			jsonBytes, err = storage.ReadFile(descPath, maxPluginDescriptorBytes)
-			if err != nil {
+			f, openErr := root.Open(descName)
+			if openErr != nil {
 				continue
+			}
+			data, readErr := io.ReadAll(io.LimitReader(storage.NewContextReader(ctx, f), maxPluginDescriptorBytes+1))
+			_ = f.Close()
+			if readErr == nil && len(data) <= maxPluginDescriptorBytes {
+				jsonBytes = data
+				break
 			}
 		}
 

@@ -14,6 +14,7 @@ import (
 	"loop/pkg/ui/commands"
 	"loop/pkg/ui/interceptor"
 	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/chrome"
 	"loop/pkg/ui/style"
 )
 
@@ -35,7 +36,7 @@ func renderTurnPromptHeader(
 	if !live.ShowReasoningBadge {
 		effort = "hidden"
 	}
-	fmt.Fprint(w, render.FormatPromptSeparatorWithAuto(live.ShowThinking, effort, live.ShowAutoBadge, live.AutoApprove, theme, width, branch))
+	fmt.Fprint(w, chrome.FormatPromptSeparatorWithAuto(live.ShowThinking, effort, live.ShowAutoBadge, live.AutoApprove, theme, width, branch))
 
 	promptStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
 	textStyle := style.NewStyle().Foreground(theme.Text)
@@ -49,9 +50,9 @@ func renderTurnPromptHeader(
 			queueInfo = fmt.Sprintf(" [from queue - %d remaining]", remaining)
 		}
 		queueBadge := style.NewStyle().Foreground(theme.Highlight).Bold(true).Render(queueInfo)
-		fmt.Fprintf(w, "%s%s%s\n", promptStyle.Render(promptPrefix), textStyle.Render(line), queueBadge)
+		fmt.Fprintf(w, "%s%s%s\n", promptStyle.Render(promptPrefix), textStyle.Render(style.SanitizeTerminalText(line)), queueBadge)
 	} else {
-		fmt.Fprintf(w, "%s%s\n", promptStyle.Render(promptPrefix), textStyle.Render(line))
+		fmt.Fprintf(w, "%s%s\n", promptStyle.Render(promptPrefix), textStyle.Render(style.SanitizeTerminalText(line)))
 	}
 
 	divider := style.ActivityDivider(theme)

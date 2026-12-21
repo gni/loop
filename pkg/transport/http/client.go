@@ -39,6 +39,91 @@ type ResilientClient struct {
 	config RetryConfig
 }
 
+// ClientOptions configures a cloned standard HTTP client.
+type ClientOptions struct {
+	Base                *http.Client
+	TLSConfig           *tls.Config
+	Timeout             time.Duration
+	MinIdleConnsPerHost int
+	NoRedirect          bool
+	CheckRedirect       func(req *http.Request, via []*http.Request) error
+	Jar                 http.CookieJar
+	// RequireTransportClone causes NewClient to return an error when Base uses
+	// a custom RoundTripper and TLSConfig must be applied.
+	RequireTransportClone bool
+}
+
+// NoRedirect prevents an HTTP client from following redirects.
+func NoRedirect(*http.Request, []*http.Request) error {
+	return http.ErrUseLastResponse
+}
+
+// NewTransport clones http.DefaultTransport (falling back to a fresh proxy-aware
+// transport) and applies optional TLS and idle-connection settings.
+func NewTransport(tlsConfig *tls.Config, minIdleConnsPerHost int) *http.Transport {
+	var transport *http.Transport
+	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
+		transport = base.Clone()
+	} else {
+		transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+	}
+	transport.TLSClientConfig = tlsConfig
+	if minIdleConnsPerHost > 0 {
+		transport.MaxIdleConnsPerHost = max(transport.MaxIdleConnsPerHost, minIdleConnsPerHost)
+	}
+	return transport
+}
+
+// WithoutRedirects returns a shallow copy of client (or http.DefaultClient when
+// nil) configured never to follow redirects.
+func WithoutRedirects(client *http.Client) *http.Client {
+	if client == nil {
+		client = http.DefaultClient
+	}
+	cloned := *client
+	cloned.CheckRedirect = NoRedirect
+	return &cloned
+}
+
+// NewClient clones Base (or creates a new client) with a cloned transport,
+// TLS settings, timeout, cookie jar, and redirect policy.
+func NewClient(opts ClientOptions) (*http.Client, error) {
+	var client http.Client
+	if opts.Base != nil {
+		client = *opts.Base
+	}
+	baseRT := client.Transport
+	if baseRT == nil {
+		baseRT = http.DefaultTransport
+	}
+	if transport, ok := baseRT.(*http.Transport); ok && transport != nil {
+		cloned := transport.Clone()
+		if opts.TLSConfig != nil {
+			cloned.TLSClientConfig = opts.TLSConfig
+		}
+		if opts.MinIdleConnsPerHost > 0 {
+			cloned.MaxIdleConnsPerHost = max(cloned.MaxIdleConnsPerHost, opts.MinIdleConnsPerHost)
+		}
+		client.Transport = cloned
+	} else if baseRT == nil {
+		client.Transport = NewTransport(opts.TLSConfig, opts.MinIdleConnsPerHost)
+	} else if opts.RequireTransportClone && opts.TLSConfig != nil {
+		return nil, errors.New("cannot change TLS settings on a custom HTTP transport")
+	}
+	if opts.Timeout > 0 {
+		client.Timeout = opts.Timeout
+	}
+	if opts.Jar != nil {
+		client.Jar = opts.Jar
+	}
+	if opts.CheckRedirect != nil {
+		client.CheckRedirect = opts.CheckRedirect
+	} else if opts.NoRedirect {
+		client.CheckRedirect = NoRedirect
+	}
+	return &client, nil
+}
+
 // NewResilientClient instantiates a resilient HTTP wrapper.
 func NewResilientClient(cfg RetryConfig) *ResilientClient {
 	if cfg.MaxRetries < 0 {
@@ -51,11 +136,7 @@ func NewResilientClient(cfg RetryConfig) *ResilientClient {
 		cfg.Client = http.DefaultClient
 	}
 	if cfg.Client.CheckRedirect == nil {
-		cloned := *cfg.Client
-		cloned.CheckRedirect = func(*http.Request, []*http.Request) error {
-			return http.ErrUseLastResponse
-		}
-		cfg.Client = &cloned
+		cfg.Client = WithoutRedirects(cfg.Client)
 	}
 	return &ResilientClient{config: cfg}
 }

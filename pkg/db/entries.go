@@ -182,7 +182,7 @@ func (s *JSONLStore) LatestForWorkspaceContext(ctx context.Context, workspace st
 		if err != nil {
 			continue
 		}
-		scanner := newJSONLScanner(contextReader{ctx, f})
+		scanner := newJSONLScanner(contextReader(ctx, f))
 		var sessionWorkspace string
 		for scanner.Scan() {
 			line := bytes.TrimSpace(scanner.Bytes())
@@ -272,7 +272,7 @@ func (s *JSONLStore) ImportContext(ctx context.Context, reader io.Reader) (strin
 	}
 	defer os.Remove(f.Name())
 	defer f.Close()
-	size, err := io.Copy(f, io.LimitReader(contextReader{ctx, reader}, (64<<20)+1))
+	size, err := io.Copy(f, io.LimitReader(contextReader(ctx, reader), (64<<20)+1))
 	if err != nil {
 		return "", err
 	}
@@ -308,15 +308,14 @@ func (s *JSONLStore) ImportContext(ctx context.Context, reader io.Reader) (strin
 	if err := f.Truncate(0); err != nil {
 		return "", err
 	}
-	encoder := json.NewEncoder(f)
-	if err := encoder.Encode(header); err != nil {
+	if err := writeSessionLine(s.core.dir, f, header); err != nil {
 		return "", err
 	}
 	for _, entry := range entries {
 		if err := ctx.Err(); err != nil {
 			return "", err
 		}
-		if err := encoder.Encode(entry); err != nil {
+		if err := writeSessionLine(s.core.dir, f, entry); err != nil {
 			return "", err
 		}
 	}

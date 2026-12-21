@@ -11,7 +11,7 @@ import (
 )
 
 func (c *mcpClient) startHTTP() error {
-	c.isHTTP = true
+	c.transport = mcpTransportHTTP
 	c.postURL = c.config.URL
 	return c.completeHandshake()
 }

@@ -3,6 +3,7 @@ package task
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -78,7 +79,7 @@ func ProgressReport(state *State, inspect bool) Report {
 	}
 	if inspect {
 		r.Summary = state.Summary
-		r.Remaining = append([]string(nil), state.Remaining...)
+		r.Remaining = slices.Clone(state.Remaining)
 	}
 	return r
 }

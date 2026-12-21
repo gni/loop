@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -75,10 +76,20 @@ func handleClearCommand(
 	}
 	resetConversationState(a, kiReader)
 	clearSessionWork(a, w)
+	id := ""
+	if currentSessionID != nil {
+		id = *currentSessionID
+	}
 	a.MessagesMu.Lock()
 	*messages = freshMessages
 	a.MessagesMu.Unlock()
 	a.SyncSessionSystemPrompt(messages, "")
+	if a.SyncSessionState != nil {
+		_ = a.SyncSessionState(freshMessages, a.ToolSelection, id, false)
+	}
+	ui.GetUI().StateMu.Lock()
+	ui.GetUI().State.SessionLabel = ""
+	ui.GetUI().StateMu.Unlock()
 	if ch, ok := rlHistory.(interface{ Clear() }); ok {
 		ch.Clear()
 	}
@@ -185,12 +196,9 @@ func handleSessionCommand(
 			if s.SessionID == *currentSessionID {
 				activeMarker = " (active)"
 			}
-			previewText := style.TruncateRunes(strings.TrimSpace(s.Preview), 40)
-			timestamp := s.Timestamp
-			if len(timestamp) > 16 {
-				timestamp = timestamp[:16]
-			}
-			fmt.Fprintf(w, "  - %s [%s] (%d messages) - %s%s\n", s.SessionID, timestamp, s.MsgCount, previewText, activeMarker)
+			previewText := style.TruncateRunes(style.SanitizeSingleLine(s.Preview), 40)
+			timestamp := style.TruncateRunes(style.SanitizeSingleLine(s.Timestamp), 16)
+			fmt.Fprintf(w, "  - %s [%s] (%d messages) - %s%s\n", style.SanitizeSingleLine(s.SessionID), timestamp, s.MsgCount, previewText, activeMarker)
 		}
 
 	case "new":
@@ -234,8 +242,11 @@ func handleSessionCommand(
 			fmt.Fprintf(w, "error: session '%s' already exists.\n", branchID)
 			return
 		}
+		a.MessagesMu.RLock()
+		snapshot := slices.Clone(*messages)
+		a.MessagesMu.RUnlock()
 		hasContent := false
-		for _, msg := range *messages {
+		for _, msg := range snapshot {
 			if msg.HasConversationContent() {
 				hasContent = true
 				break
@@ -245,13 +256,17 @@ func handleSessionCommand(
 			fmt.Fprintln(w, "there is no conversation to branch yet.")
 			return
 		}
-		if err := db.RewriteSessionContext(a.Context(), branchID, *messages); err != nil {
-			fmt.Fprintf(w, "cannot branch session %q: %v\n", branchID, err)
+		if err := db.RewriteSessionContext(a.Context(), branchID, snapshot); err != nil {
+			fmt.Fprintf(w, "cannot branch session %q: %v\n", style.SanitizeSingleLine(branchID), err)
 			return
 		}
 		*currentSessionID = branchID
 		a.SetActiveSessionID(branchID)
-		fmt.Fprintf(w, "successfully branched session into '%s'. active session is now '%s'.\n", branchID, branchID)
+		a.SyncSessionSystemPrompt(messages, "")
+		if a.SyncSessionState != nil {
+			_ = a.SyncSessionState(snapshot, a.ToolSelection, branchID, false)
+		}
+		fmt.Fprintf(w, "successfully branched session into '%s'. active session is now '%s'.\n", style.SanitizeSingleLine(branchID), style.SanitizeSingleLine(branchID))
 		ui.DrawStatusBar(os.Stderr, *theme)
 
 	case "rename":
@@ -293,12 +308,13 @@ func handleSessionCommand(
 			return
 		}
 
-		input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
-		defer cleanup()
-
-		ui.ShutdownStatusBar(os.Stderr)
-		selected, startNew, err := isession.RunSessionExplorerContext(commandContext(a, kiReader), *theme, input, output)
-		ui.InitStatusBar(os.Stderr)
+		var selected string
+		var startNew bool
+		err := runCommandModal(kiReader, func(input io.Reader, output io.Writer) error {
+			var runErr error
+			selected, startNew, runErr = isession.RunSessionExplorerContext(commandContext(a, kiReader), *theme, input, output)
+			return runErr
+		})
 		sessionChanged := false
 		if err == nil {
 			if startNew {

@@ -1,6 +1,10 @@
 package runtime
 
-import "loop/pkg/domain/message"
+import (
+	"slices"
+
+	"loop/pkg/domain/message"
+)
 
 // Running checks execution state without copying queues or conversation data.
 func (s *Session) Running() bool {
@@ -13,7 +17,7 @@ func (s *Session) Running() bool {
 func (s *Session) Status() State {
 	s.mu.Lock()
 	state := State{ID: s.ID, Workspace: s.Workspace, Running: s.running, Closed: s.closed,
-		Steering: append([]string(nil), s.steering...), FollowUp: append([]string(nil), s.followUp...)}
+		Steering: slices.Clone(s.steering), FollowUp: slices.Clone(s.followUp)}
 	state.Name, _ = s.Agent.SessionNameSnapshot()
 	s.mu.Unlock()
 	s.Agent.LLMProviderMu.RLock()

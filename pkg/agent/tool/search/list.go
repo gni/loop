@@ -120,7 +120,7 @@ func listDirectoryTreeWithLimits(ctx context.Context, dirPath, workspaceRoot str
 		offset = 1
 	}
 
-	gitIgnore := compileGitIgnore(workspaceRoot, LoadGitIgnore(workspaceRoot))
+	gitIgnore := loadCompiledGitIgnore(workspaceRoot)
 	explicitIgnored := gitIgnore.isExplicitIgnoredRoot(dirPath, true)
 
 	relBase, err := filepath.Rel(workspaceRoot, dirPath)

@@ -19,6 +19,7 @@ import (
 	"loop/pkg/crypt"
 	"loop/pkg/storage"
 	transporthttp "loop/pkg/transport/http"
+	"slices"
 )
 
 type Credential struct {
@@ -47,30 +48,15 @@ func (e *refreshRequestCanceled) Error() string { return e.cause.Error() }
 func (e *refreshRequestCanceled) Unwrap() error { return e.cause }
 
 type cachedFile struct {
-	size        int64
-	modified    time.Time
-	identity    os.FileInfo
-	changeStamp int64
-	stampKnown  bool
+	stamp storage.FileStamp
 }
 
 func cacheFile(info os.FileInfo) cachedFile {
-	stamp, known := storage.FileChangeStamp(info)
-	return cachedFile{
-		size:        info.Size(),
-		modified:    info.ModTime(),
-		identity:    info,
-		changeStamp: stamp,
-		stampKnown:  known,
-	}
+	return cachedFile{stamp: storage.NewFileStamp(info)}
 }
 
 func (c cachedFile) matches(info os.FileInfo) bool {
-	if c.size != info.Size() || !c.modified.Equal(info.ModTime()) || c.identity == nil || !os.SameFile(c.identity, info) {
-		return false
-	}
-	stamp, known := storage.FileChangeStamp(info)
-	return c.stampKnown == known && (!known || c.changeStamp == stamp)
+	return c.stamp.Matches(info)
 }
 
 type Store struct {
@@ -90,13 +76,8 @@ var (
 )
 
 func newSecureHTTPClient() *http.Client {
-	var transport http.RoundTripper
-	if base, ok := http.DefaultTransport.(*http.Transport); ok {
-		transport = base.Clone()
-	}
-	return &http.Client{
-		Timeout:   30 * time.Second,
-		Transport: transport,
+	client, _ := transporthttp.NewClient(transporthttp.ClientOptions{
+		Timeout: 30 * time.Second,
 		CheckRedirect: func(req *http.Request, via []*http.Request) error {
 			if len(via) >= 5 {
 				return fmt.Errorf("too many authentication redirects")
@@ -109,7 +90,8 @@ func newSecureHTTPClient() *http.Client {
 			}
 			return nil
 		},
-	}
+	})
+	return client
 }
 
 func NewStore(path string) *Store {
@@ -342,7 +324,7 @@ func (s *Store) Resolve(ctx context.Context, name string, profile config.Provide
 		if start {
 			// The worker can outlive this caller; own its OAuth settings.
 			oauth := *profile.OAuth
-			oauth.Scopes = append([]string(nil), profile.OAuth.Scopes...)
+			oauth.Scopes = slices.Clone(profile.OAuth.Scopes)
 			profile.OAuth = &oauth
 			go s.runCredentialRefresh(ctx, name, profile, credential, attempt)
 		}

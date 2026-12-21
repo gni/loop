@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"loop/pkg/domain/limits"
+	"loop/pkg/domain/output"
 	domaintool "loop/pkg/domain/tool"
 )
 
@@ -22,33 +23,13 @@ type HeadTruncation struct {
 // UTF8SafePrefix returns the longest prefix of s that is at most maxBytes long
 // and ends on a UTF-8 boundary.
 func UTF8SafePrefix(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	if len(s) <= maxBytes {
-		return s
-	}
-	n := maxBytes
-	for n > 0 && s[n]&0xC0 == 0x80 {
-		n--
-	}
-	return s[:n]
+	return output.UTF8Prefix(s, maxBytes)
 }
 
 // UTF8SafeSuffix returns the longest suffix of s that is at most maxBytes long
 // and starts on a UTF-8 boundary.
 func UTF8SafeSuffix(s string, maxBytes int) string {
-	if maxBytes <= 0 {
-		return ""
-	}
-	if len(s) <= maxBytes {
-		return s
-	}
-	n := len(s) - maxBytes
-	for n < len(s) && s[n]&0xC0 == 0x80 {
-		n++
-	}
-	return s[n:]
+	return output.UTF8Suffix(s, maxBytes)
 }
 
 // TruncateLine caps a single line at maxRunes characters.

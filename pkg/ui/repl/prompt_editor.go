@@ -7,7 +7,9 @@ import (
 
 	"loop/pkg/agent"
 	"loop/pkg/ui"
+	"loop/pkg/ui/input"
 	"loop/pkg/ui/interceptor"
+	"slices"
 )
 
 type slashMenuController interface {
@@ -106,14 +108,14 @@ func (e *PromptEditor) ReadLine() (string, error) {
 						}
 					}
 					if len(pending) > 0 {
-						e.pending = append([]byte(nil), pending...)
+						e.pending = slices.Clone(pending)
 					}
 					return line, nil
 				case '\x04':
 					pending = pending[1:]
 					if len(line) == 0 {
 						if len(pending) > 0 {
-							e.pending = append([]byte(nil), pending...)
+							e.pending = slices.Clone(pending)
 						}
 						return "", io.EOF
 					}
@@ -132,7 +134,7 @@ func (e *PromptEditor) ReadLine() (string, error) {
 					dirty = false
 					continue
 				case '\x1b':
-					consumed, bareEsc := consumeEscapeSequence(pending)
+					consumed, bareEsc := input.ConsumeEscapeBytes(pending)
 					pending = pending[consumed:]
 					if bareEsc && e.menu != nil && e.menu.SlashMenuActive() {
 						e.menu.CloseSlashMenu()
@@ -247,45 +249,5 @@ func (e *PromptEditor) triggerRedraw() {
 	}
 	if e.reader != nil && e.reader.OnRedrawScreen != nil {
 		e.reader.OnRedrawScreen()
-	}
-}
-
-// consumeEscapeSequence returns the byte count of an unhandled escape sequence
-// starting at data[0] == 0x1b, and reports whether it was a bare Escape key.
-func consumeEscapeSequence(data []byte) (int, bool) {
-	if len(data) <= 1 {
-		return len(data), true
-	}
-	switch data[1] {
-	case '[':
-		if len(data) == 2 {
-			return 2, false
-		}
-		if data[2] == 'M' {
-			return min(len(data), 6), false
-		}
-		if data[2] == '[' {
-			return min(len(data), 4), false
-		}
-		for i := 2; i < len(data); i++ {
-			if data[i] >= 0x40 && data[i] <= 0x7e {
-				return i + 1, false
-			}
-		}
-		return len(data), false
-	case 'O':
-		return min(len(data), 3), false
-	case ']', 'P', 'X', '^', '_':
-		for i := 2; i < len(data); i++ {
-			if data[1] == ']' && data[i] == '\a' {
-				return i + 1, false
-			}
-			if data[i] == '\x1b' && i+1 < len(data) && data[i+1] == '\\' {
-				return i + 2, false
-			}
-		}
-		return len(data), false
-	default:
-		return 2, false
 	}
 }

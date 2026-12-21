@@ -8,6 +8,7 @@ import (
 	"loop/pkg/agent"
 	"loop/pkg/crypt"
 	"loop/pkg/resources"
+	"loop/pkg/ui/style"
 )
 
 func handleCryptCommand(a *agent.Agent, parts []string, w io.Writer) {
@@ -62,7 +63,7 @@ func handleCryptCommand(a *agent.Agent, parts []string, w io.Writer) {
 		}
 		digest := bundle.DigestSHA3
 		if len(digest) > 16 {
-			digest = digest[:16]
+			digest = style.TruncateRunes(digest, 16)
 		}
 		fmt.Fprintf(w, "OK: hybrid PQC challenge-response verified (suite=%s key_id=%s digest=%s)\n",
 			bundle.Suite, bundle.KeyID, digest)

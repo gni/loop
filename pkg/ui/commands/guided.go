@@ -66,7 +66,7 @@ func handleGuidedCommand(
 		return
 	}
 
-	if a.ConfigPath != "" && a.Config != nil {
+	if a.ConfigPath != "" {
 		saveConfigUpdate(a, w)
 	}
 	stateStr := "disabled"
@@ -131,9 +131,15 @@ func handleUndoCommand(
 	*messages = remaining
 	a.MessagesMu.Unlock()
 
+	a.ResetSessionApproval()
+	if kiReader != nil {
+		kiReader.ResetTypeAhead()
+		kiReader.ClearQueue()
+		kiReader.NotifyQueueChanged()
+	}
 	a.SyncSessionSystemPrompt(messages, "")
 	if a.SyncSessionState != nil {
-		if err := a.SyncSessionState(*messages, a.ToolSelection, id, false); err != nil {
+		if err := a.SyncSessionState(remaining, a.ToolSelection, id, false); err != nil {
 			fmt.Fprintf(w, "turn removed, but could not sync runtime state: %v\n", err)
 		}
 	}

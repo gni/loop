@@ -9,6 +9,7 @@ import (
 
 	"loop/pkg/agent/run"
 	"loop/pkg/agent/tool"
+	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 )
@@ -30,7 +31,7 @@ func TestRequestHistoryKeepsSourceAndCalibratesMergedTurns(t *testing.T) {
 		{Role: "tool", Name: "READ_FILE", ToolCallID: "a", Content: "Code", ContentBlocks: []message.ContentBlock{{Type: "text", Text: "More"}}},
 	}
 	before := message.CloneAll(history)
-	tools := []tool.Tool{tool.NewReadTool().Definition()}
+	tools := []tool.Tool{filetool.NewReadTool().Definition()}
 	prepared := inferenceMessages(ctx, history)
 	if !isPinnedInstruction(prepared[1]) || !isPinnedInstruction(prepared[2]) {
 		t.Fatal("lost the task or a later user instruction")

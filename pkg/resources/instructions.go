@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"loop/pkg/storage"
+	"slices"
 )
 
 const (
@@ -35,10 +36,8 @@ type cachedAncestors struct {
 }
 
 type cachedTextFile struct {
-	changeStamp int64
-	modTime     time.Time
-	size        int64
-	content     string
+	stamp   storage.FileStamp
+	content string
 }
 
 var (
@@ -62,8 +61,8 @@ func ReadCachedTextFile(path string, maxBytes int64) (string, bool, error) {
 		return "", true, fmt.Errorf("file exceeds %d KiB", maxBytes>>10)
 	}
 	instructionsCacheMu.Lock()
-	stamp, known := storage.FileChangeStamp(info)
-	if cached, ok := fileContentCache[path]; ok && known && cached.changeStamp == stamp && cached.modTime.Equal(info.ModTime()) && cached.size == info.Size() {
+	stamp := storage.NewFileStamp(info)
+	if cached, ok := fileContentCache[path]; ok && cached.stamp.Matches(info) {
 		instructionsCacheMu.Unlock()
 		return cached.content, true, nil
 	}
@@ -75,7 +74,10 @@ func ReadCachedTextFile(path string, maxBytes int64) (string, bool, error) {
 	}
 	text := string(data)
 	instructionsCacheMu.Lock()
-	fileContentCache[path] = cachedTextFile{changeStamp: stamp, modTime: info.ModTime(), size: info.Size(), content: text}
+	if len(fileContentCache) >= 256 {
+		clear(fileContentCache)
+	}
+	fileContentCache[path] = cachedTextFile{stamp: stamp, content: text}
 	instructionsCacheMu.Unlock()
 	return text, true, nil
 }
@@ -87,7 +89,7 @@ func Ancestors(workspace string) []string {
 	now := time.Now()
 	instructionsCacheMu.Lock()
 	if cached, ok := ancestorsCache[clean]; ok && now.Sub(cached.checkedAt) < time.Second {
-		out := append([]string(nil), cached.dirs...)
+		out := slices.Clone(cached.dirs)
 		instructionsCacheMu.Unlock()
 		return out
 	}
@@ -114,7 +116,10 @@ func Ancestors(workspace string) []string {
 	}
 
 	instructionsCacheMu.Lock()
-	ancestorsCache[clean] = cachedAncestors{checkedAt: now, dirs: append([]string(nil), directories...)}
+	if len(ancestorsCache) >= 128 {
+		clear(ancestorsCache)
+	}
+	ancestorsCache[clean] = cachedAncestors{checkedAt: now, dirs: slices.Clone(directories)}
 	instructionsCacheMu.Unlock()
 	return directories
 }

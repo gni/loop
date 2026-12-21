@@ -4,11 +4,11 @@ import (
 	"sort"
 	"strings"
 
-	"loop/pkg/agent/tool"
 	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/message"
+	domaintool "loop/pkg/domain/tool"
 )
 
 // ContextBudget describes the last preflight allocation. Breakdown values are
@@ -53,7 +53,7 @@ func contextUnitsFor(messages []db.Message, includeReasoning bool) []contextUnit
 	for index, msg := range messages {
 		if match, ok := matcher.Next(msg); ok {
 			call := match.Call
-			name := tool.NormalizeName(call.Function.Name)
+			name := domaintool.NormalizeName(call.Function.Name)
 			if name == "read" || name == "edit" || name == "write" {
 				if path := filetool.ExtractFilePath(call.Function.Arguments); path != "" {
 					latestFiles[path] = index
@@ -173,7 +173,7 @@ func allocateContextFor(messages []db.Message, limit int, includeReasoning bool)
 			continue
 		}
 		if msg.Role != "user" {
-			placeholder := db.Message{Role: "user", ContextKind: "runtime", Content: "[earlier conversation context omitted]"}
+			placeholder := db.Message{Role: "user", ContextKind: "runtime", Content: message.OmittedContextPlaceholder}
 			output = append(output, db.Message{})
 			copy(output[i+1:], output[i:])
 			output[i] = placeholder

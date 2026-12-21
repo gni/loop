@@ -48,7 +48,7 @@ func DrawConsoleControls(w io.Writer, options ConsoleControls) {
 		tag := fmt.Sprintf("[queue: %d]", options.QueueLength)
 		queueBadgeCells = style.CellWidth(tag)
 		if options.QueueHovered {
-			promptStr = hoverButtonStyle(options.Theme, options.Theme.Highlight).Render(tag) + " " + options.Theme.PromptStyle().Render(options.PromptPrefix)
+			promptStr = style.HoverButtonStyle(options.Theme, options.Theme.Highlight).Render(tag) + " " + options.Theme.PromptStyle().Render(options.PromptPrefix)
 		}
 	}
 	prefixLen := style.CellWidth(prefix)

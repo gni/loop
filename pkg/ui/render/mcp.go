@@ -3,7 +3,8 @@ package render
 import (
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"loop/pkg/config"
@@ -11,10 +12,6 @@ import (
 	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/style"
 )
-
-func mcpDisplayText(text string) string {
-	return strings.Join(strings.Fields(SanitizeTerminalText(text)), " ")
-}
 
 func RenderMCPStartupErrors(w io.Writer, startErrors map[string]error, theme style.UITheme) {
 	var names []string
@@ -26,7 +23,7 @@ func RenderMCPStartupErrors(w io.Writer, startErrors map[string]error, theme sty
 	if len(names) == 0 {
 		return
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	width := max(1, markdown.RenderWidth(w)-2)
 	title := style.NewStyle().Foreground(theme.Error).Bold(true)
 	text := style.NewStyle().Foreground(theme.Text)
@@ -34,7 +31,7 @@ func RenderMCPStartupErrors(w io.Writer, startErrors map[string]error, theme sty
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, title.Render(style.TruncateCells("MCP connection warnings", width)))
 	for _, name := range names {
-		message := mcpDisplayText(name) + ": " + mcpDisplayText(transporthttp.RedactDiagnostic(startErrors[name].Error()))
+		message := singleLineSanitized(name) + ": " + singleLineSanitized(transporthttp.RedactDiagnostic(startErrors[name].Error()))
 		for index, line := range WrapText(message, max(1, width-2)) {
 			if index == 3 {
 				break
@@ -47,13 +44,7 @@ func RenderMCPStartupErrors(w io.Writer, startErrors map[string]error, theme sty
 }
 
 func RenderMCPServers(w io.Writer, cfg *config.Config, theme style.UITheme) {
-	termW := markdown.RenderWidth(w)
-	borderStyle := style.NewStyle().
-		Border(style.RoundedBorder()).
-		BorderForeground(theme.Border).
-		Padding(1, 2).
-		Margin(0, 0).
-		MaxWidth(termW)
+	borderStyle := roundedBoxStyle(markdown.RenderWidth(w), theme)
 
 	titleStyle := style.NewStyle().
 		Foreground(theme.Primary).
@@ -65,30 +56,24 @@ func RenderMCPServers(w io.Writer, cfg *config.Config, theme style.UITheme) {
 	if len(cfg.MCPServers) == 0 {
 		sb.WriteString(style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render("  (no mcp servers configured)") + "\n")
 	} else {
-		var keys []string
-		for k := range cfg.MCPServers {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-
-		for _, name := range keys {
+		for _, name := range slices.Sorted(maps.Keys(cfg.MCPServers)) {
 			srv := cfg.MCPServers[name]
 			headersDisplay := "none"
 			if len(srv.Headers) > 0 {
 				headersDisplay = fmt.Sprintf("%d configured (hidden)", len(srv.Headers))
 			}
-			displayName := padRightCells(style.NewStyle().Foreground(theme.Secondary).Bold(true).Render(mcpDisplayText(name)), 12)
+			displayName := padRightCells(style.NewStyle().Foreground(theme.Secondary).Bold(true).Render(singleLineSanitized(name)), 12)
 
 			if srv.Command != "" {
 				sb.WriteString(fmt.Sprintf("  %s : stdio: %s | Headers: %s\n",
 					displayName,
-					fmt.Sprintf("%s (%d arguments, %d environment values)", mcpDisplayText(srv.Command), len(srv.Args), len(srv.Env)),
+					fmt.Sprintf("%s (%d arguments, %d environment values)", singleLineSanitized(srv.Command), len(srv.Args), len(srv.Env)),
 					headersDisplay,
 				))
 			} else {
 				sb.WriteString(fmt.Sprintf("  %s : URL: %s | Headers: %s\n",
 					displayName,
-					mcpDisplayText(transporthttp.RedactURL(srv.URL)),
+					singleLineSanitized(transporthttp.RedactURL(srv.URL)),
 					headersDisplay,
 				))
 			}

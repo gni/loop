@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 
@@ -134,7 +135,7 @@ func (fot *FileObservationTracker) Snapshot(path string) (FileObservation, bool)
 	fot.mu.RLock()
 	defer fot.mu.RUnlock()
 	entry, ok := fot.observations[filepath.Clean(path)]
-	entry.Ranges = append([]LineRange(nil), entry.Ranges...)
+	entry.Ranges = slices.Clone(entry.Ranges)
 	return entry, ok
 }
 

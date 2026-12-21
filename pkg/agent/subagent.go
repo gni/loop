@@ -2,8 +2,8 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
-	"io"
 	"maps"
 	"net/url"
 	"slices"
@@ -19,6 +19,7 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/message"
+	domaintool "loop/pkg/domain/tool"
 	transporthttp "loop/pkg/transport/http"
 	"loop/pkg/ui/style"
 )
@@ -46,6 +47,8 @@ type SubagentRunRecord struct {
 	Status           string        `json:"status"` // queued, running, completed, failed, cancelled
 	Step             int           `json:"step"`
 	CurrentTool      string        `json:"current_tool,omitempty"`
+	ToolCalls        int           `json:"tool_calls,omitempty"`
+	ToolErrors       int           `json:"tool_errors,omitempty"`
 	TokensUsed       int           `json:"tokens_used"`
 	PromptTokens     int           `json:"prompt_tokens,omitempty"`
 	CompletionTokens int           `json:"completion_tokens,omitempty"`
@@ -71,6 +74,8 @@ type ActiveSubagentInfo struct {
 	Step        int
 	MaxSteps    int
 	CurrentTool string
+	ToolCalls   int
+	ToolErrors  int
 	TokensUsed  int
 	MaxTokens   int
 	StartedAt   time.Time
@@ -85,7 +90,8 @@ type subagentState struct {
 	subagentParallelActive int
 	subagentNotify         chan struct{}
 	subagentDepth          int
-	preloadedSkills        []Skill
+	preloadedSkills        []tool.Skill
+	subagentStream         StreamRenderer
 }
 
 type SubagentRequest struct {
@@ -304,11 +310,11 @@ func (a *Agent) resolveSubagentSpec(req SubagentRequest) (resolvedSubagentSpec, 
 		spec.ReadOnly = true
 	}
 
-	// Per-call limits may tighten (or specify when default is 0) without exceeding
-	// an explicit configured profile/global ceiling.
+	// Per-call max_tokens overrides the global default (so the parent can raise
+	// the budget for larger audits), while an explicit profile cap stays enforced.
 	if req.MaxTokens > 0 {
-		if spec.MaxTokens > 0 {
-			spec.MaxTokens = min(spec.MaxTokens, req.MaxTokens)
+		if hasProfile && prof.MaxTokens > 0 {
+			spec.MaxTokens = min(prof.MaxTokens, req.MaxTokens)
 		} else {
 			spec.MaxTokens = req.MaxTokens
 		}
@@ -338,7 +344,7 @@ func (a *Agent) resolveSubagentSpec(req SubagentRequest) (resolvedSubagentSpec, 
 	if len(req.Tools) > 0 {
 		spec.Tools = nil
 		for _, t := range req.Tools {
-			t = tool.NormalizeName(strings.TrimSpace(t))
+			t = domaintool.NormalizeName(strings.TrimSpace(t))
 			if t != "" && !slices.Contains(spec.Tools, t) {
 				spec.Tools = append(spec.Tools, t)
 			}
@@ -400,7 +406,7 @@ func (a *Agent) acquireSubagentSlot(ctx context.Context, sequential bool, maxPar
 	}, nil
 }
 
-func (a *Agent) resolveSubagentSkills(names []string) ([]Skill, error) {
+func (a *Agent) resolveSubagentSkills(names []string) ([]tool.Skill, error) {
 	if len(names) == 0 {
 		return nil, nil
 	}
@@ -412,7 +418,7 @@ func (a *Agent) resolveSubagentSkills(names []string) ([]Skill, error) {
 		}
 		available = reloaded
 	}
-	resolved := make([]Skill, 0, len(names))
+	resolved := make([]tool.Skill, 0, len(names))
 	for _, want := range names {
 		want = strings.TrimSpace(want)
 		if want == "" {
@@ -445,7 +451,7 @@ func (a *Agent) resolveSubagentSkills(names []string) ([]Skill, error) {
 func (a *Agent) resolveChildAllowlist(spec resolvedSubagentSpec, canNest bool) []string {
 	var base []string
 	if len(spec.Tools) > 0 {
-		base = append([]string(nil), spec.Tools...)
+		base = slices.Clone(spec.Tools)
 	} else if kindTools := config.ToolsForTaskKind(spec.TaskKind, spec.ReadOnly); len(kindTools) > 0 {
 		base = kindTools
 	} else if a.Registry != nil {
@@ -453,13 +459,10 @@ func (a *Agent) resolveChildAllowlist(spec resolvedSubagentSpec, canNest bool) [
 			base = append(base, name)
 		}
 	}
-	readOnlyAllowed := map[string]bool{
-		"read": true, "grep": true, "find_files": true, "list_directory": true, "load_skill": true, "inspect_subagent": true,
-	}
 	filtered := make([]string, 0, len(base)+2)
 	seen := make(map[string]bool)
 	add := func(name string) {
-		norm := tool.NormalizeName(name)
+		norm := domaintool.NormalizeName(name)
 		if norm == "" || seen[norm] {
 			return
 		}
@@ -469,7 +472,7 @@ func (a *Agent) resolveChildAllowlist(spec resolvedSubagentSpec, canNest bool) [
 		if (norm == "subagent" || norm == "inspect_subagent") && !canNest {
 			return
 		}
-		if spec.ReadOnly && !readOnlyAllowed[norm] {
+		if spec.ReadOnly && !tool.IsWorkspaceReadOnly(norm) {
 			return
 		}
 		if a.Registry != nil {
@@ -487,8 +490,204 @@ func (a *Agent) resolveChildAllowlist(spec resolvedSubagentSpec, canNest bool) [
 		add("subagent")
 		add("inspect_subagent")
 	}
-	sort.Strings(filtered)
+	slices.Sort(filtered)
 	return filtered
+}
+
+const (
+	subagentLiveMaxLines     = 14
+	subagentLiveMaxLineCells = 120
+	subagentLiveMaxPartial   = 512
+)
+
+// subagentLiveBuffer retains a bounded rolling tail of sanitized output lines
+// from a running subagent so uncollapsed UI views can stream progress safely
+// without interleaving parallel runs.
+type subagentLiveBuffer struct {
+	mu      sync.Mutex
+	lines   []string
+	partial string
+}
+
+func (b *subagentLiveBuffer) Write(p []byte) (int, error) {
+	if len(p) == 0 {
+		return 0, nil
+	}
+	clean := sanitizeSubagentStreamText(string(p))
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for _, r := range clean {
+		if r == '\n' {
+			b.flushPartialLocked(false)
+			continue
+		}
+		b.partial += string(r)
+		if len(b.partial) >= subagentLiveMaxPartial {
+			b.flushPartialLocked(false)
+		}
+	}
+	return len(p), nil
+}
+
+func (b *subagentLiveBuffer) ensureBoundary() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if strings.TrimSpace(b.partial) != "" {
+		b.flushPartialLocked(false)
+	}
+}
+
+func (b *subagentLiveBuffer) appendLine(line string) {
+	clean := strings.TrimSpace(sanitizeSubagentStreamText(line))
+	if clean == "" {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if strings.TrimSpace(b.partial) != "" {
+		b.flushPartialLocked(false)
+	}
+	b.pushLineLocked(clean)
+}
+
+func (b *subagentLiveBuffer) flushPartialLocked(keepEmpty bool) {
+	trimmed := strings.TrimSpace(b.partial)
+	b.partial = ""
+	if trimmed == "" && !keepEmpty {
+		return
+	}
+	b.pushLineLocked(trimmed)
+}
+
+func (b *subagentLiveBuffer) pushLineLocked(line string) {
+	if line == "" {
+		return
+	}
+	b.lines = append(b.lines, style.TruncateCells(line, subagentLiveMaxLineCells))
+	if len(b.lines) > subagentLiveMaxLines {
+		b.lines = slices.Clone(b.lines[len(b.lines)-subagentLiveMaxLines:])
+	}
+}
+
+func (b *subagentLiveBuffer) tailLines() []string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make([]string, 0, len(b.lines)+1)
+	out = append(out, b.lines...)
+	if cur := strings.TrimSpace(b.partial); cur != "" {
+		out = append(out, style.TruncateCells(cur, subagentLiveMaxLineCells))
+	}
+	if len(out) > subagentLiveMaxLines {
+		out = out[len(out)-subagentLiveMaxLines:]
+	}
+	return out
+}
+
+func sanitizeSubagentStreamText(s string) string {
+	return style.SanitizeStreamText(s)
+}
+
+type subagentStreamRenderer struct {
+	mu           sync.Mutex
+	buf          *subagentLiveBuffer
+	showThinking bool
+	inReasoning  bool
+	inText       bool
+	onPhase      func(string)
+}
+
+func (s *subagentStreamRenderer) Write(content string) {
+	if content == "" {
+		return
+	}
+	s.mu.Lock()
+	wasText := s.inText
+	if !s.inText {
+		if s.inReasoning {
+			s.buf.ensureBoundary()
+		}
+		s.inReasoning = false
+		s.inText = true
+	}
+	s.mu.Unlock()
+	if !wasText && s.onPhase != nil {
+		s.onPhase("writing")
+	}
+	_, _ = s.buf.Write([]byte(content))
+}
+
+func (s *subagentStreamRenderer) WriteReasoning(content string) {
+	if content == "" {
+		return
+	}
+	s.mu.Lock()
+	first := !s.inReasoning
+	if first {
+		s.inReasoning = true
+		s.inText = false
+	}
+	show := s.showThinking
+	s.mu.Unlock()
+	if first {
+		if s.onPhase != nil {
+			s.onPhase("thinking")
+		}
+		if show {
+			s.buf.ensureBoundary()
+			_, _ = s.buf.Write([]byte("⋯ "))
+		}
+	}
+	if show {
+		_, _ = s.buf.Write([]byte(content))
+	}
+}
+
+func (s *subagentStreamRenderer) Flush() {}
+func (s *subagentStreamRenderer) HasOutput() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inText || s.inReasoning
+}
+func (s *subagentStreamRenderer) StartToolCall(name string, _ int) {
+	norm := domaintool.NormalizeName(name)
+	s.mu.Lock()
+	s.inReasoning = false
+	s.inText = false
+	s.mu.Unlock()
+	if norm != "" && s.onPhase != nil {
+		s.onPhase("drafting " + norm)
+	}
+}
+func (s *subagentStreamRenderer) WriteToolCall(string)                       {}
+func (s *subagentStreamRenderer) GetToolTitleLineNumber(int) int             { return -1 }
+func (s *subagentStreamRenderer) DidStreamToolBody(int) bool                 { return false }
+func (s *subagentStreamRenderer) CompleteToolCall(int, string, string, bool) {}
+func (s *subagentStreamRenderer) GetReasoningDuration() float64              { return 0 }
+
+func (s *subagentStreamRenderer) resetTurn() {
+	s.mu.Lock()
+	s.inReasoning = false
+	s.inText = false
+	s.mu.Unlock()
+}
+
+func compactSubagentToolTarget(rawArgs string) string {
+	rawArgs = strings.TrimSpace(rawArgs)
+	if rawArgs == "" || rawArgs == "{}" {
+		return ""
+	}
+	var m map[string]any
+	if err := json.Unmarshal([]byte(rawArgs), &m); err != nil {
+		return ""
+	}
+	for _, key := range []string{"path", "file_path", "filename", "command", "cmd", "pattern", "query", "url", "name"} {
+		if v, ok := m[key].(string); ok {
+			if s := strings.Join(strings.Fields(v), " "); s != "" {
+				return style.TruncateCells(s, 72)
+			}
+		}
+	}
+	return ""
 }
 
 func formatSubagentLiveStatus(info *ActiveSubagentInfo) string {
@@ -605,6 +804,296 @@ func subagentEndpointHost(raw string) string {
 	return u.Host
 }
 
+func (a *Agent) prepareSubagentChild(spec resolvedSubagentSpec, preloadedSkills []tool.Skill, streamRenderer *subagentStreamRenderer) (*Agent, *config.Config, string, error) {
+	parentCfg, err := a.Configuration()
+	if err != nil {
+		return nil, nil, "", err
+	}
+	childCfg, err := config.Clone(parentCfg)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	appliedProvider, err := applySubagentEndpointConfig(childCfg, spec)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	if spec.Model != "" {
+		childCfg.Model = spec.Model
+	}
+	if spec.ReasoningEffort != "" {
+		effort, err := config.ParseReasoningEffort(spec.ReasoningEffort)
+		if err != nil {
+			return nil, nil, "", err
+		}
+		childCfg.ReasoningEffort = effort
+	}
+	childCfg.MaxReasoningSteps = max(1, spec.MaxSteps)
+	childCfg.GuidedMode = false
+	childCfg.Nostop = config.NostopConfig{}
+	childCfg.ToolExposure = "full"
+	childCfg.AutoApprove = true
+	childCfg.AskUserMode = "disabled"
+	childCfg.SystemInstruction = composeSubagentInstruction(spec)
+
+	child := NewAgentAt(childCfg, a.ConfigPath, a.HTTPClient, a.WorkspaceRoot)
+	child.subagentStream = streamRenderer
+	child.subagentDepth = a.subagentDepth + 1
+	child.Credentials = a.Credentials
+	child.DebugLogger = a.debugLogger()
+	child.FileObservations = a.FileObservations
+	child.Ephemeral = true
+	child.SetActiveSkills(a.GetActiveSkills())
+	child.preloadedSkills = preloadedSkills
+
+	// Preserve non-HTTP/mock providers from parent for deterministic tests, and
+	// reuse already-probed HTTP server capabilities (context window, reasoning,
+	// token counter) when targeting the same endpoint/model so parallel fan-out
+	// avoids redundant /props and /v1/models probes.
+	a.LLMProviderMu.RLock()
+	parentProvider := a.LLMProvider
+	a.LLMProviderMu.RUnlock()
+	if parentProvider != nil {
+		if parentHTTP, isHTTP := parentProvider.(*OpenAICompatibleProvider); !isHTTP {
+			child.LLMProvider = parentProvider
+		} else {
+			child.LLMProvider = child.compatibleProvider(childCfg, parentHTTP)
+		}
+	}
+	return child, childCfg, appliedProvider, nil
+}
+
+type subagentRunTracker struct {
+	agent          *Agent
+	rec            *SubagentRunRecord
+	active         *ActiveSubagentInfo
+	liveBuf        subagentLiveBuffer
+	streamRenderer *subagentStreamRenderer
+	callID         string
+	trackedTokens  atomic.Int64
+	activeTools    map[string]string
+	activeOrder    []string
+	emptyIDSeq     int
+	emptyIDQueues  map[string][]string
+}
+
+func (t *subagentRunTracker) publishStatus() {
+	if t.callID == "" {
+		return
+	}
+	t.agent.subagentMu.RLock()
+	snap := *t.active
+	t.agent.subagentMu.RUnlock()
+	status := formatSubagentLiveStatus(&snap)
+	if tail := t.liveBuf.tailLines(); len(tail) > 0 {
+		status += "\n" + strings.Join(tail, "\n")
+	}
+	t.agent.SetLiveToolStatus(t.callID, status)
+}
+
+func (t *subagentRunTracker) setPhase(phase string) {
+	t.agent.subagentMu.Lock()
+	changed := false
+	cur := t.active.CurrentTool
+	if cur == "" || strings.HasPrefix(cur, "drafting ") || cur == "thinking" || cur == "writing" || cur == "waiting" {
+		if cur != phase {
+			t.active.CurrentTool = phase
+			changed = true
+		}
+	}
+	t.agent.subagentMu.Unlock()
+	if changed {
+		t.publishStatus()
+	}
+}
+
+func (t *subagentRunTracker) syncToolLabelLocked() {
+	if len(t.activeOrder) == 0 {
+		t.active.CurrentTool = ""
+		return
+	}
+	t.active.CurrentTool = t.activeTools[t.activeOrder[len(t.activeOrder)-1]]
+}
+
+func (t *subagentRunTracker) handleEvent(childCtx context.Context, ev Event) error {
+	changed := false
+	t.agent.subagentMu.Lock()
+	switch ev.Type {
+	case "turn_start":
+		if data, ok := ev.Data.(map[string]int); ok && data["step"] > 0 {
+			t.streamRenderer.resetTurn()
+			if data["step"] > 1 {
+				t.liveBuf.ensureBoundary()
+			}
+			t.active.Step, t.active.CurrentTool, t.rec.Step = data["step"], "waiting", data["step"]
+			changed = true
+		}
+	case "tool_execution_start":
+		if ev.ToolCall != nil {
+			name := domaintool.NormalizeName(ev.ToolCall.Function.Name)
+			id := ev.ToolCall.ID
+			if id == "" {
+				t.emptyIDSeq++
+				id = fmt.Sprintf("\x00%s#%d", name, t.emptyIDSeq)
+				t.emptyIDQueues[name] = append(t.emptyIDQueues[name], id)
+			}
+			if _, exists := t.activeTools[id]; !exists {
+				t.activeOrder = append(t.activeOrder, id)
+			}
+			t.activeTools[id] = name
+			t.active.ToolCalls++
+			t.rec.ToolCalls++
+			t.syncToolLabelLocked()
+			label := "→ " + name
+			if target := compactSubagentToolTarget(ev.ToolCall.Function.Arguments); target != "" {
+				label += " " + target
+			}
+			t.liveBuf.appendLine(label)
+			changed = true
+		}
+	case "tool_execution_end":
+		if ev.ToolCall != nil {
+			id := ev.ToolCall.ID
+			if id == "" {
+				name := domaintool.NormalizeName(ev.ToolCall.Function.Name)
+				if q := t.emptyIDQueues[name]; len(q) > 0 {
+					id = q[0]
+					if len(q) == 1 {
+						delete(t.emptyIDQueues, name)
+					} else {
+						t.emptyIDQueues[name] = q[1:]
+					}
+				} else {
+					id = name
+				}
+			}
+			delete(t.activeTools, id)
+			t.activeOrder = slices.DeleteFunc(t.activeOrder, func(s string) bool { return s == id })
+		} else {
+			clear(t.activeTools)
+			clear(t.emptyIDQueues)
+			t.activeOrder = nil
+		}
+		if ev.IsError {
+			t.active.ToolErrors++
+			t.rec.ToolErrors++
+		}
+		t.syncToolLabelLocked()
+		changed = true
+	case "message_end":
+		if ev.Message != nil && ev.Message.Role == "assistant" {
+			t.rec.PromptTokens += ev.Message.PromptTokens
+			t.rec.CompletionTokens += ev.Message.CompletionTokens
+			t.rec.CacheReadTokens += ev.Message.CacheReadTokens
+			t.rec.CacheWriteTokens += ev.Message.CacheWriteTokens
+			if ev.Message.Cost != nil {
+				t.rec.Cost += *ev.Message.Cost
+			} else if ev.Message.Usage != nil && ev.Message.Usage.Cost != nil {
+				t.rec.Cost += *ev.Message.Usage.Cost
+			}
+			stepTokens := ev.Message.PromptTokens + ev.Message.CompletionTokens
+			if stepTokens == 0 {
+				stepTokens = EstimateMessageTokens(*ev.Message)
+			}
+			if stepTokens > 0 {
+				t.trackedTokens.Add(int64(stepTokens))
+			}
+			used, _ := run.TotalTokenBudgetUsage(childCtx)
+			used = max(used, int(t.trackedTokens.Load()))
+			t.active.TokensUsed, t.rec.TokensUsed = used, used
+			changed = true
+		}
+	}
+	t.agent.subagentMu.Unlock()
+	if changed {
+		t.publishStatus()
+	}
+	return nil
+}
+
+func (t *subagentRunTracker) startTicker(childCtx context.Context) func() {
+	stopTicker := make(chan struct{})
+	tickerDone := make(chan struct{})
+	go func() {
+		defer close(tickerDone)
+		ticker := time.NewTicker(150 * time.Millisecond)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stopTicker:
+				return
+			case <-ticker.C:
+				if used, _ := run.TotalTokenBudgetUsage(childCtx); used > 0 {
+					t.agent.subagentMu.Lock()
+					if used > t.active.TokensUsed {
+						t.active.TokensUsed, t.rec.TokensUsed = used, used
+					}
+					t.agent.subagentMu.Unlock()
+				}
+				t.publishStatus()
+			}
+		}
+	}()
+	return func() {
+		close(stopTicker)
+		<-tickerDone
+	}
+}
+
+func (t *subagentRunTracker) finalize(child *Agent, childCtx context.Context, childMsgs []db.Message, allowlist []string, turns int, runErr error, ctxCancelled bool) error {
+	used, _ := run.TotalTokenBudgetUsage(childCtx)
+	used = max(used, int(t.trackedTokens.Load()))
+	childSummary := child.summarizeMessagesUsage(childMsgs, false, true, allowlist)
+	t.agent.subagentMu.Lock()
+	if turns > t.rec.Step {
+		t.rec.Step = turns
+	}
+	// Backfill usage from the child transcript when the subagent's provider
+	// omitted usage or when an internal compaction summary call was not emitted
+	// as a message_end event.
+	if childSummary.Input+childSummary.Output > t.rec.PromptTokens+t.rec.CompletionTokens {
+		t.rec.PromptTokens = max(t.rec.PromptTokens, childSummary.Input)
+		t.rec.CompletionTokens = max(t.rec.CompletionTokens, childSummary.Output)
+		t.rec.CacheReadTokens = max(t.rec.CacheReadTokens, childSummary.CacheRead)
+		t.rec.CacheWriteTokens = max(t.rec.CacheWriteTokens, childSummary.CacheWrite)
+		if childSummary.CostKnown && childSummary.Cost > t.rec.Cost {
+			t.rec.Cost = childSummary.Cost
+		}
+		if childSummary.Estimated {
+			t.rec.Estimated = true
+		}
+	}
+	used = max(used, t.rec.PromptTokens+t.rec.CompletionTokens)
+	if used > t.rec.TokensUsed {
+		t.rec.TokensUsed = used
+	}
+	toolCalls := t.rec.ToolCalls
+	t.agent.subagentMu.Unlock()
+
+	finalOutput := extractSubagentFinalOutput(childMsgs)
+	status := "completed"
+	if runErr != nil {
+		if ctxCancelled {
+			status = "cancelled"
+		} else {
+			status = "failed"
+		}
+	}
+	t.agent.finishSubagentRecord(t.rec, status, finalOutput, runErr, childMsgs)
+	if runErr == nil {
+		return nil
+	}
+	if toolCalls > 0 && strings.Contains(runErr.Error(), "reasoning step budget reached") {
+		if finalOutput != "" && finalOutput != noSubagentFinalOutput {
+			return fmt.Errorf("subagent %s (%s) stopped (%w after %d tool call(s); omit max_steps or increase it so the subagent can report its final answer): %s", t.rec.ID, t.rec.Name, runErr, toolCalls, finalOutput)
+		}
+		return fmt.Errorf("subagent %s (%s) stopped (%w after %d tool call(s); omit max_steps or increase it so the subagent can report its final answer)", t.rec.ID, t.rec.Name, runErr, toolCalls)
+	}
+	if finalOutput != "" && finalOutput != noSubagentFinalOutput {
+		return fmt.Errorf("subagent %s (%s) stopped (%w): %s", t.rec.ID, t.rec.Name, runErr, finalOutput)
+	}
+	return fmt.Errorf("subagent %s (%s) failed: %w", t.rec.ID, t.rec.Name, runErr)
+}
+
 // RunSubagent executes a bounded child agent using the shared RunAgentLoop
 // engine, respecting execution mode, max_parallel slots, token/step/time caps,
 // task kind tool allowlists, and preloaded skills.
@@ -657,7 +1146,6 @@ func (a *Agent) RunSubagent(ctx context.Context, req SubagentRequest) (*Subagent
 		Status:        "queued",
 		StartedAt:     startedAt,
 	}
-
 	activeInfo := &ActiveSubagentInfo{
 		ID:        runID,
 		CallID:    req.CallID,
@@ -668,15 +1156,18 @@ func (a *Agent) RunSubagent(ctx context.Context, req SubagentRequest) (*Subagent
 		MaxTokens: spec.MaxTokens,
 		StartedAt: startedAt,
 	}
-
-	publishStatus := func() {
-		if req.CallID == "" {
-			return
-		}
-		a.subagentMu.RLock()
-		snap := *activeInfo
-		a.subagentMu.RUnlock()
-		a.SetLiveToolStatus(req.CallID, formatSubagentLiveStatus(&snap))
+	tracker := &subagentRunTracker{
+		agent:         a,
+		rec:           rec,
+		active:        activeInfo,
+		callID:        req.CallID,
+		activeTools:   make(map[string]string),
+		emptyIDQueues: make(map[string][]string),
+	}
+	tracker.streamRenderer = &subagentStreamRenderer{
+		buf:          &tracker.liveBuf,
+		showThinking: a.ShouldShowThinking(),
+		onPhase:      tracker.setPhase,
 	}
 
 	a.subagentMu.Lock()
@@ -690,7 +1181,7 @@ func (a *Agent) RunSubagent(ctx context.Context, req SubagentRequest) (*Subagent
 	}
 	a.subagentMu.Unlock()
 	a.exposeDiscoveredTools(ctx, "inspect_subagent")
-	publishStatus()
+	tracker.publishStatus()
 
 	defer func() {
 		a.subagentMu.Lock()
@@ -708,69 +1199,17 @@ func (a *Agent) RunSubagent(ctx context.Context, req SubagentRequest) (*Subagent
 	}
 	defer releaseSlot()
 
-	parentCfg, err := a.Configuration()
+	child, childCfg, appliedProvider, err := a.prepareSubagentChild(spec, preloadedSkills, tracker.streamRenderer)
 	if err != nil {
 		a.finishSubagentRecord(rec, "failed", "", err, nil)
 		return rec, err
 	}
-	childCfg, err := config.Clone(parentCfg)
-	if err != nil {
-		a.finishSubagentRecord(rec, "failed", "", err, nil)
-		return rec, err
-	}
-	appliedProvider, err := applySubagentEndpointConfig(childCfg, spec)
-	if err != nil {
-		a.finishSubagentRecord(rec, "failed", "", err, nil)
-		return rec, err
-	}
-	if spec.Model != "" {
-		childCfg.Model = spec.Model
-	}
-	if spec.ReasoningEffort != "" {
-		effort, err := config.ParseReasoningEffort(spec.ReasoningEffort)
-		if err != nil {
-			a.finishSubagentRecord(rec, "failed", "", err, nil)
-			return rec, err
-		}
-		childCfg.ReasoningEffort = effort
-	}
-	childCfg.MaxReasoningSteps = max(1, spec.MaxSteps)
-	childCfg.GuidedMode = false
-	childCfg.Nostop = config.NostopConfig{}
-	childCfg.ToolExposure = "full"
-	childCfg.AutoApprove = true
-	childCfg.AskUserMode = "disabled"
-	childCfg.SystemInstruction = composeSubagentInstruction(spec)
-
-	child := NewAgentAt(childCfg, a.ConfigPath, a.HTTPClient, a.WorkspaceRoot)
 	defer func() {
 		child.KillAllTasks()
 		if child.CancelLifetime != nil {
 			child.CancelLifetime()
 		}
 	}()
-	child.subagentDepth = a.subagentDepth + 1
-	child.Credentials = a.Credentials
-	child.DebugLogger = a.DebugLogger
-	child.FileObservations = a.FileObservations
-	child.Ephemeral = true
-	child.SetActiveSkills(a.GetActiveSkills())
-	child.preloadedSkills = preloadedSkills
-
-	// Preserve non-HTTP/mock providers from parent for deterministic tests, and
-	// reuse already-probed HTTP server capabilities (context window, reasoning,
-	// token counter) when targeting the same endpoint/model so parallel fan-out
-	// avoids redundant /props and /v1/models probes.
-	a.LLMProviderMu.RLock()
-	parentProvider := a.LLMProvider
-	a.LLMProviderMu.RUnlock()
-	if parentProvider != nil {
-		if parentHTTP, isHTTP := parentProvider.(*OpenAICompatibleProvider); !isHTTP {
-			child.LLMProvider = parentProvider
-		} else {
-			child.LLMProvider = child.compatibleProvider(childCfg, parentHTTP)
-		}
-	}
 
 	childCtx := ctx
 	if spec.Timeout > 0 {
@@ -790,186 +1229,17 @@ func (a *Agent) RunSubagent(ctx context.Context, req SubagentRequest) (*Subagent
 	rec.Provider = appliedProvider
 	rec.Endpoint = transporthttp.RedactURL(childCfg.Endpoint)
 	a.subagentMu.Unlock()
-	publishStatus()
+	tracker.publishStatus()
 
-	var trackedTokens atomic.Int64
-	activeTools := make(map[string]string)
-	var activeToolOrder []string
-	emptyIDSeq := 0
-	emptyIDQueues := make(map[string][]string)
-	syncSubagentToolLabel := func() {
-		if len(activeToolOrder) == 0 {
-			activeInfo.CurrentTool = ""
-			return
-		}
-		lastID := activeToolOrder[len(activeToolOrder)-1]
-		activeInfo.CurrentTool = activeTools[lastID]
-	}
-	child.EventSink = func(ev Event) error {
-		changed := false
-		a.subagentMu.Lock()
-		switch ev.Type {
-		case "turn_start":
-			if data, ok := ev.Data.(map[string]int); ok && data["step"] > 0 {
-				activeInfo.Step = data["step"]
-				rec.Step = data["step"]
-				changed = true
-			}
-		case "tool_execution_start":
-			if ev.ToolCall != nil {
-				name := tool.NormalizeName(ev.ToolCall.Function.Name)
-				id := ev.ToolCall.ID
-				if id == "" {
-					emptyIDSeq++
-					id = fmt.Sprintf("\x00%s#%d", name, emptyIDSeq)
-					emptyIDQueues[name] = append(emptyIDQueues[name], id)
-				}
-				if _, exists := activeTools[id]; !exists {
-					activeToolOrder = append(activeToolOrder, id)
-				}
-				activeTools[id] = name
-				syncSubagentToolLabel()
-				changed = true
-			}
-		case "tool_execution_end":
-			if ev.ToolCall != nil {
-				id := ev.ToolCall.ID
-				if id == "" {
-					name := tool.NormalizeName(ev.ToolCall.Function.Name)
-					if q := emptyIDQueues[name]; len(q) > 0 {
-						id = q[0]
-						if len(q) == 1 {
-							delete(emptyIDQueues, name)
-						} else {
-							emptyIDQueues[name] = q[1:]
-						}
-					} else {
-						id = name
-					}
-				}
-				delete(activeTools, id)
-				activeToolOrder = slices.DeleteFunc(activeToolOrder, func(s string) bool { return s == id })
-			} else {
-				clear(activeTools)
-				clear(emptyIDQueues)
-				activeToolOrder = nil
-			}
-			syncSubagentToolLabel()
-			changed = true
-		case "message_end":
-			if ev.Message != nil && ev.Message.Role == "assistant" {
-				rec.PromptTokens += ev.Message.PromptTokens
-				rec.CompletionTokens += ev.Message.CompletionTokens
-				rec.CacheReadTokens += ev.Message.CacheReadTokens
-				rec.CacheWriteTokens += ev.Message.CacheWriteTokens
-				if ev.Message.Cost != nil {
-					rec.Cost += *ev.Message.Cost
-				} else if ev.Message.Usage != nil && ev.Message.Usage.Cost != nil {
-					rec.Cost += *ev.Message.Usage.Cost
-				}
-				stepTokens := ev.Message.PromptTokens + ev.Message.CompletionTokens
-				if stepTokens == 0 {
-					stepTokens = EstimateMessageTokens(*ev.Message)
-				}
-				if stepTokens > 0 {
-					trackedTokens.Add(int64(stepTokens))
-				}
-				used, _ := run.TotalTokenBudgetUsage(childCtx)
-				if int(trackedTokens.Load()) > used {
-					used = int(trackedTokens.Load())
-				}
-				activeInfo.TokensUsed = used
-				rec.TokensUsed = used
-				changed = true
-			}
-		}
-		a.subagentMu.Unlock()
-		if changed {
-			publishStatus()
-		}
-		return nil
-	}
-
-	// Keep live elapsed time ticking while waiting on slow LLM/tool calls.
-	stopTicker := make(chan struct{})
-	tickerDone := make(chan struct{})
-	go func() {
-		defer close(tickerDone)
-		t := time.NewTicker(500 * time.Millisecond)
-		defer t.Stop()
-		for {
-			select {
-			case <-stopTicker:
-				return
-			case <-t.C:
-				used, _ := run.TotalTokenBudgetUsage(childCtx)
-				if used > 0 {
-					a.subagentMu.Lock()
-					if used > activeInfo.TokensUsed {
-						activeInfo.TokensUsed = used
-						rec.TokensUsed = used
-					}
-					a.subagentMu.Unlock()
-				}
-				publishStatus()
-			}
-		}
-	}()
+	child.EventSink = func(ev Event) error { return tracker.handleEvent(childCtx, ev) }
+	// Keep live elapsed time and streamed output ticking while waiting on LLM/tool calls.
+	stopTicker := tracker.startTicker(childCtx)
 
 	var childMsgs []db.Message
-	result, runErr := child.RunAgentLoop(childCtx, io.Discard, &childMsgs, req.Prompt, allowlist, style.GetTheme("plain"), true, "")
-	close(stopTicker)
-	<-tickerDone
+	result, runErr := child.RunAgentLoop(childCtx, &tracker.liveBuf, &childMsgs, req.Prompt, allowlist, style.GetTheme("plain"), true, "")
+	stopTicker()
 
-	used, _ := run.TotalTokenBudgetUsage(childCtx)
-	if int(trackedTokens.Load()) > used {
-		used = int(trackedTokens.Load())
-	}
-	childSummary := child.summarizeMessagesUsage(childMsgs, false, true, allowlist)
-	a.subagentMu.Lock()
-	if result.Turns > rec.Step {
-		rec.Step = result.Turns
-	}
-	// Backfill usage from the child transcript when the subagent's provider
-	// omitted usage or when an internal compaction summary call was not emitted
-	// as a message_end event.
-	if childSummary.Input+childSummary.Output > rec.PromptTokens+rec.CompletionTokens {
-		rec.PromptTokens = max(rec.PromptTokens, childSummary.Input)
-		rec.CompletionTokens = max(rec.CompletionTokens, childSummary.Output)
-		rec.CacheReadTokens = max(rec.CacheReadTokens, childSummary.CacheRead)
-		rec.CacheWriteTokens = max(rec.CacheWriteTokens, childSummary.CacheWrite)
-		if childSummary.CostKnown && childSummary.Cost > rec.Cost {
-			rec.Cost = childSummary.Cost
-		}
-		if childSummary.Estimated {
-			rec.Estimated = true
-		}
-	}
-	if total := rec.PromptTokens + rec.CompletionTokens; total > used {
-		used = total
-	}
-	if used > rec.TokensUsed {
-		rec.TokensUsed = used
-	}
-	a.subagentMu.Unlock()
-
-	finalOutput := extractSubagentFinalOutput(childMsgs)
-	status := "completed"
-	if runErr != nil {
-		if ctx.Err() != nil {
-			status = "cancelled"
-		} else {
-			status = "failed"
-		}
-	}
-	a.finishSubagentRecord(rec, status, finalOutput, runErr, childMsgs)
-	if runErr != nil {
-		if finalOutput != "" {
-			return rec, fmt.Errorf("subagent %s (%s) stopped (%w): %s", rec.ID, rec.Name, runErr, finalOutput)
-		}
-		return rec, fmt.Errorf("subagent %s (%s) failed: %w", rec.ID, rec.Name, runErr)
-	}
-	return rec, nil
+	return rec, tracker.finalize(child, childCtx, childMsgs, allowlist, result.Turns, runErr, ctx.Err() != nil)
 }
 
 func (a *Agent) finishSubagentRecord(rec *SubagentRunRecord, status, output string, err error, transcript []db.Message) {
@@ -987,6 +1257,8 @@ func (a *Agent) finishSubagentRecord(rec *SubagentRunRecord, status, output stri
 	}
 }
 
+const noSubagentFinalOutput = "(subagent finished with no final text output)"
+
 func extractSubagentFinalOutput(messages []db.Message) string {
 	for i := len(messages) - 1; i >= 0; i-- {
 		m := messages[i]
@@ -994,7 +1266,7 @@ func extractSubagentFinalOutput(messages []db.Message) string {
 			return strings.TrimSpace(m.Content)
 		}
 	}
-	return "(subagent finished with no final text output)"
+	return noSubagentFinalOutput
 }
 
 // FormatSubagentResult formats a completed subagent record for return to the parent model.
@@ -1006,6 +1278,13 @@ func FormatSubagentResult(rec *SubagentRunRecord) string {
 	meta = append(meta, rec.ID, rec.Name, rec.TaskKind, rec.Status)
 	if rec.Step > 0 {
 		meta = append(meta, fmt.Sprintf("%d steps", rec.Step))
+	}
+	if rec.ToolCalls > 0 {
+		if rec.ToolCalls == 1 {
+			meta = append(meta, "1 tool")
+		} else {
+			meta = append(meta, fmt.Sprintf("%d tools", rec.ToolCalls))
+		}
 	}
 	if rec.MaxTokens > 0 {
 		meta = append(meta, fmt.Sprintf("~%s/%s tok", formatCompactSubagentTokens(rec.TokensUsed), formatCompactSubagentTokens(rec.MaxTokens)))
@@ -1038,7 +1317,7 @@ func (a *Agent) subagentEvidence(rec *SubagentRunRecord, err error) *evidence.Re
 	}
 }
 
-func (a *Agent) preloadedSkillList() []Skill {
+func (a *Agent) preloadedSkillList() []tool.Skill {
 	if a == nil {
 		return nil
 	}
@@ -1061,6 +1340,10 @@ func (a *Agent) subagentPromptSummary() string {
 	if cfg.DefaultMaxTokens > 0 {
 		fmt.Fprintf(&b, " Default token cap: %d.", cfg.DefaultMaxTokens)
 	}
+	if cfg.DefaultMaxSteps > 0 {
+		fmt.Fprintf(&b, " Default max steps: %d.", cfg.DefaultMaxSteps)
+	}
+	b.WriteString(" Omit max_tokens and max_steps unless intentionally tightening them; max_tokens is a cumulative input+tools+output budget (not per-reply completion length), and max_steps counts each LLM turn.")
 	if len(cfg.Profiles) > 0 {
 		names := slices.Sorted(maps.Keys(cfg.Profiles))
 		b.WriteString("\nConfigured profiles:")

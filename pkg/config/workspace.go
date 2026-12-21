@@ -71,7 +71,10 @@ func TrustWorkspace(configPath, workspace string, trusted bool) error {
 	if err != nil {
 		return err
 	}
-	data, err := json.Marshal(map[string]any{"workspace": canonical, "trusted": trusted})
+	data, err := json.Marshal(struct {
+		Workspace string `json:"workspace"`
+		Trusted   bool   `json:"trusted"`
+	}{Workspace: canonical, Trusted: trusted})
 	if err != nil {
 		return err
 	}

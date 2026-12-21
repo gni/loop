@@ -14,7 +14,7 @@ var actionPolicy = ExecutionPolicy{RequiresApproval: true, RequiresPlan: true}
 // PolicyForName is the canonical builtin effect table. State-only operations
 // such as plan updates stay ordered without requiring filesystem approval.
 func PolicyForName(name, arguments string) ExecutionPolicy {
-	switch NormalizeName(name) {
+	switch domaintool.NormalizeName(name) {
 	case "read", "grep", "find_files", "list_directory", "get_task_status",
 		"search_tools", "inspect_subagent", "list_mcp_resources", "list_mcp_resource_templates":
 		return inspectionPolicy
@@ -30,6 +30,17 @@ func PolicyForName(name, arguments string) ExecutionPolicy {
 		return ExecutionPolicy{}
 	default:
 		return actionPolicy
+	}
+}
+
+// IsWorkspaceReadOnly reports whether a builtin tool is a strictly read-only
+// workspace inspection or skill-loading tool (used by subagent and profile sandboxes).
+func IsWorkspaceReadOnly(name string) bool {
+	switch domaintool.NormalizeName(name) {
+	case "read", "grep", "find_files", "list_directory", "load_skill", "inspect_subagent":
+		return true
+	default:
+		return false
 	}
 }
 

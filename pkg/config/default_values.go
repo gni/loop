@@ -10,16 +10,15 @@ import (
 )
 
 const (
-	defaultMaxReasoningSteps   = 100
-	defaultMaxCompletionTokens = DefaultMaxCompletionTokens
-	defaultContextWindowLimit  = DefaultContextWindowLimit
-	defaultMinContextWindow    = DefaultMinContextWindow
+	// DefaultCompressionThreshold is the single default compaction trigger ratio.
+	DefaultCompressionThreshold = 0.80
+	defaultMaxReasoningSteps    = 100
+	defaultMaxCompletionTokens  = DefaultMaxCompletionTokens
+	defaultContextWindowLimit   = DefaultContextWindowLimit
+	defaultMinContextWindow     = DefaultMinContextWindow
 )
 
 func resolveDefaultSkillsDir() string {
-	if _, err := os.Stat("/workspace/agent/skills"); err == nil {
-		return "/workspace/agent/skills"
-	}
 	if _, err := os.Stat("skills"); err == nil {
 		return "skills"
 	}
@@ -37,12 +36,7 @@ func DefaultConfig() *Config {
 	if endpoint == "" {
 		endpoint = "http://localhost:8080"
 	}
-
 	model := "llama-3-instruct"
-	if rawEnvKey != "" && os.Getenv("OPENAI_API_BASE") == "" {
-		endpoint = "http://openai-compatible.local"
-		model = "gpt-4-turbo"
-	}
 
 	return &Config{
 		UIConfig: UIConfig{
@@ -88,7 +82,7 @@ func DefaultConfig() *Config {
 			AutoAdaptContext:     true,
 			HistoryCompression:   "safe",
 			MinContextWindow:     defaultMinContextWindow,
-			CompressionThreshold: 0.85,
+			CompressionThreshold: DefaultCompressionThreshold,
 		},
 		SafetyConfig: SafetyConfig{
 			DirectCommands:           false,
@@ -109,7 +103,7 @@ func DefaultConfig() *Config {
 			SkillsDir:    resolveDefaultSkillsDir(),
 			MCPServers:   make(map[string]MCPServerConfig),
 		},
-		ProjectResources: true,
+		ProjectResources: false,
 		Limits:           limits.Defaults(),
 		Crypt:            DefaultCryptConfig(),
 		Subagents:        DefaultSubagentsConfig(),
@@ -163,7 +157,7 @@ func (cfg *Config) applyDefaults() {
 		cfg.HistoryCompression = "safe"
 	}
 	if cfg.CompressionThreshold == 0.0 {
-		cfg.CompressionThreshold = 0.85
+		cfg.CompressionThreshold = DefaultCompressionThreshold
 	}
 	if cfg.MaxPasteLines <= 0 {
 		cfg.MaxPasteLines = 80

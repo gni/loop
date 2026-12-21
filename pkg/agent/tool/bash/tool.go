@@ -16,6 +16,7 @@ import (
 	"loop/pkg/domain/output"
 	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/process"
+	"slices"
 )
 
 type bashTool struct {
@@ -79,16 +80,18 @@ func (t *bashTool) ExecuteResult(ctx domaintool.AgentContext, arguments string) 
 	return domaintool.ToolResult{Output: output, IsError: err != nil, Evidence: observed}, err
 }
 
+type bashArgs struct {
+	Command    string  `json:"command"`
+	Cmd        string  `json:"cmd"`
+	Arguments  string  `json:"arguments"`
+	Dir        string  `json:"dir"`
+	Cwd        string  `json:"cwd"`
+	Background *bool   `json:"background"`
+	Timeout    float64 `json:"timeout"`
+}
+
 func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observed *evidence.Record) (string, error) {
-	var args struct {
-		Command    string  `json:"command"`
-		Cmd        string  `json:"cmd"`
-		Arguments  string  `json:"arguments"`
-		Dir        string  `json:"dir"`
-		Cwd        string  `json:"cwd"`
-		Background *bool   `json:"background"`
-		Timeout    float64 `json:"timeout"`
-	}
+	var args bashArgs
 	if err := domaintool.ParseToolArguments(arguments, &args, func(s string) { args.Command = s }); err != nil {
 		return "", err
 	}
@@ -135,22 +138,22 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 
 	var (
 		previousDir       string
-		workDir           string
 		snapshotEnvVars   map[string]string
 		snapshotUnsetVars map[string]bool
 	)
+	snapshotEnv := func() {
+		if len(t.envVars) > 0 {
+			snapshotEnvVars = maps.Clone(t.envVars)
+		}
+		if len(t.unsetVars) > 0 {
+			snapshotUnsetVars = maps.Clone(t.unsetVars)
+		}
+	}
 	if readOnlyConcurrent {
 		t.stateMu.RLock()
 		previousDir = t.currentDir
 		if persistentBash {
-			if len(t.envVars) > 0 {
-				snapshotEnvVars = make(map[string]string, len(t.envVars))
-				maps.Copy(snapshotEnvVars, t.envVars)
-			}
-			if len(t.unsetVars) > 0 {
-				snapshotUnsetVars = make(map[string]bool, len(t.unsetVars))
-				maps.Copy(snapshotUnsetVars, t.unsetVars)
-			}
+			snapshotEnv()
 		} else {
 			previousDir = ""
 		}
@@ -163,14 +166,7 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 			t.envVars = nil
 			t.unsetVars = nil
 		}
-		if len(t.envVars) > 0 {
-			snapshotEnvVars = make(map[string]string, len(t.envVars))
-			maps.Copy(snapshotEnvVars, t.envVars)
-		}
-		if len(t.unsetVars) > 0 {
-			snapshotUnsetVars = make(map[string]bool, len(t.unsetVars))
-			maps.Copy(snapshotUnsetVars, t.unsetVars)
-		}
+		snapshotEnv()
 		t.stateMu.Unlock()
 	}
 	if previousDir == "" {
@@ -186,64 +182,28 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 		observed.WorkingDirectoryChanged = currentDir != previousDir
 	}()
 
-	workDir = previousDir
-	if args.Dir != "" {
-		safeDir, err := ctx.SafePath(args.Dir)
-		if err != nil {
-			return "", fmt.Errorf("invalid working directory '%s': %w", args.Dir, err)
-		}
-		if info, err := os.Stat(safeDir); err != nil || !info.IsDir() {
-			return "", fmt.Errorf("working directory '%s' does not exist or is not a directory", args.Dir)
-		}
-		workDir = safeDir
-	} else {
-		safeDir, safeErr := ctx.SafePath(workDir)
-		if info, err := os.Stat(safeDir); safeErr != nil || err != nil || !info.IsDir() {
-			workDir = workspaceRoot
-			if !readOnlyConcurrent && persistentBash {
-				t.stateMu.Lock()
-				t.currentDir = workspaceRoot
-				t.stateMu.Unlock()
-			}
-		} else {
-			workDir = safeDir
-		}
+	workDir, err := t.resolveBashWorkDir(ctx, previousDir, workspaceRoot, args.Dir, readOnlyConcurrent, persistentBash)
+	if err != nil {
+		return "", err
 	}
-
 	observed.Directory = workDir
 
 	if isBgCmd {
-		var id string
-		var err error
-		bgCmd := normalized
-		if spawner, ok := ctx.(domaintool.BackgroundTaskSpawner); ok {
-			var bgEnv map[string]string
-			var bgUnset []string
-			if persistentBash {
-				if len(snapshotEnvVars) > 0 {
-					bgEnv = snapshotEnvVars
-				}
-				if len(snapshotUnsetVars) > 0 {
-					bgUnset = make([]string, 0, len(snapshotUnsetVars))
-					for k := range snapshotUnsetVars {
-						bgUnset = append(bgUnset, k)
-					}
-				}
-			}
-			id, err = spawner.SpawnTaskWithOptions(ctx.Context(), bgCmd, os.Stderr, domaintool.BackgroundTaskOptions{Directory: workDir, Environment: bgEnv, UnsetEnvironment: bgUnset})
-		} else {
-			if workDir != workspaceRoot {
-				bgCmd = "cd -- " + ShellQuote(workDir) + " && {\n" + bgCmd + "\n}"
-			}
-			id, err = ctx.SpawnTask(bgCmd, os.Stderr)
-		}
-		if err != nil {
-			return "", fmt.Errorf("failed to spawn background task: %w", err)
-		}
-		observed.Outcome, observed.TaskID = evidence.Started, id
-		return fmt.Sprintf("Task spawned in background with ID: %s (command: %s). Monitor with get_task_status or stop with stop_task.", id, bgCmd), nil
+		return spawnBashBackground(ctx, normalized, workDir, workspaceRoot, persistentBash, snapshotEnvVars, snapshotUnsetVars, observed)
 	}
 
+	return t.runBashForeground(ctx, args, workDir, persistentBash, readOnlyConcurrent, snapshotEnvVars, snapshotUnsetVars, observed)
+}
+
+func (t *bashTool) runBashForeground(
+	ctx domaintool.AgentContext,
+	args bashArgs,
+	workDir string,
+	persistentBash, readOnlyConcurrent bool,
+	snapshotEnvVars map[string]string,
+	snapshotUnsetVars map[string]bool,
+	observed *evidence.Record,
+) (string, error) {
 	maxTimeout := shellTimeout(ctx)
 	if maxTimeout <= 0 {
 		maxTimeout = 120 * time.Second
@@ -269,7 +229,7 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 		}
 		defer shellCapture.Close()
 	}
-	cmd := NewCommand(wrappedCmd)
+	cmd := NewCommandContext(timeoutCtx, wrappedCmd)
 	cmd.Dir = workDir
 	if persistentBash && (len(snapshotEnvVars) > 0 || len(snapshotUnsetVars) > 0) {
 		cmd.Env = applyPersistentEnv(cmd.Env, snapshotEnvVars, snapshotUnsetVars)
@@ -279,7 +239,7 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 			cmd.Env = append(cmd.Env, k+"="+v)
 		}
 	}
-	beforeEnv := append([]string(nil), cmd.Env...)
+	beforeEnv := slices.Clone(cmd.Env)
 
 	cmd.WaitDelay = 100 * time.Millisecond
 	stdout := &process.Buffer{Limit: 8 << 20, TailBytes: 64 << 10}
@@ -331,15 +291,6 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 		live.Finish()
 	}
 
-	output := cleanShellOutput(stdout.String())
-	errOutput := cleanShellOutput(stderr.String())
-	if stdout.Overflow {
-		output += "\n[stdout capture limit reached at 8 MiB; middle output omitted]\n"
-	}
-	if stderr.Overflow {
-		errOutput += "\n[stderr capture limit reached at 8 MiB; middle output omitted]\n"
-	}
-
 	if shellCapture != nil && timeoutCtx.Err() == nil {
 		extractedDir := shellCapture.ReadDir(ctx.Context())
 		capturedEnv, hasEnv := shellCapture.ReadEnv(ctx.Context())
@@ -356,7 +307,18 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 		}
 		t.stateMu.Unlock()
 	}
+	return formatBashCommandResult(stdout, stderr, err, timeoutCtx, timeout)
+}
 
+func formatBashCommandResult(stdout, stderr *process.Buffer, err error, timeoutCtx context.Context, timeout time.Duration) (string, error) {
+	output := cleanShellOutput(stdout.String())
+	errOutput := cleanShellOutput(stderr.String())
+	if stdout.Overflow {
+		output += "\n[stdout capture limit reached at 8 MiB; middle output omitted]\n"
+	}
+	if stderr.Overflow {
+		errOutput += "\n[stderr capture limit reached at 8 MiB; middle output omitted]\n"
+	}
 	combined := output
 	if errOutput != "" {
 		if combined != "" && !strings.HasSuffix(combined, "\n") {
@@ -364,7 +326,6 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 		}
 		combined += errOutput
 	}
-
 	if err != nil {
 		exitDesc := FormatExitErrorWithTimeout(err, timeoutCtx, timeout)
 		if strings.TrimSpace(combined) == "" {
@@ -378,6 +339,65 @@ func (t *bashTool) execute(ctx domaintool.AgentContext, arguments string, observ
 		return combined, fmt.Errorf("%s", exitDesc)
 	}
 	return combined, nil
+}
+
+func (t *bashTool) resolveBashWorkDir(ctx domaintool.AgentContext, previousDir, workspaceRoot, requestedDir string, readOnlyConcurrent, persistentBash bool) (string, error) {
+	if requestedDir != "" {
+		safeDir, err := ctx.SafePath(requestedDir)
+		if err != nil {
+			return "", fmt.Errorf("invalid working directory '%s': %w", requestedDir, err)
+		}
+		if info, err := os.Stat(safeDir); err != nil || !info.IsDir() {
+			return "", fmt.Errorf("working directory '%s' does not exist or is not a directory", requestedDir)
+		}
+		return safeDir, nil
+	}
+	safeDir, safeErr := ctx.SafePath(previousDir)
+	if info, err := os.Stat(safeDir); safeErr != nil || err != nil || !info.IsDir() {
+		if !readOnlyConcurrent && persistentBash {
+			t.stateMu.Lock()
+			t.currentDir = workspaceRoot
+			t.stateMu.Unlock()
+		}
+		return workspaceRoot, nil
+	}
+	return safeDir, nil
+}
+
+func spawnBashBackground(
+	ctx domaintool.AgentContext,
+	normalized, workDir, workspaceRoot string,
+	persistentBash bool,
+	snapshotEnvVars map[string]string,
+	snapshotUnsetVars map[string]bool,
+	observed *evidence.Record,
+) (string, error) {
+	var id string
+	var err error
+	bgCmd := normalized
+	if spawner, ok := ctx.(domaintool.BackgroundTaskSpawner); ok {
+		var bgEnv map[string]string
+		var bgUnset []string
+		if persistentBash {
+			if len(snapshotEnvVars) > 0 {
+				bgEnv = snapshotEnvVars
+			}
+			for k := range snapshotUnsetVars {
+				bgUnset = append(bgUnset, k)
+			}
+		}
+		id, err = spawner.SpawnTaskWithOptions(ctx.Context(), bgCmd, os.Stderr, domaintool.BackgroundTaskOptions{Directory: workDir, Environment: bgEnv, UnsetEnvironment: bgUnset})
+	} else {
+		if workDir != workspaceRoot {
+			bgCmd = "cd -- " + ShellQuote(workDir) + " && {\n" + bgCmd + "\n}"
+		}
+		id, err = ctx.SpawnTask(bgCmd, os.Stderr)
+	}
+	if err != nil {
+		return "", fmt.Errorf("failed to spawn background task: %w", err)
+	}
+	observed.Outcome, observed.TaskID = evidence.Started, id
+	return fmt.Sprintf("Task spawned in background with ID: %s (command: %s). Monitor with get_task_status or stop with stop_task.", id, bgCmd), nil
 }
 
 func shellTimeout(ctx domaintool.AgentContext) time.Duration {

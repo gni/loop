@@ -72,7 +72,7 @@ func runFindFiles(ctx domaintool.AgentContext, args findArgs) (string, error) {
 	}
 
 	workspaceRoot := ctx.GetWorkspaceRoot()
-	gitIgnore := compileGitIgnore(workspaceRoot, LoadGitIgnore(workspaceRoot))
+	gitIgnore := loadCompiledGitIgnore(workspaceRoot)
 	explicitIgnored := gitIgnore.isExplicitIgnoredRoot(safePath, info.IsDir())
 	globMatcher := compileGlob(pattern)
 

@@ -1,14 +1,14 @@
 package repl
 
 import (
-	"strings"
 	"unicode"
 	"unicode/utf8"
 
 	"loop/pkg/agent"
 	"loop/pkg/ui"
+	"loop/pkg/ui/input"
 	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/chrome"
 	"loop/pkg/ui/style"
 )
 
@@ -36,116 +36,53 @@ func handlePromptEditKey(line string, pos int, key rune, a *agent.Agent, history
 		reader.ResetHistoryIndex()
 		return line[:pos] + "\n" + line[pos:], pos + 1, true
 	case interceptor.PromptHomeKey:
-		return line, strings.LastIndex(line[:pos], "\n") + 1, true
+		return line, input.LineHome(line, pos), true
 	case interceptor.PromptEndKey:
-		if end := strings.IndexByte(line[pos:], '\n'); end >= 0 {
-			return line, pos + end, true
-		}
-		return line, len(line), true
+		return line, input.LineEnd(line, pos), true
 	case interceptor.PromptLeftKey:
-		if pos > 0 {
-			_, size := utf8.DecodeLastRuneInString(line[:pos])
-			return line, pos - size, true
-		}
-		return line, 0, true
+		return line, input.MoveLeft(line, pos), true
 	case interceptor.PromptRightKey:
-		if pos < len(line) {
-			_, size := utf8.DecodeRuneInString(line[pos:])
-			return line, pos + size, true
-		}
-		return line, len(line), true
+		return line, input.MoveRight(line, pos), true
 	case interceptor.PromptBackspaceKey:
 		if pos > 0 {
-			_, size := utf8.DecodeLastRuneInString(line[:pos])
 			reader.ResetHistoryIndex()
-			return line[:pos-size] + line[pos:], pos - size, true
 		}
-		return line, 0, true
+		next, nextPos := input.Backspace(line, pos)
+		return next, nextPos, true
 	case interceptor.PromptDeleteKey:
 		if pos < len(line) {
-			_, size := utf8.DecodeRuneInString(line[pos:])
 			reader.ResetHistoryIndex()
-			return line[:pos] + line[pos+size:], pos, true
 		}
-		return line, pos, true
+		next, nextPos := input.DeleteForward(line, pos)
+		return next, nextPos, true
 	case interceptor.PromptDeleteWordKey:
-		if pos == 0 {
-			return line, 0, true
+		if pos > 0 {
+			reader.ResetHistoryIndex()
 		}
-		runes := []rune(line)
-		index := utf8.RuneCountInString(line[:pos])
-		start := index
-		for start > 0 && unicode.IsSpace(runes[start-1]) && runes[start-1] != '\n' {
-			start--
-		}
-		for start > 0 && !unicode.IsSpace(runes[start-1]) {
-			start--
-		}
-		if start == index && start > 0 {
-			start--
-		}
-		newPrefix := string(runes[:start])
-		reader.ResetHistoryIndex()
-		return newPrefix + string(runes[index:]), len(newPrefix), true
+		next, nextPos := input.DeleteWordBackward(line, pos)
+		return next, nextPos, true
 	case interceptor.PromptDeleteWordForwardKey:
-		if pos >= len(line) {
-			return line, pos, true
+		if pos < len(line) {
+			reader.ResetHistoryIndex()
 		}
-		runes := []rune(line)
-		index := utf8.RuneCountInString(line[:pos])
-		end := index
-		for end < len(runes) && unicode.IsSpace(runes[end]) && runes[end] != '\n' {
-			end++
-		}
-		for end < len(runes) && !unicode.IsSpace(runes[end]) {
-			end++
-		}
-		if end == index && end < len(runes) {
-			end++
-		}
-		newPrefix := string(runes[:index])
-		reader.ResetHistoryIndex()
-		return newPrefix + string(runes[end:]), len(newPrefix), true
+		next, nextPos := input.DeleteWordForward(line, pos)
+		return next, nextPos, true
 	case interceptor.PromptKillToEndKey:
-		if pos >= len(line) {
-			return line, pos, true
+		if pos < len(line) {
+			reader.ResetHistoryIndex()
 		}
-		reader.ResetHistoryIndex()
-		if end := strings.IndexByte(line[pos:], '\n'); end > 0 {
-			return line[:pos] + line[pos+end:], pos, true
-		} else if end == 0 {
-			return line[:pos] + line[pos+1:], pos, true
-		}
-		return line[:pos], pos, true
+		next, nextPos := input.KillToEnd(line, pos)
+		return next, nextPos, true
 	case interceptor.PromptKillToStartKey:
-		if pos == 0 {
-			return line, 0, true
+		if pos > 0 {
+			reader.ResetHistoryIndex()
 		}
-		reader.ResetHistoryIndex()
-		start := strings.LastIndex(line[:pos], "\n") + 1
-		if start < pos {
-			return line[:start] + line[pos:], start, true
-		}
-		return line[:pos-1] + line[pos:], pos - 1, true
-	case interceptor.PromptWordLeftKey, interceptor.PromptWordRightKey:
-		runes := []rune(line)
-		index := utf8.RuneCountInString(line[:pos])
-		if key == interceptor.PromptWordLeftKey {
-			for index > 0 && unicode.IsSpace(runes[index-1]) {
-				index--
-			}
-			for index > 0 && !unicode.IsSpace(runes[index-1]) {
-				index--
-			}
-		} else {
-			for index < len(runes) && !unicode.IsSpace(runes[index]) {
-				index++
-			}
-			for index < len(runes) && unicode.IsSpace(runes[index]) {
-				index++
-			}
-		}
-		return line, len(string(runes[:index])), true
+		next, nextPos := input.KillToStart(line, pos)
+		return next, nextPos, true
+	case interceptor.PromptWordLeftKey:
+		return line, input.MoveWordLeft(line, pos), true
+	case interceptor.PromptWordRightKey:
+		return line, input.MoveWordRight(line, pos), true
 	case interceptor.PromptUpKey, interceptor.PromptDownKey, interceptor.PromptHistoryUpKey:
 		direction := -1
 		if key == interceptor.PromptDownKey {
@@ -164,12 +101,12 @@ func handlePromptEditKey(line string, pos int, key rune, a *agent.Agent, history
 			_, fullPrefix := style.FormatPromptWithQueue(activeTheme, prefix, reader.QueueLen())
 			columns := max(1, width-style.CellWidth(fullPrefix)-1)
 			runePos := utf8.RuneCountInString(line[:pos])
-			if next, ok := render.MovePromptVertical(line, runePos, columns, direction); ok {
+			if next, ok := chrome.MovePromptVertical(line, runePos, columns, direction); ok {
 				return line, len(string([]rune(line)[:next])), true
 			}
 			// Keep draft navigation in the editor. A recalled history entry
 			// can advance to the newer entry with Down at its last row.
-			if len(render.LayoutPrompt(line, runePos, columns).Rows) > 1 && !(direction > 0 && reader.GetHistoryIndex() >= 0) {
+			if len(chrome.LayoutPrompt(line, runePos, columns).Rows) > 1 && !(direction > 0 && reader.GetHistoryIndex() >= 0) {
 				return line, pos, true
 			}
 		}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"loop/pkg/domain/evidence"
+	"slices"
 )
 
 const (
@@ -84,8 +85,8 @@ func Clone(input *State) *State {
 		return nil
 	}
 	output := *input
-	output.Remaining = append([]string(nil), input.Remaining...)
-	output.Constraints = append([]string(nil), input.Constraints...)
+	output.Remaining = slices.Clone(input.Remaining)
+	output.Constraints = slices.Clone(input.Constraints)
 	if input.Revisions != nil {
 		output.Revisions = make(map[string]string, len(input.Revisions))
 		maps.Copy(output.Revisions, input.Revisions)

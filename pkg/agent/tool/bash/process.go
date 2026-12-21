@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -12,9 +11,22 @@ import (
 	"loop/pkg/process"
 )
 
-// NewCommand requests unbuffered child output where available. Programs that
-// manage their own buffering still need to emit bytes before Loop can show them.
+// NewCommand builds a shell command with a filtered host environment and
+// unbuffered child output where available.
 func NewCommand(command string) *exec.Cmd {
+	return newCommand(context.Background(), false, command)
+}
+
+// NewCommandContext builds a shell command bound to ctx so process-group
+// cancellation is wired automatically by process.SetupProcessGroup.
+func NewCommandContext(ctx context.Context, command string) *exec.Cmd {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return newCommand(ctx, true, command)
+}
+
+func newCommand(ctx context.Context, withContext bool, command string) *exec.Cmd {
 	executable, args, shell := process.ShellCommandArgs(command)
 	if shell.IsPOSIX {
 		if stdbuf, err := exec.LookPath("stdbuf"); err == nil {
@@ -25,14 +37,20 @@ func NewCommand(command string) *exec.Cmd {
 			args = wrapped
 		}
 	}
-	cmd := exec.Command(executable, args...)
-	baseEnv := []string{
-		"GIT_TERMINAL_PROMPT=0",
-		"GCM_INTERACTIVE=never",
-		"DEBIAN_FRONTEND=noninteractive",
+	var cmd *exec.Cmd
+	if withContext {
+		cmd = exec.CommandContext(ctx, executable, args...)
+	} else {
+		cmd = exec.Command(executable, args...)
 	}
-	baseEnv = append(baseEnv, os.Environ()...)
-	cmd.Env = append(baseEnv, "LC_ALL=C", "LANG=C.UTF-8", "PYTHONUNBUFFERED=1")
+	cmd.Env = process.FilteredEnv(map[string]string{
+		"GIT_TERMINAL_PROMPT": "0",
+		"GCM_INTERACTIVE":     "never",
+		"DEBIAN_FRONTEND":     "noninteractive",
+		"LC_ALL":              "C",
+		"LANG":                "C.UTF-8",
+		"PYTHONUNBUFFERED":    "1",
+	})
 	process.SetupProcessGroup(cmd)
 	return cmd
 }

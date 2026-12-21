@@ -98,7 +98,7 @@ func (s *JSONLStore) summarizeSessionLockedContext(ctx context.Context, sessionI
 	ids := make(map[string]int)
 	prevID := ""
 
-	scanner := newJSONLScanner(contextReader{ctx, f})
+	scanner := newJSONLScanner(contextReader(ctx, f))
 	lineNo := 0
 	for scanner.Scan() {
 		if ctx.Err() != nil {
@@ -210,28 +210,7 @@ func (s *JSONLStore) summarizeSessionLockedContext(ctx context.Context, sessionI
 	}
 
 	// Walk parent pointers from the active leaf back to the root, matching session.LeafPath.
-	var reverse []int
-	if len(nodes) > 0 {
-		seenNode := make(map[int]bool, len(nodes))
-		for cur := len(nodes) - 1; cur >= 0; {
-			if seenNode[cur] {
-				reverse = nil
-				break
-			}
-			seenNode[cur] = true
-			reverse = append(reverse, cur)
-			parent := nodes[cur].parentID
-			if parent == "" {
-				break
-			}
-			next, ok := ids[parent]
-			if !ok {
-				reverse = nil
-				break
-			}
-			cur = next
-		}
-	}
+	reverse, _ := walkBranchReverse(len(nodes), func(i int) string { return nodes[i].parentID }, ids)
 
 	var msgCount, baselineCount, totalTokens int
 	var baselineKnown bool

@@ -5,9 +5,10 @@ import (
 
 	"loop/pkg/agent"
 	"loop/pkg/terminal"
+	"loop/pkg/ui/interceptor"
 )
 
-func HandleResize(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader) {
+func HandleResize(w io.Writer, a *agent.Agent, kiReader *interceptor.KeyInterceptorReader) {
 	_, height := terminal.RefreshDimensions()
 	if height <= 3 {
 		return
@@ -26,7 +27,7 @@ func HandleResize(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader) {
 		return
 	}
 
-	cw := crnlWriter{W: w}
+	cw := interceptor.CRNLWriter{W: w}
 	DrawConsoleStaticControlsLocked(cw, a, kiReader, !activeOp)
 	if history != nil {
 		history.PaintIfNeededLocked()

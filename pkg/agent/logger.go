@@ -4,10 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -61,12 +62,7 @@ func redactWireHeaders(h http.Header) map[string]string {
 }
 
 func (a *Agent) BeginWireExchange(ex WireExchange) int {
-	if a == nil {
-		return 0
-	}
-	a.LLMProviderMu.RLock()
-	dl := a.DebugLogger
-	a.LLMProviderMu.RUnlock()
+	dl := a.debugLogger()
 	if dl == nil {
 		return 0
 	}
@@ -79,13 +75,10 @@ func (a *Agent) BeginWireExchange(ex WireExchange) int {
 }
 
 func (a *Agent) FinishWireExchange(id int, statusCode int, duration time.Duration, err error, errorBody string, msg *db.Message) {
-	if a == nil || id <= 0 {
+	if id <= 0 {
 		return
 	}
-	a.LLMProviderMu.RLock()
-	dl := a.DebugLogger
-	a.LLMProviderMu.RUnlock()
-	if dl != nil {
+	if dl := a.debugLogger(); dl != nil {
 		dl.LogWireResponse(id, statusCode, duration, err, errorBody, msg)
 	}
 }
@@ -98,6 +91,7 @@ type DebugLogger struct {
 	mu              sync.Mutex
 	filePath        string
 	file            *os.File
+	dirty           bool
 	includePayloads bool
 	fileReadCounts  map[string]int
 }
@@ -239,8 +233,27 @@ func (dl *DebugLogger) writeRaw(content string) {
 	if dl == nil || dl.file == nil {
 		return
 	}
-	_, _ = dl.file.WriteString(content)
+	if _, err := dl.file.WriteString(content); err == nil {
+		dl.dirty = true
+	}
+}
+
+func (dl *DebugLogger) syncLocked() {
+	if dl == nil || dl.file == nil || !dl.dirty {
+		return
+	}
 	_ = dl.file.Sync()
+	dl.dirty = false
+}
+
+// Flush fsyncs buffered debug log writes when pending.
+func (dl *DebugLogger) Flush() {
+	if dl == nil {
+		return
+	}
+	dl.mu.Lock()
+	defer dl.mu.Unlock()
+	dl.syncLocked()
 }
 
 func prettyJSONBytes(raw []byte) string {
@@ -263,6 +276,7 @@ func (dl *DebugLogger) ResetTurnCounts() {
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
 	dl.fileReadCounts = make(map[string]int)
+	dl.syncLocked()
 }
 
 // LogUserCommand records a newly submitted prompt or command.
@@ -316,11 +330,7 @@ func (dl *DebugLogger) LogWireRequest(ex WireExchange) {
 	fmt.Fprintf(&sb, "\n%s\n[%s] API WIRE REQUEST id=%d api=%s model=%s %s %s (%d bytes)\n",
 		strings.Repeat("-", 80), nowDebugTimestamp(), ex.ID, ex.API, ex.Model, ex.Method, ex.URL, len(ex.Body))
 	if len(ex.Headers) > 0 {
-		keys := make([]string, 0, len(ex.Headers))
-		for k := range ex.Headers {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
+		keys := slices.Sorted(maps.Keys(ex.Headers))
 		sb.WriteString("Headers:\n")
 		for _, k := range keys {
 			fmt.Fprintf(&sb, "  %s: %s\n", k, ex.Headers[k])
@@ -451,9 +461,11 @@ func (dl *DebugLogger) LogError(sessionID string, op string, err error) {
 	defer dl.mu.Unlock()
 	if !dl.includePayloads {
 		dl.writeRaw(fmt.Sprintf("[%s] ERROR session=%s operation=%s error_type=%T [message omitted]\n", nowDebugTimestamp(), sessionID, op, err))
+		dl.syncLocked()
 		return
 	}
 	dl.writeRaw(fmt.Sprintf("[%s] ERROR session=%s operation=%s error=%q\n", nowDebugTimestamp(), sessionID, op, err.Error()))
+	dl.syncLocked()
 }
 
 // Close flushes and closes the underlying debug log file.
@@ -464,7 +476,7 @@ func (dl *DebugLogger) Close() {
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
 	if dl.file != nil {
-		_ = dl.file.Sync()
+		dl.syncLocked()
 		_ = dl.file.Close()
 		dl.file = nil
 	}

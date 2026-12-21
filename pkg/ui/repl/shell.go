@@ -13,19 +13,20 @@ import (
 
 	"loop/pkg/agent"
 	"loop/pkg/agent/tool"
+	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/db"
 	"loop/pkg/domain/output"
 	"loop/pkg/process"
 	"loop/pkg/ui"
 	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/syntax"
 	"loop/pkg/ui/style"
 )
 
 const maxManualCommandCaptureBytes = 512 << 10
 
 func sanitizedCommandOutput(buffer *process.Buffer) string {
-	out := output.PlainShellText(tool.SanitizeUTF8([]byte(buffer.String())))
+	out := output.PlainShellText(filetool.SanitizeUTF8([]byte(buffer.String())))
 	if buffer.Overflow {
 		out += "\n...[output truncated]..."
 	}
@@ -84,7 +85,7 @@ func (shell *manualShell) execute(
 		cleaned := strings.ReplaceAll(strings.ReplaceAll(cmdStr, "\r\n", "\n"), "\r", "\n")
 		rawLines := strings.Split(cleaned, "\n")
 		if bashSyntaxColor {
-			highlighted := render.HighlightBashCommandLines(rawLines, theme)
+			highlighted := syntax.HighlightBashCommandLines(rawLines, theme)
 			for idx, styled := range highlighted {
 				if idx == 0 {
 					fmt.Fprintf(ppWriter, "%s%s\n", promptStyle.Render(promptPrefix+"!"), styled)
@@ -94,15 +95,16 @@ func (shell *manualShell) execute(
 			}
 		} else {
 			for idx, raw := range rawLines {
+				safeRaw := style.SanitizeTerminalText(raw)
 				if idx == 0 {
-					fmt.Fprintf(ppWriter, "%s%s\n", promptStyle.Render(promptPrefix+"!"), raw)
+					fmt.Fprintf(ppWriter, "%s%s\n", promptStyle.Render(promptPrefix+"!"), safeRaw)
 				} else {
-					fmt.Fprintf(ppWriter, "   %s\n", raw)
+					fmt.Fprintf(ppWriter, "   %s\n", safeRaw)
 				}
 			}
 		}
 	} else {
-		fmt.Fprintf(ppWriter, "%s%s\n", promptStyle.Render(promptPrefix), line)
+		fmt.Fprintf(ppWriter, "%s%s\n", promptStyle.Render(promptPrefix), style.SanitizeTerminalText(line))
 	}
 
 	if isPureCd {
@@ -176,16 +178,20 @@ func (shell *manualShell) execute(
 	process.SetupProcessGroup(cmd)
 	cmd.WaitDelay = 2 * time.Second
 	cmd.Dir = shell.directory
-	cmd.Env = append(cmd.Environ(), "LC_ALL=C", "LANG=C.UTF-8")
-	for key, value := range a.GetExecutionEnv() {
-		cmd.Env = append(cmd.Env, key+"="+value)
+	extraEnv := map[string]string{
+		"LC_ALL": "C",
+		"LANG":   "C.UTF-8",
 	}
+	for key, value := range a.GetExecutionEnv() {
+		extraEnv[key] = value
+	}
+	cmd.Env = process.FilteredEnv(extraEnv)
 	stdout := &process.Buffer{Limit: maxManualCommandCaptureBytes, TailBytes: 64 << 10}
 	stderr := &process.Buffer{Limit: maxManualCommandCaptureBytes, TailBytes: 64 << 10}
 	cw := interceptor.CRNLWriter{W: ppWriter}
 	var console io.Writer = cw
 	if bashSyntaxColor {
-		console = render.NewShellOutputWriter(cw, cmdStr, theme)
+		console = syntax.NewShellOutputWriter(cw, cmdStr, theme)
 	}
 	outWriter := io.MultiWriter(stdout, process.BestEffortWriter{Writer: interceptor.NewSafeShellOutputWriter(console)})
 	errWriter := io.MultiWriter(stderr, process.BestEffortWriter{Writer: interceptor.NewSafeShellOutputWriter(console)})

@@ -11,6 +11,7 @@ import (
 
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/message"
+	"loop/pkg/domain/output"
 	"loop/pkg/domain/task"
 	"loop/pkg/domain/tool"
 )
@@ -290,10 +291,7 @@ func boundedTaskText(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "…"
+	return output.UTF8Prefix(s, n) + "…"
 }
 
 type processOutputCursor struct {

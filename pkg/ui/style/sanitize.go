@@ -6,9 +6,9 @@ import (
 	"unicode/utf8"
 )
 
-// SanitizeTerminalText removes cursor-moving and other control sequences from
-// untrusted text before it enters the terminal renderer.
-func SanitizeTerminalText(input string) string {
+// SanitizeStreamText removes ANSI escapes, control characters, and bidi
+// overrides while preserving trailing newlines for incremental streaming chunks.
+func SanitizeStreamText(input string) string {
 	input = strings.ToValidUTF8(input, "")
 
 	var output strings.Builder
@@ -40,7 +40,13 @@ func SanitizeTerminalText(input string) string {
 		}
 	}
 
-	return strings.TrimRight(output.String(), "\n")
+	return output.String()
+}
+
+// SanitizeTerminalText removes cursor-moving and other control sequences from
+// untrusted text before it enters the terminal renderer.
+func SanitizeTerminalText(input string) string {
+	return strings.TrimRight(SanitizeStreamText(input), "\n")
 }
 
 // SanitizeSingleLine strips ANSI sequences and control characters and collapses

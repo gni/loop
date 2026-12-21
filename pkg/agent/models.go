@@ -34,14 +34,13 @@ func DiscoverModels(ctx context.Context, cfg *config.Config, configPath string) 
 	if err != nil {
 		return nil, err
 	}
-	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
-	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
-		transport = base.Clone()
+	client, err := transporthttp.NewClient(transporthttp.ClientOptions{TLSConfig: tlsConfig})
+	if err != nil {
+		return nil, err
 	}
-	transport.TLSClientConfig = tlsConfig
-	defer transport.CloseIdleConnections()
+	defer client.CloseIdleConnections()
 	a := &Agent{Config: cfg, ConfigPath: configPath, Credentials: auth.NewStore(filepath.Join(resources.AgentDirectory(configPath), "auth.json"))}
-	a.HTTPClient = &http.Client{Transport: transport}
+	a.HTTPClient = client
 	return a.DiscoverModels(ctx)
 }
 
@@ -71,7 +70,7 @@ func (a *Agent) FindSessionModels(ctx context.Context) ([]model.Model, error) {
 	a.SetSessionModels(cfg.ActiveProvider, cfg.Endpoint, remote)
 	out := make([]model.Model, len(remote))
 	for i, m := range remote {
-		m.Input = append([]string(nil), m.Input...)
+		m.Input = slices.Clone(m.Input)
 		out[i] = m
 	}
 	return out, nil
@@ -84,7 +83,7 @@ func (a *Agent) SetSessionModels(provider, endpoint string, models []model.Model
 	}
 	copied := make([]model.Model, len(models))
 	for i, m := range models {
-		m.Input = append([]string(nil), m.Input...)
+		m.Input = slices.Clone(m.Input)
 		copied[i] = m
 	}
 	a.sessionModelsMu.Lock()
@@ -136,7 +135,7 @@ func (a *Agent) SessionModelsFor(activeProvider, endpoint string) []model.Model 
 	}
 	out := make([]model.Model, len(a.sessionModels))
 	for i, m := range a.sessionModels {
-		m.Input = append([]string(nil), m.Input...)
+		m.Input = slices.Clone(m.Input)
 		out[i] = m
 	}
 	return out
@@ -195,10 +194,10 @@ func (p *OpenAICompatibleProvider) selectedModel() model.Model {
 				selected.MaxOutput = discovered.MaxOutput
 			}
 			if len(selected.Input) == 0 {
-				selected.Input = append([]string(nil), discovered.Input...)
+				selected.Input = slices.Clone(discovered.Input)
 			}
 			if len(selected.Reasoning) == 0 {
-				selected.Reasoning = append([]string(nil), discovered.Reasoning...)
+				selected.Reasoning = slices.Clone(discovered.Reasoning)
 			}
 			break
 		}
@@ -269,13 +268,9 @@ func (a *Agent) fetchRemoteModels(ctx context.Context) ([]model.Model, *config.C
 	}
 	transporthttp.ApplyProviderAuthHeaders(request.Header, profile.API, key)
 	transporthttp.ApplyProviderHeaders(request.Header, profile.Headers)
-	if client == nil {
-		client = http.DefaultClient
-	}
 	// Custom credential headers must never follow a discovery redirect to
 	// another origin. Use the configured API endpoint directly.
-	requestClient := *client
-	requestClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	requestClient := transporthttp.WithoutRedirects(client)
 	response, err := requestClient.Do(request)
 	if err != nil {
 		return nil, nil, transporthttp.RedactError(err)

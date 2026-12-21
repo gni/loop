@@ -260,6 +260,116 @@ func TestSubagentTaskKindSkillsAndTokenBudget(t *testing.T) {
 	}
 }
 
+func TestResolveSubagentSpecMaxTokensOverridesGlobalDefaultButRespectsProfileCap(t *testing.T) {
+	a := testAgent(t)
+	a.Config.Subagents.DefaultMaxTokens = 24000
+	a.Config.Subagents.Profiles["capped"] = config.SubagentProfile{
+		Name:      "capped",
+		TaskKind:  "review",
+		MaxTokens: 16000,
+	}
+
+	adhoc, err := a.resolveSubagentSpec(SubagentRequest{
+		Name:      "auditor",
+		TaskKind:  "review",
+		Prompt:    "Audit files.",
+		MaxTokens: 64000,
+	})
+	if err != nil {
+		t.Fatalf("resolveSubagentSpec adhoc: %v", err)
+	}
+	if adhoc.MaxTokens != 64000 {
+		t.Fatalf("adhoc.MaxTokens = %d, want 64000 (must override global default 24000)", adhoc.MaxTokens)
+	}
+
+	capped, err := a.resolveSubagentSpec(SubagentRequest{
+		Name:      "capped",
+		TaskKind:  "review",
+		Prompt:    "Audit files.",
+		MaxTokens: 64000,
+	})
+	if err != nil {
+		t.Fatalf("resolveSubagentSpec capped: %v", err)
+	}
+	if capped.MaxTokens != 16000 {
+		t.Fatalf("capped.MaxTokens = %d, want 16000 (explicit profile cap must stay enforced)", capped.MaxTokens)
+	}
+}
+
+func TestSubagentLiveBufferBoundsAndSanitizesOutput(t *testing.T) {
+	var buf subagentLiveBuffer
+	buf.appendLine("→ read src/main.go")
+	_, _ = buf.Write([]byte("\x1b[32mChecking\x1b[0m line 1\n"))
+	for i := range subagentLiveMaxLines + 5 {
+		buf.appendLine(fmt.Sprintf("finding %d", i))
+	}
+	_, _ = buf.Write([]byte("streaming tail"))
+	tail := buf.tailLines()
+	if len(tail) != subagentLiveMaxLines {
+		t.Fatalf("len(tail) = %d, want %d", len(tail), subagentLiveMaxLines)
+	}
+	if tail[len(tail)-1] != "streaming tail" {
+		t.Fatalf("last line = %q, want %q", tail[len(tail)-1], "streaming tail")
+	}
+	for _, line := range tail {
+		if strings.Contains(line, "\x1b") {
+			t.Fatalf("expected ANSI stripped from live line: %q", line)
+		}
+	}
+}
+
+func TestSubagentStreamRendererStreamsReasoningAndPhases(t *testing.T) {
+	var buf subagentLiveBuffer
+	var phases []string
+	sr := &subagentStreamRenderer{
+		buf:          &buf,
+		showThinking: true,
+		onPhase:      func(p string) { phases = append(phases, p) },
+	}
+	sr.WriteReasoning("Inspecting auth flow")
+	sr.Write("Found missing check")
+	sr.StartToolCall("read_file", 0)
+
+	tail := strings.Join(buf.tailLines(), "\n")
+	if !strings.Contains(tail, "⋯ Inspecting auth flow") || !strings.Contains(tail, "Found missing check") {
+		t.Fatalf("expected streamed reasoning and text in tail, got:\n%s", tail)
+	}
+	wantPhases := []string{"thinking", "writing", "drafting read"}
+	if !slices.Equal(phases, wantPhases) {
+		t.Fatalf("phases = %v, want %v", phases, wantPhases)
+	}
+}
+
+func TestActiveAgentProfileAppliesPromptSkillAndReadOnlyTools(t *testing.T) {
+	a := testAgent(t)
+	a.SetActiveSkills([]tool.Skill{{Name: "sec_audit", Description: "Security checklist", Content: "Check auth."}})
+	a.Config.Subagents.Profiles["auditor"] = config.SubagentProfile{
+		Name:         "auditor",
+		TaskKind:     "review",
+		ReadOnly:     true,
+		Skills:       []string{"sec_audit"},
+		SystemPrompt: "Focus strictly on security defects.",
+	}
+	if err := a.Config.ApplyAgentProfile("auditor"); err != nil {
+		t.Fatalf("ApplyAgentProfile: %v", err)
+	}
+
+	prompt := a.GetSystemPrompt()
+	for _, want := range []string{"Active agent profile: auditor", "Focus strictly on security defects.", "Check auth."} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("system prompt missing %q:\n%s", want, prompt)
+		}
+	}
+
+	tools := a.inferenceExecutors(t.Context(), nil)
+	for _, ex := range tools {
+		switch ex.Name() {
+		case "write", "edit", "bash":
+			t.Fatalf("read-only active agent profile must not expose mutating tool %q", ex.Name())
+		}
+	}
+}
+
 func TestSubagentParallelOpenAIAndVLLMWireCompatibility(t *testing.T) {
 	var modelsProbes atomic.Int32
 	var inFlight atomic.Int32
@@ -523,5 +633,81 @@ func TestSubagentMultiEndpointAndCredentialIsolation(t *testing.T) {
 	}
 	if decoded.Endpoint != "" || decoded.APIKey != "" {
 		t.Fatalf("LLM tool args must not populate Endpoint/APIKey: got %+v", decoded)
+	}
+}
+
+func TestSubagentErrorsAndSchemaGuidanceAreActionable(t *testing.T) {
+	a := testAgent(t)
+	a.Config.Subagents.Enabled = true
+	a.Config.Subagents.DefaultMaxTokens = 128000
+	a.Config.Subagents.DefaultMaxSteps = 15
+
+	summary := a.subagentPromptSummary()
+	for _, want := range []string{"Default token cap: 128000.", "Default max steps: 15.", "Omit max_tokens and max_steps", "cumulative input+tools+output budget"} {
+		if !strings.Contains(summary, want) {
+			t.Fatalf("subagentPromptSummary() missing %q:\n%s", want, summary)
+		}
+	}
+
+	def := a.newSubagentTool().Definition()
+	maxTokDesc := def.Function.Parameters.Properties["max_tokens"].Description
+	if !strings.Contains(maxTokDesc, "cumulative") || !strings.Contains(maxTokDesc, "NOT max completion tokens") {
+		t.Fatalf("max_tokens description should clarify cumulative budget, got: %q", maxTokDesc)
+	}
+	maxStepsDesc := def.Function.Parameters.Properties["max_steps"].Description
+	if !strings.Contains(maxStepsDesc, "at least 2 steps") {
+		t.Fatalf("max_steps description should warn about tool calls requiring >= 2 steps, got: %q", maxStepsDesc)
+	}
+
+	// Verify budgetRequestContextWithFallback reports exact breakdown when max_tokens=200.
+	provider := &OpenAICompatibleProvider{Config: a.Config}
+	msgs := []db.Message{
+		{Role: "system", Content: strings.Repeat("system instructions ", 40)},
+		{Role: "user", Content: "Serve a ping pong ball."},
+	}
+	tools := []tool.Tool{def}
+	_, _, budgetErr := provider.budgetRequestContextWithFallback(run.WithTotalTokenBudget(t.Context(), 200), msgs, tools, nil)
+	if budgetErr == nil {
+		t.Fatalf("expected token budget error for max_tokens=200")
+	}
+	msg := budgetErr.Error()
+	for _, want := range []string{"required input and output cannot fit the remaining 200 tokens", "system ", "tools ", "omit max_tokens"} {
+		if !strings.Contains(msg, want) {
+			t.Fatalf("budget error missing %q: %s", want, msg)
+		}
+	}
+
+	// Verify max_steps=1 with a tool call explains the tool call and avoids duplicating the placeholder output.
+	a.LLMProvider = &scriptedSubagentProvider{
+		onRequest: func(_ []db.Message, _ []tool.Tool) (*db.Message, error) {
+			return &db.Message{
+				Role:             "assistant",
+				PromptTokens:     500,
+				CompletionTokens: 20,
+				ToolCalls:        []db.ToolCall{{ID: "tc-1", Function: db.ToolFunction{Name: "list_directory", Arguments: `{"path":"."}`}}},
+			}, nil
+		},
+	}
+	rec, runErr := a.RunSubagent(t.Context(), SubagentRequest{
+		Name:     "Ace",
+		TaskKind: "research",
+		Prompt:   "Serve",
+		MaxSteps: 1,
+	})
+	if runErr == nil {
+		t.Fatalf("expected step limit error for max_steps=1 after tool call")
+	}
+	errStr := runErr.Error()
+	for _, want := range []string{"reasoning step budget reached", "after 1 tool call(s)", "omit max_steps or increase it"} {
+		if !strings.Contains(errStr, want) {
+			t.Fatalf("subagent step-limit error missing %q: %s", want, errStr)
+		}
+	}
+	if strings.Contains(errStr, noSubagentFinalOutput) {
+		t.Fatalf("subagent error should not duplicate %q: %s", noSubagentFinalOutput, errStr)
+	}
+	formatted := FormatSubagentResult(rec)
+	if !strings.Contains(formatted, "1 tool") {
+		t.Fatalf("FormatSubagentResult missing tool count: %s", formatted)
 	}
 }

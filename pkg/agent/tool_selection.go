@@ -8,6 +8,7 @@ import (
 	"loop/pkg/agent/run"
 	"loop/pkg/agent/tool"
 	"loop/pkg/config"
+	domaintool "loop/pkg/domain/tool"
 )
 
 func (a *Agent) exposeDiscoveredTools(ctx context.Context, names ...string) {
@@ -32,7 +33,7 @@ func (a *Agent) exposeDiscoveredTools(ctx context.Context, names ...string) {
 func (a *Agent) hasModelSkills() bool {
 	a.stateMu.Lock()
 	defer a.stateMu.Unlock()
-	return slices.ContainsFunc(a.ActiveSkills, func(s Skill) bool { return !s.DisableModelInvocation })
+	return slices.ContainsFunc(a.ActiveSkills, func(s tool.Skill) bool { return !s.DisableModelInvocation })
 }
 
 func (a *Agent) hasEnabledMCPServers(cfg *config.Config) bool {
@@ -79,6 +80,9 @@ func (a *Agent) inferenceExecutors(ctx context.Context, allowlist []string) []to
 	cfg := a.configForRun(ctx)
 	if cfg == nil || allowlist != nil {
 		return tools
+	}
+	if prof, ok := cfg.ActiveAgentProfile(); ok {
+		tools = filterToolsForActiveProfile(tools, prof)
 	}
 
 	full := strings.EqualFold(strings.TrimSpace(cfg.ToolExposure), "full")
@@ -158,4 +162,37 @@ func (a *Agent) inferenceExecutors(ctx context.Context, allowlist []string) []to
 		})
 	}
 	return filtered
+}
+
+func filterToolsForActiveProfile(tools []tool.ToolExecutor, prof config.SubagentProfile) []tool.ToolExecutor {
+	explicit := len(prof.Tools) > 0
+	if !explicit && !prof.ReadOnly && (prof.TaskKind == "" || prof.TaskKind == "code") {
+		return tools
+	}
+	allowed := make(map[string]bool)
+	if explicit {
+		for _, name := range prof.Tools {
+			if norm := domaintool.NormalizeName(name); norm != "" {
+				allowed[norm] = true
+			}
+		}
+	} else {
+		for _, name := range config.ToolsForTaskKind(prof.TaskKind, prof.ReadOnly) {
+			allowed[domaintool.NormalizeName(name)] = true
+		}
+		// Keep interactive coordination tools on the main agent unless explicitly restricted.
+		for _, name := range []string{"ask_user", "todo", "subagent", "inspect_subagent"} {
+			allowed[name] = true
+		}
+	}
+	if prof.ReadOnly {
+		for name := range allowed {
+			if !tool.IsWorkspaceReadOnly(name) && name != "ask_user" && name != "todo" && name != "subagent" {
+				delete(allowed, name)
+			}
+		}
+	}
+	return slices.DeleteFunc(tools, func(t tool.ToolExecutor) bool {
+		return !allowed[domaintool.NormalizeName(t.Name())]
+	})
 }

@@ -4,33 +4,47 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"sync"
 )
 
 type ApprovalByteReader struct {
+	mu      sync.RWMutex
 	Context context.Context
 	Input   <-chan byte
 }
 
-func (r *ApprovalByteReader) GetInputContext() context.Context { return r.Context }
-func (r *ApprovalByteReader) GetInputChan() <-chan byte        { return r.Input }
+func (r *ApprovalByteReader) GetInputContext() context.Context {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.Context
+}
+
+func (r *ApprovalByteReader) setContext(ctx context.Context) {
+	r.mu.Lock()
+	r.Context = ctx
+	r.mu.Unlock()
+}
+
+func (r *ApprovalByteReader) GetInputChan() <-chan byte { return r.Input }
 
 func (r *ApprovalByteReader) Read(p []byte) (int, error) {
 	if len(p) == 0 {
 		return 0, nil
 	}
-	if r.Context != nil && r.Context.Err() != nil {
-		return 0, r.Context.Err()
+	ctx := r.GetInputContext()
+	if ctx != nil && ctx.Err() != nil {
+		return 0, ctx.Err()
 	}
 
 	var done <-chan struct{}
-	if r.Context != nil {
-		done = r.Context.Done()
+	if ctx != nil {
+		done = ctx.Done()
 	}
 	var first byte
 	var ok bool
 	select {
 	case <-done:
-		return 0, r.Context.Err()
+		return 0, ctx.Err()
 	case first, ok = <-r.Input:
 	}
 	if !ok {
@@ -54,6 +68,8 @@ func (r *ApprovalByteReader) Read(p []byte) (int, error) {
 }
 
 func (ki *KeyInterceptorReader) BeginApprovalInput() io.Reader {
+	ki.approvalMu.Lock()
+	defer ki.approvalMu.Unlock()
 	if ki.approvalCancel != nil {
 		ki.approvalCancel()
 		ki.approvalCancel = nil
@@ -79,11 +95,13 @@ func (ki *KeyInterceptorReader) BeginApprovalInput() io.Reader {
 		}
 		ki.approvalCancel = func() { stop(); cancel() }
 	}
-	ki.ApprovalReader.Context = ctx
+	ki.ApprovalReader.setContext(ctx)
 	return ki.ApprovalReader
 }
 
 func (ki *KeyInterceptorReader) EndApprovalInput() {
+	ki.approvalMu.Lock()
+	defer ki.approvalMu.Unlock()
 	if ki.approvalCancel != nil {
 		ki.approvalCancel()
 		ki.approvalCancel = nil
@@ -109,16 +127,24 @@ func (ki *KeyInterceptorReader) DrainApprovalInput() {
 
 func (ki *KeyInterceptorReader) PrintCancelMessage() {
 	output := ki.W
+	isPP := false
 	if ki.Agent != nil {
 		if wh, ok := ki.Agent.UI.(interface{ GetPPWriter() io.Writer }); ok {
 			if w := wh.GetPPWriter(); w != nil {
 				output = w
+				isPP = true
 			}
 		} else if w := ki.Agent.CurrentWriter(); w != nil {
 			output = w
 		}
 	}
-	if output != nil {
-		fmt.Fprintln(output, "\n[operation cancelled by user]")
+	if output == nil {
+		return
 	}
+	write := func() { fmt.Fprintln(output, "\n[operation cancelled by user]") }
+	if !isPP && ki.OnLockTerminal != nil {
+		ki.OnLockTerminal(write)
+		return
+	}
+	write()
 }

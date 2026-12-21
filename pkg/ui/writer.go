@@ -259,6 +259,39 @@ func (p *PromptPreservingWriter) Write(data []byte) (int, error) {
 	return p.writeLocked(data)
 }
 
+func (p *PromptPreservingWriter) deferTrailingLineFeedLocked() {
+	p.pendingLineFeed = true
+	if p.trailingNewlines < style.ActivityGapLines+1 {
+		p.trailingNewlines++
+	}
+	p.autoWrapPending = false
+	p.autoWrapDetached = false
+}
+
+func (p *PromptPreservingWriter) beginActiveSGRLocked(buf *bytes.Buffer) {
+	if p.ansiState == ansiNormal && !p.activeSGR.IsZero() {
+		buf.WriteString(p.activeSGR.Sequence())
+	}
+}
+
+func (p *PromptPreservingWriter) endSyncWriteLocked(buf *bytes.Buffer, native bool) {
+	if p.restoreCursorToPrompt {
+		if native {
+			fmt.Fprintf(buf, "\x1b[%d;%dH", p.getPromptRow(), p.promptCol)
+		} else {
+			buf.WriteString("\x1b8")
+		}
+		p.cursorAtPrompt = true
+	} else {
+		fmt.Fprintf(buf, "\x1b[%d;%dH", p.printLine, p.printCol)
+		p.cursorAtPrompt = false
+	}
+	if p.autoWrapPending {
+		p.autoWrapDetached = true
+	}
+	buf.WriteString(terminal.EndSyncOutput)
+}
+
 func (p *PromptPreservingWriter) writeLocked(data []byte) (int, error) {
 	if p.blockedByAltOrMenu() {
 		return len(data), nil
@@ -295,18 +328,12 @@ func (p *PromptPreservingWriter) writeLocked(data []byte) (int, error) {
 			fmt.Fprintf(&buf, "\x1b[%d;%dH", p.getPromptRow(), p.promptCol)
 		}
 		buf.WriteString("\x1b7")
-		fmt.Fprintf(&buf, "\x1b[1;%dr\x1b[%d;%dH", p.getScrollBottom(), p.printLine, p.printCol)
 		p.cursorAtPrompt = false
-		p.needsReposition = false
-		if p.autoWrapPending {
-			p.autoWrapDetached = true
-		}
-	} else {
-		fmt.Fprintf(&buf, "\x1b[1;%dr\x1b[%d;%dH", p.getScrollBottom(), p.printLine, p.printCol)
-		p.needsReposition = false
-		if p.autoWrapPending {
-			p.autoWrapDetached = true
-		}
+	}
+	fmt.Fprintf(&buf, "\x1b[1;%dr\x1b[%d;%dH", p.getScrollBottom(), p.printLine, p.printCol)
+	p.needsReposition = false
+	if p.autoWrapPending {
+		p.autoWrapDetached = true
 	}
 
 	if p.autoWrapPending && p.autoWrapDetached && !p.pendingLineFeed && p.firstTerminalActionIsGraphic(data) {
@@ -332,9 +359,7 @@ func (p *PromptPreservingWriter) writeLocked(data []byte) (int, error) {
 		if len(body) == 0 {
 			return
 		}
-		if p.ansiState == ansiNormal && !p.activeSGR.IsZero() {
-			buf.WriteString(p.activeSGR.Sequence())
-		}
+		p.beginActiveSGRLocked(&buf)
 		buf.Write(body)
 		p.trackPosition(body)
 		if p.restoreCursorToPrompt && p.ansiState == ansiNormal && !p.activeSGR.IsZero() {
@@ -346,12 +371,7 @@ func (p *PromptPreservingWriter) writeLocked(data []byte) (int, error) {
 		body := data[:len(data)-1]
 		emitBody(body)
 		if p.printLine == p.getScrollBottom() {
-			p.pendingLineFeed = true
-			if p.trailingNewlines < style.ActivityGapLines+1 {
-				p.trailingNewlines++
-			}
-			p.autoWrapPending = false
-			p.autoWrapDetached = false
+			p.deferTrailingLineFeedLocked()
 		} else {
 			buf.WriteByte('\n')
 			p.trackPosition([]byte{'\n'})
@@ -360,17 +380,7 @@ func (p *PromptPreservingWriter) writeLocked(data []byte) (int, error) {
 		emitBody(data)
 	}
 
-	if p.restoreCursorToPrompt {
-		buf.WriteString("\x1b8")
-		p.cursorAtPrompt = true
-	} else {
-		fmt.Fprintf(&buf, "\x1b[%d;%dH", p.printLine, p.printCol)
-		p.cursorAtPrompt = false
-	}
-	if p.autoWrapPending {
-		p.autoWrapDetached = true
-	}
-	buf.WriteString(terminal.EndSyncOutput)
+	p.endSyncWriteLocked(&buf, false)
 
 	_, err := p.inner.Write(buf.Bytes())
 	return origLen, err
@@ -448,139 +458,21 @@ func (p *PromptPreservingWriter) writeNativeScrollLocked(data []byte, origLen in
 		if len(body) == 0 {
 			return
 		}
-		if len(p.utf8Pending) > 0 {
-			combined := make([]byte, 0, len(p.utf8Pending)+len(body))
-			combined = append(combined, p.utf8Pending...)
-			combined = append(combined, body...)
-			p.utf8Pending = p.utf8Pending[:0]
-			body = combined
+		p.beginActiveSGRLocked(&buf)
+		wrapNative := func() {
+			if p.printLine >= scrollBottom {
+				nativeNewline()
+				return
+			}
+			if p.autoWrapDetached {
+				buf.WriteString("\r\n")
+			}
+			p.printLine++
+			p.printCol = 1
+			p.autoWrapPending = false
+			p.autoWrapDetached = false
 		}
-		complete, pending := splitIncompleteUTF8(body)
-		if len(pending) > 0 {
-			p.utf8Pending = append(p.utf8Pending[:0], pending...)
-		}
-		if len(complete) == 0 {
-			return
-		}
-		if p.ansiState == ansiNormal && !p.activeSGR.IsZero() {
-			buf.WriteString(p.activeSGR.Sequence())
-		}
-
-		var text string
-		for i := 0; i < len(complete); {
-			b := complete[i]
-			if p.ansiState != ansiNormal {
-				p.stepANSIByte(b, termW)
-				buf.WriteByte(b)
-				i++
-				continue
-			}
-			if b == '\x1b' {
-				p.ansiState = ansiEsc
-				p.ansiPrevEsc = false
-				buf.WriteByte(b)
-				i++
-				continue
-			}
-			if b < utf8.RuneSelf {
-				switch b {
-				case '\n':
-					if p.trailingNewlines < style.ActivityGapLines+1 {
-						p.trailingNewlines++
-					}
-					nativeNewline()
-				case '\r':
-					buf.WriteByte('\r')
-					p.printCol = 1
-					p.autoWrapPending = false
-					p.autoWrapDetached = false
-				case '\b':
-					buf.WriteByte('\b')
-					p.autoWrapPending = false
-					p.autoWrapDetached = false
-					if p.printCol > 1 {
-						p.printCol--
-					}
-				case '\t':
-					buf.WriteByte('\t')
-					p.autoWrapPending = false
-					p.autoWrapDetached = false
-					nextCol := p.printCol + style.TabAdvance(p.printCol-1, style.DefaultTabWidth)
-					if termW > 0 && nextCol > termW {
-						nextCol = termW
-					}
-					p.printCol = nextCol
-				default:
-					if b >= 0x20 && b != 0x7f {
-						if i+1 < len(complete) && complete[i+1] >= utf8.RuneSelf {
-							goto grapheme
-						}
-						if p.autoWrapPending {
-							if p.printLine >= scrollBottom {
-								nativeNewline()
-							} else {
-								if p.autoWrapDetached {
-									buf.WriteString("\r\n")
-								}
-								p.printLine++
-								p.printCol = 1
-								p.autoWrapPending = false
-								p.autoWrapDetached = false
-							}
-						}
-						buf.WriteByte(b)
-						p.trailingNewlines = 0
-						p.printCol++
-						if termW > 0 && p.printCol > termW {
-							p.printCol = termW
-							p.autoWrapPending = true
-							p.autoWrapDetached = false
-						}
-					} else {
-						buf.WriteByte(b)
-					}
-				}
-				i++
-				continue
-			}
-		grapheme:
-			if text == "" {
-				text = string(complete)
-			}
-			cluster, cells, size := style.NextGrapheme(text[i:])
-			if size <= 0 {
-				i++
-				continue
-			}
-			if cells > 0 {
-				needWrap := p.autoWrapPending || (termW > 0 && cells > 1 && p.printCol > 1 && p.printCol+cells-1 > termW)
-				if needWrap {
-					if p.printLine >= scrollBottom {
-						nativeNewline()
-					} else {
-						if p.autoWrapDetached {
-							buf.WriteString("\r\n")
-						}
-						p.printLine++
-						p.printCol = 1
-						p.autoWrapPending = false
-						p.autoWrapDetached = false
-					}
-				}
-				buf.WriteString(cluster)
-				p.trailingNewlines = 0
-				p.printCol += cells
-				if termW > 0 && p.printCol > termW {
-					p.printCol = termW
-					p.autoWrapPending = true
-					p.autoWrapDetached = false
-				}
-			} else {
-				buf.WriteString(cluster)
-			}
-			i += size
-		}
-
+		p.trackPositionCore(body, termW, scrollBottom, &buf, nativeNewline, wrapNative)
 		if p.restoreCursorToPrompt && p.ansiState == ansiNormal && !p.activeSGR.IsZero() {
 			buf.WriteString(terminal.ResetAttributes)
 		}
@@ -591,12 +483,7 @@ func (p *PromptPreservingWriter) writeNativeScrollLocked(data []byte, origLen in
 		emitBodyNative(body)
 		mirror.Write(body)
 		if p.printLine == scrollBottom {
-			p.pendingLineFeed = true
-			if p.trailingNewlines < style.ActivityGapLines+1 {
-				p.trailingNewlines++
-			}
-			p.autoWrapPending = false
-			p.autoWrapDetached = false
+			p.deferTrailingLineFeedLocked()
 		} else {
 			if p.trailingNewlines < style.ActivityGapLines+1 {
 				p.trailingNewlines++
@@ -614,17 +501,7 @@ func (p *PromptPreservingWriter) writeNativeScrollLocked(data []byte, origLen in
 		p.onRedrawFooterLocked(terminal.WrapSyncFrame(&buf))
 	}
 
-	if p.restoreCursorToPrompt {
-		fmt.Fprintf(&buf, "\x1b[%d;%dH", p.getPromptRow(), p.promptCol)
-		p.cursorAtPrompt = true
-	} else {
-		fmt.Fprintf(&buf, "\x1b[%d;%dH", p.printLine, p.printCol)
-		p.cursorAtPrompt = false
-	}
-	if p.autoWrapPending {
-		p.autoWrapDetached = true
-	}
-	buf.WriteString(terminal.EndSyncOutput)
+	p.endSyncWriteLocked(&buf, true)
 
 	_, err := p.outputWriterLocked().Write(buf.Bytes())
 	if p.onNativeOutputLocked != nil && mirror.Len() > 0 {
@@ -755,18 +632,7 @@ func (p *PromptPreservingWriter) stepANSIByte(b byte, termW int) {
 }
 
 func splitIncompleteUTF8(b []byte) (complete, pending []byte) {
-	n := len(b)
-	if n == 0 {
-		return b, nil
-	}
-	start := n - 1
-	for start > 0 && n-start < utf8.UTFMax && (b[start]&0xc0) == 0x80 {
-		start--
-	}
-	if b[start] >= utf8.RuneSelf && !utf8.FullRune(b[start:]) {
-		return b[:start], b[start:]
-	}
-	return b, nil
+	return style.SplitIncompleteUTF8(b)
 }
 
 func (p *PromptPreservingWriter) advanceGraphicCell(cells, termW, bottom int) {
@@ -802,7 +668,22 @@ func (p *PromptPreservingWriter) trackPositionWithBottom(data []byte, bottom int
 		return
 	}
 	termW, _ := GetTerminalSize()
+	onNewline := func() {
+		p.printCol = 1
+		p.autoWrapPending = false
+		p.autoWrapDetached = false
+		p.advancePrintLineWithBottom(bottom)
+	}
+	onWrap := func() {
+		p.advancePrintLineWithBottom(bottom)
+		p.printCol = 1
+		p.autoWrapPending = false
+		p.autoWrapDetached = false
+	}
+	p.trackPositionCore(data, termW, bottom, nil, onNewline, onWrap)
+}
 
+func (p *PromptPreservingWriter) trackPositionCore(data []byte, termW, bottom int, out *bytes.Buffer, onNewline, onWrap func()) {
 	if len(p.utf8Pending) > 0 {
 		combined := make([]byte, 0, len(p.utf8Pending)+len(data))
 		combined = append(combined, p.utf8Pending...)
@@ -815,18 +696,27 @@ func (p *PromptPreservingWriter) trackPositionWithBottom(data []byte, bottom int
 	if len(pending) > 0 {
 		p.utf8Pending = append(p.utf8Pending[:0], pending...)
 	}
+	if len(complete) == 0 {
+		return
+	}
 
 	var text string
 	for i := 0; i < len(complete); {
 		b := complete[i]
 		if p.ansiState != ansiNormal {
 			p.stepANSIByte(b, termW)
+			if out != nil {
+				out.WriteByte(b)
+			}
 			i++
 			continue
 		}
 		if b == '\x1b' {
 			p.ansiState = ansiEsc
 			p.ansiPrevEsc = false
+			if out != nil {
+				out.WriteByte(b)
+			}
 			i++
 			continue
 		}
@@ -836,21 +726,27 @@ func (p *PromptPreservingWriter) trackPositionWithBottom(data []byte, bottom int
 				if p.trailingNewlines < style.ActivityGapLines+1 {
 					p.trailingNewlines++
 				}
-				p.printCol = 1
-				p.autoWrapPending = false
-				p.autoWrapDetached = false
-				p.advancePrintLineWithBottom(bottom)
+				onNewline()
 			case '\r':
+				if out != nil {
+					out.WriteByte('\r')
+				}
 				p.printCol = 1
 				p.autoWrapPending = false
 				p.autoWrapDetached = false
 			case '\b':
+				if out != nil {
+					out.WriteByte('\b')
+				}
 				p.autoWrapPending = false
 				p.autoWrapDetached = false
 				if p.printCol > 1 {
 					p.printCol--
 				}
 			case '\t':
+				if out != nil {
+					out.WriteByte('\t')
+				}
 				p.autoWrapPending = false
 				p.autoWrapDetached = false
 				nextCol := p.printCol + style.TabAdvance(p.printCol-1, style.DefaultTabWidth)
@@ -863,7 +759,21 @@ func (p *PromptPreservingWriter) trackPositionWithBottom(data []byte, bottom int
 					if i+1 < len(complete) && complete[i+1] >= utf8.RuneSelf {
 						goto grapheme
 					}
-					p.advanceGraphicCell(1, termW, bottom)
+					if p.autoWrapPending {
+						onWrap()
+					}
+					if out != nil {
+						out.WriteByte(b)
+					}
+					p.trailingNewlines = 0
+					p.printCol++
+					if termW > 0 && p.printCol > termW {
+						p.printCol = termW
+						p.autoWrapPending = true
+						p.autoWrapDetached = false
+					}
+				} else if out != nil {
+					out.WriteByte(b)
 				}
 			}
 			i++
@@ -873,13 +783,27 @@ func (p *PromptPreservingWriter) trackPositionWithBottom(data []byte, bottom int
 		if text == "" {
 			text = string(complete)
 		}
-		_, cells, size := style.NextGrapheme(text[i:])
+		cluster, cells, size := style.NextGrapheme(text[i:])
 		if size <= 0 {
 			i++
 			continue
 		}
 		if cells > 0 {
-			p.advanceGraphicCell(cells, termW, bottom)
+			if p.autoWrapPending || (termW > 0 && cells > 1 && p.printCol > 1 && p.printCol+cells-1 > termW) {
+				onWrap()
+			}
+			if out != nil {
+				out.WriteString(cluster)
+			}
+			p.trailingNewlines = 0
+			p.printCol += cells
+			if termW > 0 && p.printCol > termW {
+				p.printCol = termW
+				p.autoWrapPending = true
+				p.autoWrapDetached = false
+			}
+		} else if out != nil {
+			out.WriteString(cluster)
 		}
 		i += size
 	}

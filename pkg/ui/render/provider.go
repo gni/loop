@@ -3,23 +3,19 @@ package render
 import (
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"loop/pkg/config"
+	transporthttp "loop/pkg/transport/http"
 	"loop/pkg/ui/render/markdown"
 	"loop/pkg/ui/style"
 )
 
 // RenderProviders formats and outputs the active and configured AI endpoints.
 func RenderProviders(w io.Writer, cfg *config.Config, theme style.UITheme) {
-	termW := markdown.RenderWidth(w)
-	borderStyle := style.NewStyle().
-		Border(style.RoundedBorder()).
-		BorderForeground(theme.Border).
-		Padding(1, 2).
-		Margin(0, 0).
-		MaxWidth(termW)
+	borderStyle := roundedBoxStyle(markdown.RenderWidth(w), theme)
 
 	titleStyle := style.NewStyle().
 		Foreground(theme.Primary).
@@ -33,13 +29,7 @@ func RenderProviders(w io.Writer, cfg *config.Config, theme style.UITheme) {
 	if len(cfg.Providers) == 0 {
 		sb.WriteString(style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render("  (no endpoint providers configured)") + "\n")
 	} else {
-		var keys []string
-		for k := range cfg.Providers {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-
-		for _, name := range keys {
+		for _, name := range slices.Sorted(maps.Keys(cfg.Providers)) {
 			p := cfg.Providers[name]
 			marker := "  "
 			if name == cfg.ActiveProvider {
@@ -58,8 +48,8 @@ func RenderProviders(w io.Writer, cfg *config.Config, theme style.UITheme) {
 			sb.WriteString(fmt.Sprintf("%s%s : URL: %s | Model: %s | API Key: %s%s\n",
 				marker,
 				padRightCells(nameStyle.Render(SanitizeTerminalText(name)), 12),
-				SanitizeTerminalText(p.Endpoint),
-				SanitizeTerminalText(p.Model),
+				style.SanitizeSingleLine(transporthttp.RedactURL(p.Endpoint)),
+				style.SanitizeSingleLine(p.Model),
 				apiKeyDisplay,
 				timeoutDisplay,
 			))
@@ -77,8 +67,8 @@ func RenderProviders(w io.Writer, cfg *config.Config, theme style.UITheme) {
 	sb.WriteString(fmt.Sprintf("\n%s%s : URL: %s | Model: %s%s | (default settings)\n",
 		activeMarker,
 		padRightCells(nameStyle.Render("default"), 12),
-		SanitizeTerminalText(cfg.Endpoint),
-		SanitizeTerminalText(cfg.Model),
+		style.SanitizeSingleLine(transporthttp.RedactURL(cfg.Endpoint)),
+		style.SanitizeSingleLine(cfg.Model),
 		defaultTimeoutDisplay,
 	))
 

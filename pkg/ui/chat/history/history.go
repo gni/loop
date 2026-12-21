@@ -11,13 +11,17 @@ import (
 	"time"
 
 	"loop/pkg/agent"
+	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 	"loop/pkg/terminal"
 	"loop/pkg/ui"
 	"loop/pkg/ui/interceptor"
 	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/chrome"
+	"loop/pkg/ui/render/scrollback"
 	"loop/pkg/ui/style"
+	"slices"
 )
 
 // ChatHistory owns the rendered chat document. ui.TerminalMu protects the buffer,
@@ -33,22 +37,22 @@ type ChatHistory struct {
 	slashMenuOpenAtomic                             atomic.Bool
 	slashForced                                     bool
 	slashQuery, slashTitle, slashDismissedQuery     string
-	slashItems                                      []render.SlashCommandItem
+	slashItems                                      []chrome.SlashCommandItem
 	slashSelected, slashScroll                      int
 	slashMenuHeaderRow                              int
 	slashMenuStartRow, slashMenuEndRow              int
 	slashVisibleStart                               int
-	slashExtraCache                                 []render.SlashCommandItem
+	slashExtraCache                                 []chrome.SlashCommandItem
 	slashExtraFetched                               time.Time
 	slashExtraLoaded                                bool
 	queueMenuOpen                                   bool
 	queueMenuOpenAtomic                             atomic.Bool
 	queuePanelMode                                  inlinePanelMode
 	queueSelected, queueScroll                      int
-	queueHover                                      render.QueueMenuHover
+	queueHover                                      chrome.QueueMenuHover
 	queueMenuHeaderRow                              int
 	queueMenuStartRow, queueMenuEndRow              int
-	queueMenuLayout                                 render.QueueMenuLayout
+	queueMenuLayout                                 chrome.QueueMenuLayout
 	initialLoading, initialOutput                   bool
 	initialFilling                                  bool
 	initialRows                                     int
@@ -62,13 +66,13 @@ type ChatHistory struct {
 	a                                               *agent.Agent
 	reader                                          *interceptor.KeyInterceptorReader
 	writer                                          *ui.PromptPreservingWriter
-	buffer                                          *render.Scrollback
+	buffer                                          *scrollback.Scrollback
 	top                                             int
 	browsing, paintPending, captureOnly, needsPaint bool
 	source                                          displayHistorySource
 	pageJob                                         *historyPageJob
 	readyPage                                       *preparedHistoryPage
-	pendingOlderRows                                *render.Scrollback
+	pendingOlderRows                                *scrollback.Scrollback
 	pendingOlderTurn                                *displayTurn
 	pendingUp                                       int
 	pendingHome                                     bool
@@ -82,7 +86,7 @@ type ChatHistory struct {
 	historyErr                                      error
 	turns                                           []*displayTurn
 	active                                          *displayTurn
-	appearance                                      string
+	appearance                                      appearanceKey
 	lastCollapseResults                             bool
 	replayPending, allowActiveReplay                bool
 	notice                                          string
@@ -103,9 +107,9 @@ type displayTurn struct {
 	messages                   []db.Message
 	offset                     int64
 	size                       int
-	appearance                 string
+	appearance                 appearanceKey
 	alternate                  *cachedTurnLayout
-	failedLayout               string
+	failedLayout               appearanceKey
 	collapseOverrides          map[string]bool
 	collapsibles               []render.CollapsibleSpan
 	collapsiblesWidth          int
@@ -182,17 +186,36 @@ func (h *ChatHistory) TotalLoadedLines() int {
 	return 0
 }
 
-func (h *ChatHistory) AppearanceKey() string {
-	return h.appearanceKey()
+type appearanceKey struct {
+	theme            string
+	syntaxTheme      string
+	reasoningEffort  string
+	overrides        string
+	markdownRender   bool
+	bashSyntaxColor  bool
+	showThinking     bool
+	collapseResults  bool
+	showMicroseconds bool
+	width            int
 }
 
-func (h *ChatHistory) appearanceKey() string {
+func (h *ChatHistory) appearanceKey() appearanceKey {
 	live := h.a.LiveSettings()
 	width := 0
 	if live.MarkdownRender && h.buffer != nil {
 		width = h.buffer.Width
 	}
-	return fmt.Sprintf("%s/%s/%t/%t/%t/%t/%s/%t/%d", live.Theme, live.SyntaxTheme, live.MarkdownRender, live.BashSyntaxColor, live.ShowThinking, live.CollapseResults, live.ReasoningEffort, live.ShowMicroseconds, width)
+	return appearanceKey{
+		theme:            live.Theme,
+		syntaxTheme:      live.SyntaxTheme,
+		reasoningEffort:  live.ReasoningEffort,
+		markdownRender:   live.MarkdownRender,
+		bashSyntaxColor:  live.BashSyntaxColor,
+		showThinking:     live.ShowThinking,
+		collapseResults:  live.CollapseResults,
+		showMicroseconds: live.ShowMicroseconds,
+		width:            width,
+	}
 }
 
 // BeginTurn/FinishTurn retain semantic boundaries only for explicit appearance
@@ -208,14 +231,7 @@ func (h *ChatHistory) BeginTurn() {
 	h.searchRow = -1
 	wasSlashOpen := h.slashMenuOpen
 	needsPaint := h.needsPaint
-	h.slashForced = false
-	h.slashDismissedQuery = ""
-	h.slashItems = nil
-	h.slashQuery = ""
-	h.slashTitle = ""
-	h.slashSelected = 0
-	h.slashScroll = 0
-	h.setSlashMenuOpenLocked(false)
+	h.resetSlashMenuLocked("", "")
 	defer ui.TerminalMu.Unlock()
 	if h.browsing || wasSlashOpen || needsPaint {
 		if h.browsing {
@@ -300,7 +316,7 @@ func (h *ChatHistory) sealActiveStep() bool {
 	turn.collapsibles = nil
 	turn.collapsiblesSynced = false
 	if h.writer != nil && h.writer.ConsumeSyntaxRefreshLocked() {
-		turn.appearance = ""
+		turn.appearance = appearanceKey{}
 	}
 	if err := h.archiveTurn(turn); err != nil {
 		h.historyErr = err
@@ -364,7 +380,7 @@ func (h *ChatHistory) resizeLocked(width, height int) {
 func (h *ChatHistory) ensureNativeBufferLocked(width, bottom int) {
 	width, bottom = max(1, width), max(1, bottom)
 	if h.buffer == nil {
-		h.buffer = render.NewScrollback(width, bottom)
+		h.buffer = scrollback.NewScrollback(width, bottom)
 		h.top = 0
 		h.drawn = nil
 		return
@@ -401,7 +417,7 @@ func (h *ChatHistory) SyncNativeScreenLocked(transcript []byte) {
 	if h.buffer != nil {
 		_ = h.buffer.Close()
 	}
-	h.buffer = render.NewScrollback(width, bottom)
+	h.buffer = scrollback.NewScrollback(width, bottom)
 	h.browsing = false
 	h.drawn = nil
 	h.drawnHint = ""
@@ -420,17 +436,10 @@ func (h *ChatHistory) onNativeBeforeWriteLocked() {
 		return
 	}
 	if h.slashMenuOpen {
-		h.slashForced = false
-		h.slashDismissedQuery = ""
-		h.slashItems = nil
-		h.slashQuery = ""
-		h.slashTitle = ""
-		h.slashSelected = 0
-		h.slashScroll = 0
-		h.setSlashMenuOpenLocked(false)
+		h.resetSlashMenuLocked("", "")
 		if h.buffer != nil && len(h.drawn) > 0 && h.reader != nil && h.reader.W != nil {
 			baseRows := h.buffer.View(h.buffer.Base())
-			render.DrawChatViewportOverlay(h.reader.W, baseRows, h.drawn)
+			scrollback.DrawChatViewportOverlay(h.reader.W, baseRows, h.drawn)
 		}
 		h.drawn = nil
 		if h.drawnHint != "" {
@@ -442,7 +451,7 @@ func (h *ChatHistory) onNativeBeforeWriteLocked() {
 				state := ui.GetUI()
 				spinnerFrame, saved := state.CurrentStatsLine()
 				pasteOffset := state.GetPasteLinesOffset()
-				render.DrawStaticStatsLine(h.reader.W, theme, spinnerFrame, saved, height, pasteOffset)
+				chrome.DrawStaticStatsLine(h.reader.W, theme, spinnerFrame, saved, height, pasteOffset)
 			}
 		}
 	}
@@ -481,7 +490,7 @@ func (h *ChatHistory) paintNativeOverlayToLocked(dest io.Writer) {
 	h.ensureNativeBufferLocked(width, bottom)
 
 	baseRows := h.buffer.View(h.buffer.Base())
-	rows := append([]string(nil), baseRows...)
+	rows := slices.Clone(baseRows)
 	rows = h.decorateChatLocked(rows)
 
 	live := h.a.LiveSettings()
@@ -499,7 +508,7 @@ func (h *ChatHistory) paintNativeOverlayToLocked(dest io.Writer) {
 		if prev == nil {
 			prev = baseRows
 		}
-		render.DrawChatViewportOverlay(dest, rows, prev)
+		scrollback.DrawChatViewportOverlay(dest, rows, prev)
 		if hasOverlay {
 			h.drawn = rows
 		} else {
@@ -510,10 +519,10 @@ func (h *ChatHistory) paintNativeOverlayToLocked(dest io.Writer) {
 	if hint != h.drawnHint {
 		h.drawnHint = hint
 		if hint != "" {
-			render.DrawStaticStatsLine(dest, theme, "", hint, height, pasteOffset)
+			chrome.DrawStaticStatsLine(dest, theme, "", hint, height, pasteOffset)
 		} else {
 			spinnerFrame, saved := ui.GetUI().CurrentStatsLine()
-			render.DrawStaticStatsLine(dest, theme, spinnerFrame, saved, height, pasteOffset)
+			chrome.DrawStaticStatsLine(dest, theme, spinnerFrame, saved, height, pasteOffset)
 		}
 	}
 }
@@ -596,9 +605,9 @@ func (h *ChatHistory) paintToLocked(dest io.Writer) {
 	fallbackStats := ""
 	if hint == "" {
 		spinnerFrame, stats := ui.GetUI().CurrentStatsLine()
-		fallbackStats = render.FormatStaticStatsContent(spinnerFrame, stats, theme)
+		fallbackStats = chrome.FormatStaticStatsContent(spinnerFrame, stats, theme)
 	}
-	render.DrawChatViewportAtomic(dest, rows, h.drawn, hint, h.drawnHint, fallbackStats)
+	scrollback.DrawChatViewportAtomic(dest, rows, h.drawn, hint, h.drawnHint, fallbackStats)
 	h.drawn = rows
 	h.drawnHint = hint
 	h.needsPaint = false
@@ -651,8 +660,8 @@ func (h *ChatHistory) repaintActiveTurnLocked() {
 	h.allowActiveReplay = true
 	defer func() { h.allowActiveReplay = false }()
 	if len(h.turns) > 0 {
-		h.turns[len(h.turns)-1].appearance = ""
-		h.turns[len(h.turns)-1].failedLayout = ""
+		h.turns[len(h.turns)-1].appearance = appearanceKey{}
+		h.turns[len(h.turns)-1].failedLayout = appearanceKey{}
 	}
 	h.paintLocked()
 }
@@ -662,10 +671,8 @@ func (h *ChatHistory) repaintTurnsLocked() {
 	h.syncGlobalCollapseChangeLocked()
 	live := h.a.LiveSettings()
 	theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
-	cfgSnapshot, cfgErr := h.a.Configuration()
-	if cfgErr != nil {
-		h.historyErr = cfgErr
-	}
+	var cfgSnapshot *config.Config
+	cfgLoaded := false
 	var replay func(io.Writer, bool, style.UITheme)
 	if h.active != nil {
 		h.a.CurrentStreamMu.Lock()
@@ -686,7 +693,7 @@ func (h *ChatHistory) repaintTurnsLocked() {
 		i := -1
 		for candidate, turn := range h.turns {
 			visible := turn == h.active || (turn.end > viewTop && turn.start < viewTop+h.buffer.Height)
-			turnKey := h.turnAppearanceKey(turn)
+			turnKey := turnAppearanceKeyWithBase(key, turn)
 			if visible && turn.fragment == nil && turn.appearance != turnKey && !attempted[turn] {
 				if turn == h.active && h.reader != nil && h.reader.ActiveTurn.Load() && !h.allowActiveReplay {
 					h.replayPending = true
@@ -700,7 +707,7 @@ func (h *ChatHistory) repaintTurnsLocked() {
 			break
 		}
 		turn := h.turns[i]
-		turnKey := h.turnAppearanceKey(turn)
+		turnKey := turnAppearanceKeyWithBase(key, turn)
 		attempted[turn] = true
 		if turn != h.active {
 			if cached := turn.alternate; cached != nil && cached.key == turnKey && cached.rows.Width == h.buffer.Width {
@@ -743,6 +750,14 @@ func (h *ChatHistory) repaintTurnsLocked() {
 			}
 		}
 		if len(messages) > 0 {
+			if !cfgLoaded {
+				cfgLoaded = true
+				var cfgErr error
+				cfgSnapshot, cfgErr = h.a.Configuration()
+				if cfgErr != nil {
+					h.historyErr = cfgErr
+				}
+			}
 			ui.PrintSessionHistoryWithOptions(out, messages, theme, cfgSnapshot, activeIDs, liveStatuses, turn.collapseOverrides, rec.onSection)
 		}
 		if turn == h.active && replay != nil {
@@ -761,38 +776,8 @@ func (h *ChatHistory) repaintTurnsLocked() {
 		}
 		newSpans := rec.finish(rows.HistoryRowCount())
 		changed = true
-		start, end := turn.start, turn.end
-		old, delta, padding := h.buffer.SwapHistoryRange(start, end, rows)
-		_ = old.Close()
-		_ = rows.Close()
-		turn.start += padding
-		turn.end = end + delta + padding
-		turn.appearance = turnKey
-		turn.collapsibles = newSpans
-		turn.collapsiblesWidth = h.buffer.Width
-		turn.collapsiblesSynced = turn != h.active
-		turn.liveStreamed = false
-		for _, earlier := range h.turns[:i] {
-			earlier.start += padding
-			earlier.end += padding
-		}
-		for _, later := range h.turns[i+1:] {
-			later.start += delta + padding
-			later.end += delta + padding
-		}
-		h.adjustSearchRowsLocked(start, end, turn.end, delta, padding)
-		if h.top >= end {
-			h.top += delta + padding
-		} else if h.top >= start {
-			if h.browsing && h.scrollDirection < 0 && delta > 0 && h.top > start {
-				// Entering from below must reveal the tail of the expanded block.
-				h.top = turn.end - (end - h.top)
-			} else {
-				h.top = start + padding + min(h.top-start, max(0, turn.end-turn.start-h.buffer.Height))
-			}
-		} else {
-			h.top += padding
-		}
+		start, end, delta, padding := h.swapTurnRowsLocked(i, rows, turnKey, newSpans, turn != h.active, false, false)
+		h.adjustTopAfterTurnSwapLocked(start, end, turn.end, delta, padding)
 	}
 	if !changed {
 		h.appearance = h.appearanceKey()
@@ -835,7 +820,7 @@ func (h *ChatHistory) syncAfterReplayLocked(trailingNewlines int) {
 		} else {
 			h.writer.ResetAfterReplayLocked(h.writer.Height(), transcript)
 			h.writer.SetDeferredLineFeedLocked(trailingNewlines)
-			counterTranscript = append(append([]byte(nil), transcript...), '\r', '\n')
+			counterTranscript = append(slices.Clone(transcript), '\r', '\n')
 		}
 	} else {
 		h.writer.ResetAfterReplayLocked(h.writer.Height(), transcript)

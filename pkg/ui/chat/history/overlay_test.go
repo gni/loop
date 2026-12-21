@@ -7,7 +7,7 @@ import (
 
 	"loop/pkg/agent"
 	"loop/pkg/config"
-	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/scrollback"
 	"loop/pkg/ui/style"
 )
 
@@ -20,7 +20,7 @@ func TestStickyQuestionUsesSingleEllipsis(t *testing.T) {
 	a := agent.NewAgentAt(cfg, filepath.Join(home, ".loop", "config.json"), nil, t.TempDir())
 	t.Cleanup(a.CancelLifetime)
 
-	buf := render.NewScrollback(50, 10)
+	buf := scrollback.NewScrollback(50, 10)
 	_, _ = buf.Write([]byte("─── prompt ───\n▹ this is a very long user question that definitely needs truncation in the sticky overlay\nreply line 1\nreply line 2\n"))
 
 	h := &ChatHistory{

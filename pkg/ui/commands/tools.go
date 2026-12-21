@@ -32,7 +32,7 @@ func handleToolsCommand(
 	}
 
 	saveCfg := func() {
-		if a.ConfigPath != "" && a.Config != nil {
+		if a.ConfigPath != "" {
 			saveConfigUpdate(a, w)
 		}
 	}
@@ -42,12 +42,9 @@ func handleToolsCommand(
 	}
 
 	openInteractiveMenu := func() {
-		input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
-		defer cleanup()
-
-		ui.ShutdownStatusBar(os.Stderr)
-		menuErr := interactive.RunInteractiveToolsConfig(a, *theme, input, output)
-		ui.InitStatusBar(os.Stderr)
+		menuErr := runCommandModal(kiReader, func(input io.Reader, output io.Writer) error {
+			return interactive.RunInteractiveToolsConfig(a, *theme, input, output)
+		})
 		if menuErr != nil {
 			fmt.Fprintf(w, "tools menu: %v\n", menuErr)
 		}

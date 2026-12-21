@@ -146,40 +146,123 @@ func DefaultReasoningBudgets() map[string]int {
 	return map[string]int{"minimal": 256, "low": 512, "medium": 2048, "high": 8192, "xhigh": 16384, "max": -1}
 }
 
+// Spec describes one configurable operational limit, driving defaults,
+// clamping, validation, and config editing from a single table.
+type Spec struct {
+	Field       string
+	Name        string
+	Description string
+	Kind        string // "int" or "duration"
+	MinInt      int
+	MaxInt      int // 0 means any positive integer
+	DefaultInt  int
+	MinDur      time.Duration
+	MaxDur      time.Duration
+	DefaultDur  time.Duration
+	GetInt      func(*Limits) int
+	SetInt      func(*Limits, int)
+	GetDur      func(*Limits) time.Duration
+	SetDur      func(*Limits, time.Duration)
+}
+
+func intSpec(field, name, desc string, def, minVal, maxVal int, get func(*Limits) int, set func(*Limits, int)) Spec {
+	return Spec{Field: field, Name: name, Description: desc, Kind: "int", DefaultInt: def, MinInt: minVal, MaxInt: maxVal, GetInt: get, SetInt: set}
+}
+
+func durSpec(field, name, desc string, def, minVal, maxVal time.Duration, get func(*Limits) time.Duration, set func(*Limits, time.Duration)) Spec {
+	return Spec{Field: field, Name: name, Description: desc, Kind: "duration", DefaultDur: def, MinDur: minVal, MaxDur: maxVal, GetDur: get, SetDur: set}
+}
+
+var limitSpecs = []Spec{
+	// Concurrency and tasks
+	intSpec("parallel_tool_workers", "parallel tool workers", "Max concurrent tool workers", DefaultParallelWorkers, 1, AbsoluteMaxParallelWorkers,
+		func(l *Limits) int { return l.ParallelToolWorkers }, func(l *Limits, v int) { l.ParallelToolWorkers = v }),
+	intSpec("max_tracked_tasks", "max tracked tasks", "Max background tasks retained in the registry", DefaultMaxTrackedTasks, 1, AbsoluteMaxTrackedTasks,
+		func(l *Limits) int { return l.MaxTrackedTasks }, func(l *Limits, v int) { l.MaxTrackedTasks = v }),
+	intSpec("max_supervised_tasks", "max supervised tasks", "Max supervised tasks retained", DefaultSupervisedTasks, 1, AbsoluteMaxTrackedTasks,
+		func(l *Limits) int { return l.MaxSupervisedTasks }, func(l *Limits, v int) { l.MaxSupervisedTasks = v }),
+	durSpec("task_retention_grace", "task retention grace", "Retention grace period for finished tasks", DefaultTaskRetentionGrace, DefaultTaskRetentionGrace, AbsoluteMaxTaskRetention,
+		func(l *Limits) time.Duration { return l.TaskRetentionGrace }, func(l *Limits, v time.Duration) { l.TaskRetentionGrace = v }),
+	intSpec("repeat_guard_limit", "repeat guard limit (limit)", "Repetition guard consecutive streak ceiling", DefaultConsecutiveLimit, AbsoluteMinConsecutiveLimit, AbsoluteMaxConsecutiveLimit,
+		func(l *Limits) int { return l.ConsecutiveLimit }, func(l *Limits, v int) { l.ConsecutiveLimit = v }),
+
+	// Tool output and file reading
+	intSpec("max_output_lines", "max output lines", "Max tool output lines before truncation", DefaultToolOutputLines, 1, AbsoluteMaxToolOutputLines,
+		func(l *Limits) int { return l.MaxOutputLines }, func(l *Limits, v int) { l.MaxOutputLines = v }),
+	intSpec("max_output_bytes", "max output bytes", "Max tool output bytes before truncation", DefaultToolOutputBytes, 1, AbsoluteMaxToolOutputBytes,
+		func(l *Limits) int { return l.MaxOutputBytes }, func(l *Limits, v int) { l.MaxOutputBytes = v }),
+	intSpec("max_read_file_bytes", "max read file bytes", "Max bytes read from a single file", DefaultReadFileBytes, 1, AbsoluteMaxReadFileBytes,
+		func(l *Limits) int { return l.MaxReadFileBytes }, func(l *Limits, v int) { l.MaxReadFileBytes = v }),
+	intSpec("read_max_line_length", "read max line length", "Max characters per line returned by read", DefaultReadLineLength, 1, AbsoluteMaxLineLength,
+		func(l *Limits) int { return l.ReadMaxLineLength }, func(l *Limits, v int) { l.ReadMaxLineLength = v }),
+	intSpec("max_windows_per_target", "max windows per target", "Max tracked read windows per file", DefaultWindowsPerTarget, 1, AbsoluteMaxWindowsPerTarget,
+		func(l *Limits) int { return l.WindowsPerTarget }, func(l *Limits, v int) { l.WindowsPerTarget = v }),
+
+	// Search and directory listing
+	intSpec("grep_default_limit", "grep default limit", "Default max grep matches per call", DefaultGrepDefaultLimit, 1, AbsoluteMaxGrepLimit,
+		func(l *Limits) int { return l.GrepDefaultLimit }, func(l *Limits, v int) { l.GrepDefaultLimit = v }),
+	intSpec("grep_max_limit", "grep max limit", "Hard ceiling on grep matches per call", DefaultGrepMaxLimit, 1, AbsoluteMaxGrepLimit,
+		func(l *Limits) int { return l.GrepMaxLimit }, func(l *Limits, v int) { l.GrepMaxLimit = v }),
+	intSpec("grep_max_line_length", "grep max line length", "Max characters per grep match line", DefaultGrepLineLength, 1, AbsoluteMaxLineLength,
+		func(l *Limits) int { return l.GrepMaxLineLength }, func(l *Limits, v int) { l.GrepMaxLineLength = v }),
+	intSpec("grep_max_output_bytes", "grep max output bytes", "Max total grep output bytes", DefaultGrepOutputBytes, 1, AbsoluteMaxGrepOutputBytes,
+		func(l *Limits) int { return l.GrepMaxOutputBytes }, func(l *Limits, v int) { l.GrepMaxOutputBytes = v }),
+	intSpec("grep_max_file_bytes", "grep max file bytes", "Max single file size scanned by grep", DefaultGrepFileBytes, 1, AbsoluteMaxGrepFileBytes,
+		func(l *Limits) int { return l.GrepMaxFileBytes }, func(l *Limits, v int) { l.GrepMaxFileBytes = v }),
+	intSpec("find_max_results", "find max results", "Max matches returned by find_files", DefaultFindLimit, 1, AbsoluteMaxFindResults,
+		func(l *Limits) int { return l.FindMaxResults }, func(l *Limits, v int) { l.FindMaxResults = v }),
+	intSpec("list_max_entries", "list max entries", "Max entries returned by list_directory", DefaultListEntries, 1, AbsoluteMaxListEntries,
+		func(l *Limits) int { return l.ListMaxEntries }, func(l *Limits, v int) { l.ListMaxEntries = v }),
+	intSpec("list_max_depth", "list max depth", "Max traversal depth for list_directory", DefaultListDepth, 1, AbsoluteMaxListDepth,
+		func(l *Limits) int { return l.ListMaxDepth }, func(l *Limits, v int) { l.ListMaxDepth = v }),
+
+	// Compaction and completion budgets
+	intSpec("compaction_reserve_tokens", "compaction reserve tokens", "Tokens reserved for compaction summary generation", DefaultCompactionReserve, 1, AbsoluteMaxCompactionTokens,
+		func(l *Limits) int { return l.CompactionReserveTokens }, func(l *Limits, v int) { l.CompactionReserveTokens = v }),
+	intSpec("compaction_keep_recent_tokens", "compaction keep recent tokens", "Recent token budget retained verbatim after compaction", DefaultCompactionKeepRecent, 1, AbsoluteMaxCompactionTokens,
+		func(l *Limits) int { return l.CompactionKeepRecentTokens }, func(l *Limits, v int) { l.CompactionKeepRecentTokens = v }),
+	intSpec("max_completion_tokens_floor", "completion token floor", "Minimum completion token allocation floor", DefaultCompletionTokenFloor, 1, AbsoluteMaxCompletionFloor,
+		func(l *Limits) int { return l.CompletionTokenFloor }, func(l *Limits, v int) { l.CompletionTokenFloor = v }),
+
+	// Skills, audit, and naming
+	intSpec("skill_desc_max_bytes", "skill desc max bytes", "Max skill description length in bytes", DefaultSkillDescBytes, 1, AbsoluteMaxSkillDescBytes,
+		func(l *Limits) int { return l.SkillDescMaxBytes }, func(l *Limits, v int) { l.SkillDescMaxBytes = v }),
+	intSpec("skill_content_max_bytes", "skill content max bytes", "Max skill instruction body size in bytes", DefaultSkillContentBytes, 1, AbsoluteMaxSkillContentBytes,
+		func(l *Limits) int { return l.SkillContentMaxBytes }, func(l *Limits, v int) { l.SkillContentMaxBytes = v }),
+	intSpec("agent_name_max_chars", "identifier max chars", "Max length of a normalized skill/identifier name", DefaultNameMaxLength, 1, AbsoluteMaxNameLength,
+		func(l *Limits) int { return l.NameMaxLength }, func(l *Limits, v int) { l.NameMaxLength = v }),
+	intSpec("audit_truncation_chars", "audit truncation chars", "Max characters kept per audit log entry", DefaultAuditTruncationChars, 1, 0,
+		func(l *Limits) int { return l.AuditTruncationChars }, func(l *Limits, v int) { l.AuditTruncationChars = v }),
+
+	// MCP and terminal timing
+	intSpec("mcp_server_workers", "MCP server workers", "Concurrent MCP startup workers", DefaultMCPServerWorkers, 1, AbsoluteMaxMCPServerWorkers,
+		func(l *Limits) int { return l.MCPServerWorkers }, func(l *Limits, v int) { l.MCPServerWorkers = v }),
+	durSpec("mcp_connect_timeout", "MCP connect timeout", "Timeout for initial MCP SSE endpoint and headers", DefaultMCPConnectTimeout, 100*time.Millisecond, AbsoluteMaxMCPConnectTimeout,
+		func(l *Limits) time.Duration { return l.MCPConnectTimeout }, func(l *Limits, v time.Duration) { l.MCPConnectTimeout = v }),
+	durSpec("mcp_request_timeout", "MCP request timeout", "Timeout for a single MCP JSON-RPC request", DefaultMCPRequestTimeout, time.Second, AbsoluteMaxMCPRequestTimeout,
+		func(l *Limits) time.Duration { return l.MCPRequestTimeout }, func(l *Limits, v time.Duration) { l.MCPRequestTimeout = v }),
+	durSpec("escape_disambiguation", "escape disambiguation", "Wait window distinguishing lone Esc from ANSI sequences", DefaultEscapeDisambiguation, time.Millisecond, AbsoluteMaxEscapeDisambiguation,
+		func(l *Limits) time.Duration { return l.EscapeDisambiguation }, func(l *Limits, v time.Duration) { l.EscapeDisambiguation = v }),
+}
+
+// Specs returns a copy of all scalar operational limit specifications in display order.
+func Specs() []Spec {
+	out := make([]Spec, len(limitSpecs))
+	copy(out, limitSpecs)
+	return out
+}
+
 // Defaults returns the compiled defaults.
 func Defaults() Limits {
-	return Limits{
-		GrepDefaultLimit:           DefaultGrepDefaultLimit,
-		GrepMaxLimit:               DefaultGrepMaxLimit,
-		GrepMaxLineLength:          DefaultGrepLineLength,
-		GrepMaxOutputBytes:         DefaultGrepOutputBytes,
-		GrepMaxFileBytes:           DefaultGrepFileBytes,
-		WindowsPerTarget:           DefaultWindowsPerTarget,
-		MaxTrackedTasks:            DefaultMaxTrackedTasks,
-		MaxSupervisedTasks:         DefaultSupervisedTasks,
-		TaskRetentionGrace:         DefaultTaskRetentionGrace,
-		AuditTruncationChars:       DefaultAuditTruncationChars,
-		NameMaxLength:              DefaultNameMaxLength,
-		SkillDescMaxBytes:          DefaultSkillDescBytes,
-		SkillContentMaxBytes:       DefaultSkillContentBytes,
-		CompletionTokenFloor:       DefaultCompletionTokenFloor,
-		ConsecutiveLimit:           DefaultConsecutiveLimit,
-		MaxOutputLines:             DefaultToolOutputLines,
-		MaxOutputBytes:             DefaultToolOutputBytes,
-		MaxReadFileBytes:           DefaultReadFileBytes,
-		ReadMaxLineLength:          DefaultReadLineLength,
-		FindMaxResults:             DefaultFindLimit,
-		ListMaxEntries:             DefaultListEntries,
-		ListMaxDepth:               DefaultListDepth,
-		ParallelToolWorkers:        DefaultParallelWorkers,
-		CompactionReserveTokens:    DefaultCompactionReserve,
-		CompactionKeepRecentTokens: DefaultCompactionKeepRecent,
-		MCPServerWorkers:           DefaultMCPServerWorkers,
-		MCPConnectTimeout:          DefaultMCPConnectTimeout,
-		MCPRequestTimeout:          DefaultMCPRequestTimeout,
-		EscapeDisambiguation:       DefaultEscapeDisambiguation,
-		ReasoningTokenBudgets:      DefaultReasoningBudgets(),
+	out := Limits{ReasoningTokenBudgets: DefaultReasoningBudgets()}
+	for _, s := range limitSpecs {
+		if s.Kind == "duration" {
+			s.SetDur(&out, s.DefaultDur)
+		} else {
+			s.SetInt(&out, s.DefaultInt)
+		}
 	}
+	return out
 }
 
 // Resolve layers non-zero overrides over defaults and clamps every value to its
@@ -187,55 +270,26 @@ func Defaults() Limits {
 // guards from being turned off entirely.
 func Resolve(overrides Limits) Limits {
 	out := Defaults()
-	if overrides.GrepDefaultLimit > 0 {
-		out.GrepDefaultLimit = clamp(overrides.GrepDefaultLimit, 1, AbsoluteMaxGrepLimit)
-	}
-	if overrides.GrepMaxLimit > 0 {
-		out.GrepMaxLimit = clamp(overrides.GrepMaxLimit, 1, AbsoluteMaxGrepLimit)
+	for _, s := range limitSpecs {
+		if s.Kind == "duration" {
+			if d := s.GetDur(&overrides); d > 0 {
+				s.SetDur(&out, clampDuration(d, s.MinDur, s.MaxDur))
+			}
+			continue
+		}
+		if v := s.GetInt(&overrides); v > 0 {
+			if s.MaxInt > 0 {
+				v = clamp(v, s.MinInt, s.MaxInt)
+			} else if v < s.MinInt {
+				v = s.MinInt
+			}
+			s.SetInt(&out, v)
+		}
 	}
 	// A default above the max is meaningless: lower the default rather than
 	// silently raising the requested max.
 	if out.GrepDefaultLimit > out.GrepMaxLimit {
 		out.GrepDefaultLimit = out.GrepMaxLimit
-	}
-	if overrides.GrepMaxLineLength > 0 {
-		out.GrepMaxLineLength = clamp(overrides.GrepMaxLineLength, 1, AbsoluteMaxLineLength)
-	}
-	if overrides.GrepMaxOutputBytes > 0 {
-		out.GrepMaxOutputBytes = clamp(overrides.GrepMaxOutputBytes, 1, AbsoluteMaxGrepOutputBytes)
-	}
-	if overrides.GrepMaxFileBytes > 0 {
-		out.GrepMaxFileBytes = clamp(overrides.GrepMaxFileBytes, 1, AbsoluteMaxGrepFileBytes)
-	}
-	if overrides.WindowsPerTarget > 0 {
-		out.WindowsPerTarget = clamp(overrides.WindowsPerTarget, 1, AbsoluteMaxWindowsPerTarget)
-	}
-	if overrides.MaxTrackedTasks > 0 {
-		out.MaxTrackedTasks = clamp(overrides.MaxTrackedTasks, 1, AbsoluteMaxTrackedTasks)
-	}
-	if overrides.MaxSupervisedTasks > 0 {
-		out.MaxSupervisedTasks = clamp(overrides.MaxSupervisedTasks, 1, AbsoluteMaxTrackedTasks)
-	}
-	if overrides.TaskRetentionGrace > 0 {
-		out.TaskRetentionGrace = clampDuration(overrides.TaskRetentionGrace, DefaultTaskRetentionGrace, AbsoluteMaxTaskRetention)
-	}
-	if overrides.AuditTruncationChars > 0 {
-		out.AuditTruncationChars = overrides.AuditTruncationChars
-	}
-	if overrides.NameMaxLength > 0 {
-		out.NameMaxLength = clamp(overrides.NameMaxLength, 1, AbsoluteMaxNameLength)
-	}
-	if overrides.SkillDescMaxBytes > 0 {
-		out.SkillDescMaxBytes = clamp(overrides.SkillDescMaxBytes, 1, AbsoluteMaxSkillDescBytes)
-	}
-	if overrides.SkillContentMaxBytes > 0 {
-		out.SkillContentMaxBytes = clamp(overrides.SkillContentMaxBytes, 1, AbsoluteMaxSkillContentBytes)
-	}
-	if overrides.CompletionTokenFloor > 0 {
-		out.CompletionTokenFloor = clamp(overrides.CompletionTokenFloor, 1, AbsoluteMaxCompletionFloor)
-	}
-	if len(out.ReasoningTokenBudgets) == 0 {
-		out.ReasoningTokenBudgets = DefaultReasoningBudgets()
 	}
 	for k, v := range overrides.ReasoningTokenBudgets {
 		if v == 0 {
@@ -245,51 +299,6 @@ func Resolve(overrides Limits) Limits {
 			v = clamp(v, 1, AbsoluteMaxReasoningBudget)
 		}
 		out.ReasoningTokenBudgets[k] = v
-	}
-	if overrides.ConsecutiveLimit > 0 {
-		out.ConsecutiveLimit = clamp(overrides.ConsecutiveLimit, AbsoluteMinConsecutiveLimit, AbsoluteMaxConsecutiveLimit)
-	}
-	if overrides.MaxOutputLines > 0 {
-		out.MaxOutputLines = clamp(overrides.MaxOutputLines, 1, AbsoluteMaxToolOutputLines)
-	}
-	if overrides.MaxOutputBytes > 0 {
-		out.MaxOutputBytes = clamp(overrides.MaxOutputBytes, 1, AbsoluteMaxToolOutputBytes)
-	}
-	if overrides.MaxReadFileBytes > 0 {
-		out.MaxReadFileBytes = clamp(overrides.MaxReadFileBytes, 1, AbsoluteMaxReadFileBytes)
-	}
-	if overrides.ReadMaxLineLength > 0 {
-		out.ReadMaxLineLength = clamp(overrides.ReadMaxLineLength, 1, AbsoluteMaxLineLength)
-	}
-	if overrides.FindMaxResults > 0 {
-		out.FindMaxResults = clamp(overrides.FindMaxResults, 1, AbsoluteMaxFindResults)
-	}
-	if overrides.ListMaxEntries > 0 {
-		out.ListMaxEntries = clamp(overrides.ListMaxEntries, 1, AbsoluteMaxListEntries)
-	}
-	if overrides.ListMaxDepth > 0 {
-		out.ListMaxDepth = clamp(overrides.ListMaxDepth, 1, AbsoluteMaxListDepth)
-	}
-	if overrides.ParallelToolWorkers > 0 {
-		out.ParallelToolWorkers = clamp(overrides.ParallelToolWorkers, 1, AbsoluteMaxParallelWorkers)
-	}
-	if overrides.CompactionReserveTokens > 0 {
-		out.CompactionReserveTokens = clamp(overrides.CompactionReserveTokens, 1, AbsoluteMaxCompactionTokens)
-	}
-	if overrides.CompactionKeepRecentTokens > 0 {
-		out.CompactionKeepRecentTokens = clamp(overrides.CompactionKeepRecentTokens, 1, AbsoluteMaxCompactionTokens)
-	}
-	if overrides.MCPServerWorkers > 0 {
-		out.MCPServerWorkers = clamp(overrides.MCPServerWorkers, 1, AbsoluteMaxMCPServerWorkers)
-	}
-	if overrides.MCPConnectTimeout > 0 {
-		out.MCPConnectTimeout = clampDuration(overrides.MCPConnectTimeout, 100*time.Millisecond, AbsoluteMaxMCPConnectTimeout)
-	}
-	if overrides.MCPRequestTimeout > 0 {
-		out.MCPRequestTimeout = clampDuration(overrides.MCPRequestTimeout, 1*time.Second, AbsoluteMaxMCPRequestTimeout)
-	}
-	if overrides.EscapeDisambiguation > 0 {
-		out.EscapeDisambiguation = clampDuration(overrides.EscapeDisambiguation, time.Millisecond, AbsoluteMaxEscapeDisambiguation)
 	}
 	return out
 }

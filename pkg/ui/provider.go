@@ -5,15 +5,17 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
 	"strconv"
 	"strings"
 
 	"loop/pkg/agent"
 	"loop/pkg/config"
 	"loop/pkg/db"
+	transporthttp "loop/pkg/transport/http"
 	"loop/pkg/ui/interactive"
+	"loop/pkg/ui/interceptor"
 	"loop/pkg/ui/style"
+	"slices"
 )
 
 func commitProviderConfig(a *agent.Agent, next *config.Config) error {
@@ -46,14 +48,14 @@ func HandleProviderCommand(
 	messages *[]db.Message,
 	theme UITheme,
 	w io.Writer,
-	kiReader *keyInterceptorReader,
+	kiReader *interceptor.KeyInterceptorReader,
 ) {
 	calcHistoryTokens := func() (int, int, bool) {
 		var msgs []db.Message
 		if messages != nil {
 			msgs = *messages
 		}
-		return calculateActiveTokenUsage(a, msgs, activeToolAllowlist(kiReader))
+		return interceptor.CalculateActiveTokenUsage(a, msgs, interceptor.ActiveToolAllowlist(kiReader))
 	}
 
 	syncStatus := func() {
@@ -124,11 +126,11 @@ func HandleProviderCommand(
 		if kiReader != nil {
 			inputReader = kiReader
 		}
-		input, output, cleanup := getInteractiveIO(inputReader)
+		input, output, cleanup := interactive.GetInteractiveIO(inputReader)
 		defer cleanup()
 
 		ShutdownStatusBar(os.Stderr)
-		newConfig, errInteractive := RunInteractiveProviderConfig(cur, theme, input, output, a.ConfigPath)
+		newConfig, errInteractive := interactive.RunInteractiveProviderConfig(cur, theme, input, output, a.ConfigPath)
 		InitStatusBar(os.Stderr)
 		updated := false
 		if errInteractive == nil && newConfig != nil {
@@ -297,7 +299,7 @@ func listProviders(w io.Writer, cfg *config.Config, theme UITheme) {
 	for k := range cfg.Providers {
 		keys = append(keys, k)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 
 	activeMarker := style.NewStyle().Foreground(theme.Success).Render("➔ ")
 	nameStyle := style.NewStyle().Foreground(theme.Secondary).Bold(true)
@@ -320,9 +322,9 @@ func listProviders(w io.Writer, cfg *config.Config, theme UITheme) {
 
 		fmt.Fprintf(w, " %s %-12s : URL: %s | Model: %s | API Key: %s%s\n",
 			marker,
-			nameStyle.Render(name),
-			item.Endpoint,
-			item.Model,
+			nameStyle.Render(style.SanitizeSingleLine(name)),
+			style.SanitizeSingleLine(transporthttp.RedactURL(item.Endpoint)),
+			style.SanitizeSingleLine(item.Model),
 			apiKeyDisplay,
 			timeoutDisplay,
 		)
@@ -335,8 +337,8 @@ func listProviders(w io.Writer, cfg *config.Config, theme UITheme) {
 		fmt.Fprintf(w, " %s %-12s : URL: %s | Model: %s%s | (Currently active default settings)\n",
 			activeMarker,
 			nameStyle.Render("default"),
-			cfg.Endpoint,
-			cfg.Model,
+			style.SanitizeSingleLine(transporthttp.RedactURL(cfg.Endpoint)),
+			style.SanitizeSingleLine(cfg.Model),
 			defaultTimeoutDisplay,
 		)
 	}
@@ -359,6 +361,9 @@ func printProviderSwitchMessage(w io.Writer, name, endpoint, model string) {
 	if name == "" || name == "default" {
 		fmt.Fprintln(w, "Switched to default endpoint settings.")
 	} else {
-		fmt.Fprintf(w, "Switched active provider to '%s' (Endpoint: %s, Model: %s).\n", name, endpoint, model)
+		fmt.Fprintf(w, "Switched active provider to '%s' (Endpoint: %s, Model: %s).\n",
+			style.SanitizeSingleLine(name),
+			style.SanitizeSingleLine(transporthttp.RedactURL(endpoint)),
+			style.SanitizeSingleLine(model))
 	}
 }

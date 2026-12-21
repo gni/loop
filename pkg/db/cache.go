@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"slices"
-	"time"
 
 	"loop/pkg/crypt"
 	"loop/pkg/domain/message"
@@ -25,35 +24,19 @@ const (
 )
 
 type cachedFile struct {
-	size        int64
-	modified    time.Time
-	identity    os.FileInfo
-	changeStamp int64
-	stampKnown  bool
-	vaultEpoch  uint64
+	stamp      storage.FileStamp
+	vaultEpoch uint64
 }
 
 func cacheFile(info os.FileInfo) cachedFile {
-	stamp, known := storage.FileChangeStamp(info)
 	return cachedFile{
-		size:        info.Size(),
-		modified:    info.ModTime(),
-		identity:    info,
-		changeStamp: stamp,
-		stampKnown:  known,
-		vaultEpoch:  crypt.VaultStateEpoch(),
+		stamp:      storage.NewFileStamp(info),
+		vaultEpoch: crypt.VaultStateEpoch(),
 	}
 }
 
 func (c cachedFile) matches(info os.FileInfo) bool {
-	if c.vaultEpoch != crypt.VaultStateEpoch() {
-		return false
-	}
-	if c.size != info.Size() || !c.modified.Equal(info.ModTime()) || c.identity == nil || !os.SameFile(c.identity, info) {
-		return false
-	}
-	stamp, known := storage.FileChangeStamp(info)
-	return c.stampKnown == known && (!known || c.changeStamp == stamp)
+	return c.vaultEpoch == crypt.VaultStateEpoch() && c.stamp.Matches(info)
 }
 
 type cachedEntries struct {
@@ -124,7 +107,7 @@ func (s *JSONLStore) cached(id string, info os.FileInfo) (cachedEntries, bool) {
 }
 
 func (s *JSONLStore) cacheEntries(id string, c cachedEntries) {
-	if c.count > maxCachedRecords || c.size > maxCachedFileBytes {
+	if c.count > maxCachedRecords || c.stamp.Size > maxCachedFileBytes {
 		c.entries = nil
 		c.complete = false
 	}
@@ -137,7 +120,7 @@ func (s *JSONLStore) cacheEntries(id string, c cachedEntries) {
 		var used uint64
 		for key, entry := range s.core.cache {
 			if entry.complete {
-				bytes += entry.size
+				bytes += entry.stamp.Size
 			}
 			if oldest == "" || entry.used < used {
 				oldest, used = key, entry.used
@@ -176,7 +159,7 @@ func (s *JSONLStore) appendStateContext(ctx context.Context, id string) (cachedE
 	}
 	ids := make(map[string]branchState)
 	var previous string
-	scanner := newJSONLScanner(contextReader{ctx, f})
+	scanner := newJSONLScanner(contextReader(ctx, f))
 	line := 0
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {

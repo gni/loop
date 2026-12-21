@@ -5,29 +5,29 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/agent/tool"
 	todotool "loop/pkg/agent/tool/todo"
 	"loop/pkg/domain/message"
 	"loop/pkg/domain/session"
+	domaintool "loop/pkg/domain/tool"
 )
 
 // restorePlan follows the selected branch, preserving snapshots through context
 // compaction. Legacy sessions recover only acknowledged, successful todo calls;
 // file edits, shell commands and other side effects are never replayed.
-func restorePlan(entries []session.Record) ([]tool.TodoItem, error) {
-	var plan []tool.TodoItem
+func restorePlan(entries []session.Record) ([]domaintool.TodoItem, error) {
+	var plan []domaintool.TodoItem
 	var matcher message.ToolResultMatcher
 	hasCheckpoint, hasToolHistory := false, false
 	replayMessage := func(msg message.Message) {
 		match, matched := matcher.Next(msg)
 		if msg.Role == "assistant" {
 			for _, call := range msg.ToolCalls {
-				if tool.NormalizeName(call.Function.Name) == "todo" {
+				if domaintool.NormalizeName(call.Function.Name) == "todo" {
 					hasToolHistory = true
 				}
 			}
 		}
-		if !matched || tool.NormalizeName(match.Call.Function.Name) != "todo" {
+		if !matched || domaintool.NormalizeName(match.Call.Function.Name) != "todo" {
 			return
 		}
 		arguments := match.Call.Function.Arguments

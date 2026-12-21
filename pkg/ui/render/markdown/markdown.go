@@ -34,39 +34,43 @@ func GetThinkingStyle(theme style.UITheme) style.Style {
 
 // parseOpeningCodeFence checks whether line opens a backtick code fence of length >= 3.
 // Per CommonMark, up to 3 leading spaces are allowed and the info string cannot contain backticks.
-func parseOpeningCodeFence(line string) (ticks int, language string, ok bool) {
+func parseOpeningCodeFence(line string) (fenceChar byte, fenceLen int, language string, ok bool) {
 	trimmed := strings.TrimLeft(line, " ")
-	if len(line)-len(trimmed) > 3 {
-		return 0, "", false
+	if len(line)-len(trimmed) > 3 || len(trimmed) < 3 {
+		return 0, 0, "", false
 	}
-	for ticks < len(trimmed) && trimmed[ticks] == '`' {
-		ticks++
+	ch := trimmed[0]
+	if ch != '`' && ch != '~' {
+		return 0, 0, "", false
 	}
-	if ticks < 3 {
-		return 0, "", false
+	for fenceLen < len(trimmed) && trimmed[fenceLen] == ch {
+		fenceLen++
 	}
-	after := trimmed[ticks:]
-	if strings.ContainsRune(after, '`') {
-		return 0, "", false
+	if fenceLen < 3 {
+		return 0, 0, "", false
+	}
+	after := trimmed[fenceLen:]
+	if ch == '`' && strings.ContainsRune(after, '`') {
+		return 0, 0, "", false
 	}
 	language = "plaintext"
 	if fields := strings.Fields(strings.TrimSpace(after)); len(fields) > 0 {
 		language = fields[0]
 	}
-	return ticks, language, true
+	return ch, fenceLen, language, true
 }
 
-// isClosingCodeFence checks whether line closes a backtick fence opened with openTicks backticks.
-func isClosingCodeFence(line string, openTicks int) bool {
+// isClosingCodeFence checks whether line closes a fence opened with fenceChar and openLen.
+func isClosingCodeFence(line string, fenceChar byte, openLen int) bool {
 	trimmed := strings.TrimLeft(line, " ")
 	if len(line)-len(trimmed) > 3 {
 		return false
 	}
-	ticks := 0
-	for ticks < len(trimmed) && trimmed[ticks] == '`' {
-		ticks++
+	count := 0
+	for count < len(trimmed) && trimmed[count] == fenceChar {
+		count++
 	}
-	return ticks >= max(3, openTicks) && strings.TrimSpace(trimmed[ticks:]) == ""
+	return count >= max(3, openLen) && strings.TrimSpace(trimmed[count:]) == ""
 }
 
 // IsNumberedList detects whether a trimmed line is an ordered list item (e.g. "1. Item").
@@ -183,8 +187,12 @@ func renderInlineMarkdownBlock(text string, inThinking bool, theme style.UITheme
 func printMarkdownLine(w io.Writer, line string, theme style.UITheme, thinking bool) {
 	trimmed := strings.TrimSpace(line)
 
-	if trimmed == "----" {
-		fmt.Fprint(w, " ")
+	if trimmed == "----" || (len(trimmed) >= 3 && (strings.Trim(trimmed, "-") == "" || strings.Trim(trimmed, "*") == "" || strings.Trim(trimmed, "_") == "")) {
+		ruleColor := theme.Border
+		if thinking {
+			ruleColor = thinkingBaseColor(theme)
+		}
+		fmt.Fprint(w, style.NewStyle().Foreground(ruleColor).Render(strings.Repeat("─", max(8, markdownWidth(w)-2))))
 		return
 	}
 
@@ -234,20 +242,23 @@ func printMarkdownLine(w io.Writer, line string, theme style.UITheme, thinking b
 func renderMarkdownBlocks(w io.Writer, content string, onCodeLine func(string, string), onTextLine func(string), onTable func([]string, []tableAlignment, []string)) {
 	lines := strings.Split(content, "\n")
 	inCodeBlock := false
+	var fenceChar byte
 	fenceLen := 0
 	language := "plaintext"
 
 	for i := 0; i < len(lines); i++ {
 		line := lines[i]
 		if !inCodeBlock {
-			if ticks, lang, ok := parseOpeningCodeFence(line); ok {
+			if ch, count, lang, ok := parseOpeningCodeFence(line); ok {
 				inCodeBlock = true
-				fenceLen = ticks
+				fenceChar = ch
+				fenceLen = count
 				language = lang
 				continue
 			}
-		} else if isClosingCodeFence(line, fenceLen) {
+		} else if isClosingCodeFence(line, fenceChar, fenceLen) {
 			inCodeBlock = false
+			fenceChar = 0
 			fenceLen = 0
 			language = "plaintext"
 			continue

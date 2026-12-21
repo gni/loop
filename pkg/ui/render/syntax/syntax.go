@@ -108,24 +108,63 @@ func cachedFormatterByName(name string) chroma.Formatter {
 	return f
 }
 
-func cachedLexerByName(lang string) chroma.Lexer {
+var syntaxAliases = map[string]string{
+	"md":         "markdown",
+	"mdx":        "markdown",
+	"yml":        "yaml",
+	"jsonc":      "json",
+	"js":         "javascript",
+	"mjs":        "javascript",
+	"cjs":        "javascript",
+	"node":       "javascript",
+	"ts":         "typescript",
+	"tsx":        "typescript",
+	"mts":        "typescript",
+	"cts":        "typescript",
+	"astro":      "html",
+	"svelte":     "html",
+	"htm":        "html",
+	"py":         "python",
+	"py3":        "python",
+	"python3":    "python",
+	"sh":         "bash",
+	"zsh":        "bash",
+	"shell":      "bash",
+	"golang":     "go",
+	"rs":         "rust",
+	"rb":         "ruby",
+	"pl":         "perl",
+	"scss":       "css",
+	"svg":        "xml",
+	"patch":      "diff",
+	"h":          "c",
+	"cxx":        "cpp",
+	"cc":         "cpp",
+	"dockerfile": "docker",
+	"make":       "makefile",
+	"cfg":        "ini",
+	"conf":       "ini",
+}
+
+var heredocCanonicalLangs = map[string]bool{
+	"python": true, "javascript": true, "typescript": true, "json": true,
+	"yaml": true, "toml": true, "sql": true, "bash": true, "go": true,
+	"rust": true, "ruby": true, "perl": true, "php": true, "lua": true,
+	"html": true, "css": true, "xml": true, "markdown": true, "diff": true,
+	"c": true, "cpp": true, "java": true, "docker": true, "makefile": true,
+	"ini": true,
+}
+
+func normalizeSyntaxAlias(lang string) string {
 	key := strings.ToLower(strings.TrimSpace(lang))
-	switch key {
-	case "md", "mdx":
-		key = "markdown"
-	case "yml":
-		key = "yaml"
-	case "js", "mjs", "cjs":
-		key = "javascript"
-	case "ts", "mts", "cts":
-		key = "typescript"
-	case "astro", "svelte":
-		key = "html"
-	case "py":
-		key = "python"
-	case "sh":
-		key = "bash"
+	if canonical, ok := syntaxAliases[key]; ok {
+		return canonical
 	}
+	return key
+}
+
+func cachedLexerByName(lang string) chroma.Lexer {
+	key := normalizeSyntaxAlias(lang)
 	if key == "" {
 		return lexers.Fallback
 	}
@@ -166,15 +205,13 @@ func ResolveSyntaxLanguage(name, _ string) string {
 	}
 	base := filepath.Base(name)
 	ext := strings.ToLower(filepath.Ext(base))
-	switch ext {
-	case ".astro", ".svelte":
-		return "html"
-	case ".mdx":
-		return "markdown"
-	case ".mjs", ".cjs":
-		return "javascript"
-	case ".mts", ".cts":
-		return "typescript"
+	if ext != "" {
+		if canonical, ok := syntaxAliases[strings.TrimPrefix(ext, ".")]; ok {
+			switch canonical {
+			case "html", "markdown", "javascript", "typescript":
+				return canonical
+			}
+		}
 	}
 	cacheKey := strings.ToLower(base)
 	if ext != "" && !strings.EqualFold(base, "makefile") && !strings.EqualFold(base, "dockerfile") {

@@ -1,11 +1,11 @@
 package tool
 
 import (
-	"sort"
 	"strings"
 	"unicode"
 
 	"loop/pkg/domain/limits"
+	"slices"
 )
 
 var builtinNames = map[string]bool{
@@ -23,7 +23,7 @@ func BuiltinToolNames() []string {
 	for name := range builtinNames {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return names
 }
 func IsBuiltinName(name string) bool { return builtinNames[NormalizeName(name)] }

@@ -10,11 +10,17 @@ import (
 	"sync"
 	"time"
 
+	"loop/pkg/agent/skills"
 	"loop/pkg/agent/tool"
+	"loop/pkg/agent/tool/bash"
+	filetool "loop/pkg/agent/tool/file"
+	"loop/pkg/agent/tool/search"
+	"loop/pkg/agent/tool/todo"
 	"loop/pkg/auth"
 	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
+	"loop/pkg/domain/observation"
 	"loop/pkg/domain/session"
 	"loop/pkg/resources"
 )
@@ -46,12 +52,12 @@ type Agent struct {
 	Config        *config.Config
 	ConfigControl ConfigurationController
 	ConfigPath    string
-	ActiveSkills  []Skill
+	ActiveSkills  []tool.Skill
 
 	Registry         *tool.ToolRegistry
 	WorkspaceRoot    string
 	DebugLogger      *DebugLogger
-	FileObservations *tool.FileObservationTracker
+	FileObservations *observation.FileObservationTracker
 	Guided           *GuidedController
 }
 
@@ -94,7 +100,7 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 		Registry:         tool.NewToolRegistry(),
 		WorkspaceRoot:    absWorkspace,
 		DebugLogger:      NewDebugLoggerWithOptions(debugPath, debugPayloads),
-		FileObservations: tool.NewFileObservationTracker(),
+		FileObservations: observation.NewFileObservationTracker(),
 		Guided:           NewGuidedController(guidedEnabled),
 	}
 	a.LLMProvider = &OpenAICompatibleProvider{
@@ -112,17 +118,17 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 	a.Registry.UnknownToolHook = a.ResolveUnknownTool
 	a.Registry.Register(tool.NewLoadMCPTool())
 	a.Registry.Register(a.newToolSearch())
-	a.Registry.Register(tool.NewBashTool())
-	a.Registry.Register(tool.NewReadTool())
-	a.Registry.Register(tool.NewWriteTool())
-	a.Registry.Register(tool.NewEditTool())
-	a.Registry.Register(tool.NewGrepTool())
-	a.Registry.Register(tool.NewListTool())
-	a.Registry.Register(tool.NewFindTool())
+	a.Registry.Register(bash.NewBashTool())
+	a.Registry.Register(filetool.NewReadTool())
+	a.Registry.Register(filetool.NewWriteTool())
+	a.Registry.Register(filetool.NewEditTool())
+	a.Registry.Register(search.NewGrepTool())
+	a.Registry.Register(search.NewListTool())
+	a.Registry.Register(search.NewFindTool())
 	a.Registry.Register(tool.NewLoadSkillTool())
 	a.Registry.Register(tool.NewTaskStatusTool())
 	a.Registry.Register(tool.NewTaskKillTool())
-	a.Registry.Register(tool.NewTodoTool())
+	a.Registry.Register(todo.NewTodoTool())
 	a.Registry.Register(tool.NewAskUserTool())
 	a.Registry.Register(a.newSubagentTool())
 	a.Registry.Register(a.newInspectSubagentTool())
@@ -294,9 +300,9 @@ func (a *Agent) skillDirsForConfig(cfg *config.Config) []string {
 	if a == nil || cfg == nil {
 		return nil
 	}
-	dirs := SkillSearchDirsForWorkspace(cfg.SkillsDir, a.WorkspaceRoot, cfg.ProjectResources)
+	dirs := skills.SearchDirsForWorkspace(cfg.SkillsDir, a.WorkspaceRoot, cfg.ProjectResources)
 	for _, raw := range cfg.SkillDirectories {
-		dirs = append(dirs, resolveSkillDir(raw))
+		dirs = append(dirs, skills.ResolveDir(raw))
 	}
 	return a.allowedResourceDirs(cfg, dirs)
 }
@@ -322,11 +328,11 @@ func (a *Agent) ReloadSkillsChecked() ([]tool.Skill, error) {
 		a.SetSkillWarnings(nil)
 		return nil, nil
 	}
-	skills, warnings, err := LoadSkillsFromDirsCaptured(dirs...)
+	loadedSkills, warnings, err := skills.LoadFromDirsCaptured(dirs...)
 	if err != nil {
 		return a.GetActiveSkills(), err
 	}
-	a.SetActiveSkills(skills)
+	a.SetActiveSkills(loadedSkills)
 	a.SetSkillWarnings(warnings)
 	return a.GetActiveSkills(), nil
 }

@@ -48,17 +48,7 @@ func (t *editTool) Execute(ctx domaintool.AgentContext, arguments string) (strin
 }
 
 func (t *editTool) ExecuteResult(ctx domaintool.AgentContext, arguments string) (domaintool.ToolResult, error) {
-	observed := &evidence.Record{Kind: "file"}
-	output, err := t.execute(ctx, arguments, observed)
-	observed.Outcome = evidence.Succeeded
-	if err != nil {
-		observed.Outcome = evidence.Failed
-		if mutationCommitted(err, observed.Target) {
-			changed := true
-			observed.Changed = &changed
-		}
-	}
-	return domaintool.ToolResult{Output: output, IsError: err != nil, Evidence: observed}, err
+	return executeFileMutation(ctx, arguments, t.execute)
 }
 
 func (t *editTool) execute(ctx domaintool.AgentContext, arguments string, observed *evidence.Record) (string, error) {

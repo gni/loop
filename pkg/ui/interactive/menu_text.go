@@ -10,7 +10,7 @@ import (
 // Keep untrusted names and instructions on the rows reserved for the panel.
 func MenuDisplayText(text string) string {
 	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf) {
 			return ' '
 		}
 		return r

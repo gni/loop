@@ -13,12 +13,15 @@ import (
 	"sync"
 
 	"loop/pkg/agent"
+	"loop/pkg/agent/skills"
 	"loop/pkg/agent/tool"
 	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 	domainsession "loop/pkg/domain/session"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/resources"
+	transporthttp "loop/pkg/transport/http"
 )
 
 var ErrBusy = errors.New("session is already running; use steer or follow_up")
@@ -43,18 +46,18 @@ type Options struct {
 }
 
 type State struct {
-	ContextBudget *agent.ContextBudget `json:"context_budget,omitempty"`
-	ID            string               `json:"id"`
-	Name          string               `json:"name,omitempty"`
-	Workspace     string               `json:"workspace"`
-	Running       bool                 `json:"running"`
-	Closed        bool                 `json:"closed"`
-	Model         string               `json:"model"`
-	Provider      string               `json:"provider"`
-	Messages      []db.Message         `json:"messages,omitempty"`
-	Steering      []string             `json:"steering"`
-	FollowUp      []string             `json:"follow_up"`
-	Todos         []tool.TodoItem      `json:"todos"`
+	ContextBudget *agent.ContextBudget  `json:"context_budget,omitempty"`
+	ID            string                `json:"id"`
+	Name          string                `json:"name,omitempty"`
+	Workspace     string                `json:"workspace"`
+	Running       bool                  `json:"running"`
+	Closed        bool                  `json:"closed"`
+	Model         string                `json:"model"`
+	Provider      string                `json:"provider"`
+	Messages      []db.Message          `json:"messages,omitempty"`
+	Steering      []string              `json:"steering"`
+	FollowUp      []string              `json:"follow_up"`
+	Todos         []domaintool.TodoItem `json:"todos"`
 }
 
 type Session struct {
@@ -155,7 +158,7 @@ func NewContext(ctx context.Context, options Options) (*Session, error) {
 	if id == "" {
 		id = db.NewUUID()
 	}
-	var todos []tool.TodoItem
+	var todos []domaintool.TodoItem
 	var restoredMessages []db.Message
 	var restoredName string
 	if store != nil && store.HasMessages(id) {
@@ -176,15 +179,13 @@ func NewContext(ctx context.Context, options Options) (*Session, error) {
 		if err != nil {
 			return nil, err
 		}
-		var transport *http.Transport
-		if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
-			transport = base.Clone()
-		} else {
-			transport = &http.Transport{Proxy: http.ProxyFromEnvironment}
+		client, err = transporthttp.NewClient(transporthttp.ClientOptions{
+			TLSConfig:           tls,
+			MinIdleConnsPerHost: 16,
+		})
+		if err != nil {
+			return nil, err
 		}
-		transport.TLSClientConfig = tls
-		transport.MaxIdleConnsPerHost = max(transport.MaxIdleConnsPerHost, 16)
-		client = &http.Client{Transport: transport}
 	}
 	s := &Session{Store: store, ID: id, Workspace: workspace, options: options, startupTools: startupTools, idle: make(chan struct{})}
 	close(s.idle)
@@ -235,11 +236,11 @@ func NewContext(ctx context.Context, options Options) (*Session, error) {
 			return nil, err
 		}
 	}
-	skills, skillWarnings, err := agent.LoadSkillsFromDirsCaptured(s.Agent.ConfiguredSkillDirs()...)
+	loadedSkills, skillWarnings, err := skills.LoadFromDirsCaptured(s.Agent.ConfiguredSkillDirs()...)
 	if err != nil {
 		return nil, err
 	}
-	s.Agent.SetActiveSkills(skills)
+	s.Agent.SetActiveSkills(loadedSkills)
 	s.Agent.SetSkillWarnings(skillWarnings)
 	s.Agent.SyncSessionSystemPrompt(&s.messages, s.storageID())
 	if err := s.Agent.PersistenceError(); err != nil {

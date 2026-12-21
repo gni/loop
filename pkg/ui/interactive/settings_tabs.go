@@ -6,8 +6,6 @@ import (
 	"os"
 	"os/signal"
 	"strings"
-	"unicode"
-	"unicode/utf8"
 
 	"loop/pkg/terminal"
 	"loop/pkg/ui/screen"
@@ -24,18 +22,16 @@ type SettingCategory struct {
 }
 
 type tabHit struct {
-	termRow  int // 1-based terminal row
-	startCol int // 1-based inclusive start column
-	endCol   int // 1-based inclusive end column
-	index    int
+	hitRect
+	index int
 }
 
 type categorizedLayout struct {
 	pageSize    int
 	tabHits     []tabHit
 	rowHits     []settingRowHit
-	closeHit    tabHit
-	clearSearch tabHit
+	closeHit    hitRect
+	clearSearch hitRect
 }
 
 // RunCategorizedSettingsLoop renders an intuitive, categorized settings UI with:
@@ -214,13 +210,11 @@ func RunCategorizedSettingsLoop(
 
 		if clickX, clickY, ok := MouseLeftClick(keyData); ok {
 			// Check top-right [Esc save] button.
-			if layout.closeHit.termRow > 0 && clickY == layout.closeHit.termRow &&
-				clickX >= layout.closeHit.startCol && clickX <= layout.closeHit.endCol {
+			if layout.closeHit.contains(clickX, clickY) {
 				return nil
 			}
 			// Check [×] clear search button.
-			if layout.clearSearch.termRow > 0 && clickY == layout.clearSearch.termRow &&
-				clickX >= layout.clearSearch.startCol && clickX <= layout.clearSearch.endCol {
+			if layout.clearSearch.contains(clickX, clickY) {
 				searchQuery = ""
 				searchSelected = 0
 				noticeText = ""
@@ -229,7 +223,7 @@ func RunCategorizedSettingsLoop(
 			// Check category tab clicks.
 			tabClicked := false
 			for _, hit := range layout.tabHits {
-				if clickY == hit.termRow && clickX >= hit.startCol && clickX <= hit.endCol {
+				if hit.contains(clickX, clickY) {
 					activeCat = hit.index
 					searchQuery = ""
 					searchSelected = 0
@@ -243,7 +237,7 @@ func RunCategorizedSettingsLoop(
 			}
 			// Check setting row clicks.
 			for _, hit := range layout.rowHits {
-				if clickY == hit.termRow && clickX >= hit.startCol && clickX <= hit.endCol {
+				if hit.contains(clickX, clickY) {
 					wasSelected := selectedIdx == hit.index
 					setSelected(searching, hit.index)
 					selectedIdx = hit.index
@@ -276,54 +270,25 @@ func RunCategorizedSettingsLoop(
 			continue
 		}
 
+		if next, moved := moveMenuSelection(key, selectedIdx, len(items), layout.pageSize); moved {
+			setSelected(searching, next)
+			if key == "\x1b[A" || key == "\x1bOA" || key == "\x1b[B" || key == "\x1bOB" {
+				noticeText = ""
+			}
+			continue
+		}
+		switchCategory := func(delta int) {
+			activeCat = (activeCat + delta + len(categories)) % len(categories)
+			searchQuery = ""
+			searchSelected = 0
+			noticeText = ""
+		}
 		switch key {
-		case "\t": // Tab: next category
-			activeCat = (activeCat + 1) % len(categories)
-			searchQuery = ""
-			searchSelected = 0
-			noticeText = ""
+		case "\t", "\x1b[C", "\x1bOC": // Tab / Right: next category
+			switchCategory(1)
 			continue
-		case "\x1b[Z": // Shift+Tab: previous category
-			activeCat = (activeCat - 1 + len(categories)) % len(categories)
-			searchQuery = ""
-			searchSelected = 0
-			noticeText = ""
-			continue
-		case "\x1b[5~": // PageUp
-			setSelected(searching, max(0, selectedIdx-layout.pageSize))
-			continue
-		case "\x1b[6~": // PageDown
-			setSelected(searching, min(max(0, len(items)-1), selectedIdx+layout.pageSize))
-			continue
-		case "\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~": // Home
-			setSelected(searching, 0)
-			continue
-		case "\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~": // End
-			setSelected(searching, max(0, len(items)-1))
-			continue
-		case "\x1b[A", "\x1bOA": // Up
-			if len(items) > 0 {
-				setSelected(searching, (selectedIdx-1+len(items))%len(items))
-				noticeText = ""
-			}
-			continue
-		case "\x1b[B", "\x1bOB": // Down
-			if len(items) > 0 {
-				setSelected(searching, (selectedIdx+1)%len(items))
-				noticeText = ""
-			}
-			continue
-		case "\x1b[C", "\x1bOC": // Right: next category
-			activeCat = (activeCat + 1) % len(categories)
-			searchQuery = ""
-			searchSelected = 0
-			noticeText = ""
-			continue
-		case "\x1b[D", "\x1bOD": // Left: previous category
-			activeCat = (activeCat - 1 + len(categories)) % len(categories)
-			searchQuery = ""
-			searchSelected = 0
-			noticeText = ""
+		case "\x1b[Z", "\x1b[D", "\x1bOD": // Shift+Tab / Left: previous category
+			switchCategory(-1)
 			continue
 		case "\x13": // Ctrl+S: save and exit
 			return nil
@@ -367,33 +332,16 @@ func RunCategorizedSettingsLoop(
 			}
 			return nil
 		case "\x7f", "\x08":
-			if len(searchQuery) > 0 {
-				_, size := utf8.DecodeLastRuneInString(searchQuery)
-				searchQuery = searchQuery[:len(searchQuery)-size]
+			if popSearchQueryRune(&searchQuery) {
 				searchSelected = 0
 				noticeText = ""
 			}
 			continue
 		}
 
-		if keyData[0] != 27 {
-			added := false
-			for i := 0; i < len(keyData); {
-				r, size := utf8.DecodeRune(keyData[i:])
-				if r == utf8.RuneError && size == 1 {
-					i++
-					continue
-				}
-				if r >= 32 && r != 127 && !unicode.IsControl(r) && len(searchQuery)+size <= maxMenuInputBytes {
-					searchQuery += string(r)
-					added = true
-				}
-				i += size
-			}
-			if added {
-				searchSelected = 0
-				noticeText = ""
-			}
+		if appendSearchQueryRunes(keyData, &searchQuery) {
+			searchSelected = 0
+			noticeText = ""
 		}
 	}
 }
@@ -435,7 +383,7 @@ func renderCategorizedSettingsRows(
 	heading := style.TruncateCells(title, headingMax)
 	headerGap := max(1, availW-style.CellWidth(heading)-closeW)
 	closeStartCol := style.CellWidth(heading) + headerGap + 1
-	layout.closeHit = tabHit{
+	layout.closeHit = hitRect{
 		termRow:  1,
 		startCol: closeStartCol,
 		endCol:   closeStartCol + closeW - 1,
@@ -474,7 +422,7 @@ func renderCategorizedSettingsRows(
 		prefix := " / "
 		searchLeft = muted.Render(prefix) + textStyle.Render(qText) + muted.Render(clearBtn)
 		clearStart := style.CellWidth(prefix) + style.CellWidth(qText) + 2
-		layout.clearSearch = tabHit{
+		layout.clearSearch = hitRect{
 			termRow:  4,
 			startCol: clearStart,
 			endCol:   clearStart + clearW - 2,
@@ -487,15 +435,7 @@ func renderCategorizedSettingsRows(
 	rows := []string{headerRow, tabRow, divider, searchRow}
 
 	// Optional bottom extras (e.g. Appearance live palette & syntax preview).
-	var extras []string
-	if extraRender != nil && capacity >= 19 {
-		var extra strings.Builder
-		extraRender(&extra)
-		rawExtras := strings.Split(strings.TrimRight(extra.String(), "\r\n"), "\n")
-		for i := 0; i < len(rawExtras) && i < 3; i++ {
-			extras = append(extras, strings.TrimRight(rawExtras[i], "\r"))
-		}
-	}
+	extras := collectExtraRows(extraRender, capacity)
 
 	detailRows := 0
 	if capacity >= 12 {
@@ -515,9 +455,7 @@ func renderCategorizedSettingsRows(
 			termRow := len(rows) + 1 // 1-based
 			line, valStartCol := formatCategorizedSettingRow(items[i], i == selected, searching, availW, labelCol, leaderGap, theme)
 			layout.rowHits = append(layout.rowHits, settingRowHit{
-				termRow:     termRow,
-				startCol:    1,
-				endCol:      availW,
+				hitRect:     hitRect{termRow: termRow, startCol: 1, endCol: availW},
 				valStartCol: valStartCol,
 				index:       i,
 			})
@@ -665,10 +603,8 @@ func renderCategoryTabBar(categories []SettingCategory, activeCat int, searching
 			sb.WriteString(inactiveStyle.Render(tok.plain))
 		}
 		hits = append(hits, tabHit{
-			termRow:  termRow,
-			startCol: col,
-			endCol:   col + tok.w - 1,
-			index:    tok.idx,
+			hitRect: hitRect{termRow: termRow, startCol: col, endCol: col + tok.w - 1},
+			index:   tok.idx,
 		})
 		col += tok.w
 	}

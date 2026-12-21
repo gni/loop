@@ -4,14 +4,17 @@ import (
 	"fmt"
 	"maps"
 
+	"loop/pkg/config"
 	"loop/pkg/domain/message"
 	"loop/pkg/ui"
 	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/markdown"
+	"loop/pkg/ui/render/scrollback"
 )
 
 type cachedTurnLayout struct {
-	key                string
-	rows               *render.Scrollback
+	key                appearanceKey
+	rows               *scrollback.Scrollback
 	collapsibles       []render.CollapsibleSpan
 	collapsiblesSynced bool
 	archived, failed   bool
@@ -20,14 +23,14 @@ type cachedTurnLayout struct {
 type turnLayoutJob struct {
 	historyPageJob
 	turn         *displayTurn
-	key          string
+	key          appearanceKey
 	width        int
 	alternate    *cachedTurnLayout
 	collapsibles []render.CollapsibleSpan
 	cancelled    bool
 }
 
-func (h *ChatHistory) cachedLayoutReady(turn *displayTurn, key string) bool {
+func (h *ChatHistory) cachedLayoutReady(turn *displayTurn, key appearanceKey) bool {
 	return turn.alternate != nil && turn.alternate.key == key && turn.alternate.rows.Width == h.buffer.Width
 }
 
@@ -50,7 +53,7 @@ func (h *ChatHistory) scheduleLayoutsLocked() {
 		top = h.buffer.Base()
 	}
 	var target *displayTurn
-	var targetKey string
+	var targetKey appearanceKey
 	best := int(^uint(0) >> 1)
 	var archiveTurn *displayTurn
 	for _, turn := range h.turns {
@@ -116,17 +119,7 @@ func (h *ChatHistory) scheduleLayoutsLocked() {
 		}
 		if err == nil {
 			rec := newCollapsibleRecorder(rows, nil)
-			hooks := render.HistoryRenderHooks{
-				CollapseOverrides:    overrides,
-				OnCollapsibleSection: rec.onSection,
-			}
-			collapse := false
-			if cfg != nil {
-				collapse = cfg.CollapseResults
-				if !cfg.MarkdownRender {
-					hooks.RenderMarkdown = render.RenderRawMarkdownContent
-				}
-			}
+			hooks, collapse := historyRenderHooks(cfg, overrides, rec.onSection)
 			render.PrintSessionHistory(historyPageWriter{rows, job.stop}, messages, theme, cfg, false, collapse, hooks)
 			rows.FinishTurnLayout()
 			job.collapsibles = rec.finish(rows.HistoryRowCount())
@@ -138,7 +131,7 @@ func (h *ChatHistory) scheduleLayoutsLocked() {
 	}()
 }
 
-func (h *ChatHistory) finishLayoutJobLocked(job *turnLayoutJob, rows *render.Scrollback, err error) {
+func (h *ChatHistory) finishLayoutJobLocked(job *turnLayoutJob, rows *scrollback.Scrollback, err error) {
 	if h.closed.Load() || h.isNativeScroll() || h.layoutJob != job {
 		_ = rows.Close()
 		return
@@ -204,34 +197,67 @@ func (h *ChatHistory) finishLayoutJobLocked(job *turnLayoutJob, rows *render.Scr
 	h.scheduleLayoutsLocked()
 }
 
-func (h *ChatHistory) restoreTurnLayoutLocked(index int, rows *render.Scrollback, key string, collapsibles []render.CollapsibleSpan, collapsiblesSynced bool) {
+func historyRenderHooks(
+	cfg *config.Config,
+	overrides map[string]bool,
+	onSection func(id string, collapsed bool, phase render.CollapsiblePhase),
+) (render.HistoryRenderHooks, bool) {
+	hooks := render.HistoryRenderHooks{
+		CollapseOverrides:    overrides,
+		OnCollapsibleSection: onSection,
+	}
+	collapse := false
+	if cfg != nil {
+		collapse = cfg.CollapseResults
+		if !cfg.MarkdownRender {
+			hooks.RenderMarkdown = markdown.RenderRawMarkdownContent
+		}
+	}
+	return hooks, collapse
+}
+
+func (h *ChatHistory) swapTurnRowsLocked(
+	index int,
+	rows *scrollback.Scrollback,
+	key appearanceKey,
+	collapsibles []render.CollapsibleSpan,
+	collapsiblesSynced bool,
+	cacheAlt bool,
+	shiftHistoryStart bool,
+) (start, end, delta, padding int) {
 	turn := h.turns[index]
-	oldKey, start, end := turn.appearance, turn.start, turn.end
-	oldCollapsibles := turn.collapsibles
+	oldKey, oldCollapsibles := turn.appearance, turn.collapsibles
 	oldCollapsiblesSynced := turn.collapsiblesSynced && !turn.liveStreamed
-	if turn.alternate != nil && turn.alternate.rows != rows {
+	start, end = turn.start, turn.end
+	if cacheAlt && turn.alternate != nil && turn.alternate.rows != rows {
 		_ = turn.alternate.rows.Close()
 	}
 	old, delta, padding := h.buffer.SwapHistoryRange(start, end, rows)
 	_ = rows.Close()
-	if oldKey != "" {
-		turn.alternate = &cachedTurnLayout{
-			key:                oldKey,
-			rows:               old,
-			collapsibles:       oldCollapsibles,
-			collapsiblesSynced: oldCollapsiblesSynced,
+	if cacheAlt {
+		if oldKey != (appearanceKey{}) && !turn.liveStreamed {
+			turn.alternate = &cachedTurnLayout{
+				key:                oldKey,
+				rows:               old,
+				collapsibles:       oldCollapsibles,
+				collapsiblesSynced: oldCollapsiblesSynced,
+			}
+		} else {
+			_ = old.Close()
+			turn.alternate = nil
 		}
 	} else {
 		_ = old.Close()
-		turn.alternate = nil
 	}
 	turn.start, turn.end = start+padding, end+delta+padding
-	turn.appearance, turn.failedLayout = key, ""
-	turn.collapsibles = append([]render.CollapsibleSpan(nil), collapsibles...)
+	turn.appearance, turn.failedLayout = key, appearanceKey{}
+	turn.collapsibles = collapsibles
 	turn.collapsiblesWidth = h.buffer.Width
 	turn.collapsiblesSynced = collapsiblesSynced
 	turn.liveStreamed = false
-	h.historyStart += padding
+	if shiftHistoryStart {
+		h.historyStart += padding
+	}
 	for _, earlier := range h.turns[:index] {
 		earlier.start += padding
 		earlier.end += padding
@@ -241,17 +267,28 @@ func (h *ChatHistory) restoreTurnLayoutLocked(index int, rows *render.Scrollback
 		later.end += delta + padding
 	}
 	h.adjustSearchRowsLocked(start, end, turn.end, delta, padding)
+	return start, end, delta, padding
+}
+
+func (h *ChatHistory) adjustTopAfterTurnSwapLocked(start, end, newEnd, delta, padding int) {
 	if h.top >= end {
 		h.top += delta + padding
 	} else if h.top >= start {
 		if h.browsing && h.scrollDirection < 0 && delta > 0 && h.top > start {
-			h.top = turn.end - (end - h.top)
+			// Entering from below must reveal the tail of the expanded block.
+			h.top = newEnd - (end - h.top)
 		} else {
-			h.top = start + padding + min(h.top-start, max(0, turn.end-turn.start-h.buffer.Height))
+			h.top = start + padding + min(h.top-start, max(0, newEnd-(start+padding)-h.buffer.Height))
 		}
 	} else {
 		h.top += padding
 	}
+}
+
+func (h *ChatHistory) restoreTurnLayoutLocked(index int, rows *scrollback.Scrollback, key appearanceKey, collapsibles []render.CollapsibleSpan, collapsiblesSynced bool) {
+	copied := append([]render.CollapsibleSpan(nil), collapsibles...)
+	start, end, delta, padding := h.swapTurnRowsLocked(index, rows, key, copied, collapsiblesSynced, true, true)
+	h.adjustTopAfterTurnSwapLocked(start, end, h.turns[index].end, delta, padding)
 	if !h.browsing {
 		h.top = h.buffer.Base()
 	}

@@ -6,12 +6,12 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"sort"
 	"strings"
 
 	"loop/pkg/agent"
 	"loop/pkg/terminal"
 	"loop/pkg/ui/style"
+	"slices"
 )
 
 func RunInteractiveToolsConfig(a *agent.Agent, theme style.UITheme, rlInput io.Reader, rlOutput io.Writer) error {
@@ -33,8 +33,12 @@ func RunInteractiveToolsConfig(a *agent.Agent, theme style.UITheme, rlInput io.R
 			for name := range executors {
 				names = append(names, name)
 			}
-			sort.Strings(names)
+			slices.Sort(names)
 
+			mcpEnabled := true
+			if cfg, err := a.Configuration(); err == nil && cfg != nil {
+				mcpEnabled = cfg.MCP
+			}
 			items := make([]*SettingItem, 0, len(names))
 			for _, name := range names {
 				toolName := name
@@ -43,7 +47,7 @@ func RunInteractiveToolsConfig(a *agent.Agent, theme style.UITheme, rlInput io.R
 				if exec != nil {
 					desc = exec.Definition().Function.Description
 				}
-				if a.Config != nil && !a.Config.MCP && (toolName == "load_mcp" || toolName == "list_mcp_resources" || toolName == "list_mcp_resource_templates" || toolName == "read_mcp_resource") {
+				if !mcpEnabled && (toolName == "load_mcp" || toolName == "list_mcp_resources" || toolName == "list_mcp_resource_templates" || toolName == "read_mcp_resource") {
 					desc += " (MCP is off. Enabling this tool also enables MCP.)"
 				}
 				items = append(items, &SettingItem{
@@ -63,7 +67,7 @@ func RunInteractiveToolsConfig(a *agent.Agent, theme style.UITheme, rlInput io.R
 						} else {
 							a.DisableTools(toolName)
 						}
-						if a.ConfigPath != "" && a.Config != nil {
+						if a.ConfigPath != "" {
 							saveErr = a.SaveConfig()
 						}
 					},

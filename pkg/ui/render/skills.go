@@ -17,14 +17,12 @@ func RenderSkills(w io.Writer, skills []tool.Skill, theme style.UITheme) {
 	}
 
 	borderStyle := style.NewStyle().Foreground(theme.Border)
-	headerStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
 	titleStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
 	descStyle := style.NewStyle().Foreground(theme.Text)
 	pathStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
 
 	width := max(1, markdown.RenderWidth(w)-6)
 	border := borderStyle.Render("│")
-	hline := strings.Repeat("─", width+4)
 	pad := func(n int) string { return strings.Repeat(" ", max(0, n)) }
 	row := func(content string) {
 		used := style.CellWidth(content)
@@ -32,7 +30,7 @@ func RenderSkills(w io.Writer, skills []tool.Skill, theme style.UITheme) {
 	}
 
 	wrapCellLines := func(text string, firstLimit, nextLimit int) []string {
-		text = strings.Join(strings.Fields(SanitizeTerminalText(text)), " ")
+		text = singleLineSanitized(text)
 		if text == "" {
 			return []string{""}
 		}
@@ -53,13 +51,10 @@ func RenderSkills(w io.Writer, skills []tool.Skill, theme style.UITheme) {
 		return append([]string{firstWrapped[0]}, style.WrapAnsiLine(rest, nextLimit)...)
 	}
 
-	hdr := style.TruncateCells("AVAILABLE SKILLS (Reference Guides)", width)
-	fmt.Fprintln(w, borderStyle.Render("╭"+hline+"╮"))
-	fmt.Fprintf(w, "%s  %s%s  %s\n", border, headerStyle.Render(hdr), pad(width-style.CellWidth(hdr)), border)
-	fmt.Fprintln(w, borderStyle.Render("├"+hline+"┤"))
+	printBoxHeader(w, "AVAILABLE SKILLS (Reference Guides)", width+4, theme)
 
 	for i, s := range skills {
-		name := strings.Join(strings.Fields(SanitizeTerminalText(s.Name)), " ")
+		name := singleLineSanitized(s.Name)
 		prefixLen := style.CellWidth(name) + 3
 		if prefixLen >= width {
 			// Long names need their own rows so the first description width
@@ -85,5 +80,5 @@ func RenderSkills(w io.Writer, skills []tool.Skill, theme style.UITheme) {
 		}
 	}
 
-	fmt.Fprintln(w, borderStyle.Render("╰"+hline+"╯"))
+	printBoxFooter(w, width+4, theme)
 }

@@ -54,10 +54,8 @@ type ChatTemplateKwargs struct {
 
 type ChatCompletionRequest = chatCompletionRequest[db.Message]
 
-// The in-memory and wire requests share every field except message representation.
-type chatCompletionRequest[M any] struct {
+type chatCompletionOptions struct {
 	Model                string              `json:"model"`
-	Messages             []M                 `json:"messages"`
 	Tools                []Tool              `json:"tools,omitempty"`
 	ParallelToolCalls    *bool               `json:"parallel_tool_calls,omitempty"`
 	Temperature          *float64            `json:"temperature,omitempty"`
@@ -72,6 +70,12 @@ type chatCompletionRequest[M any] struct {
 	ChatTemplateKwargs   *ChatTemplateKwargs `json:"chat_template_kwargs,omitempty"`
 	MaxCompletionTokens  int                 `json:"max_completion_tokens,omitempty"`
 	MaxTokens            int                 `json:"max_tokens,omitempty"`
+}
+
+// The in-memory and wire requests share every field except message representation.
+type chatCompletionRequest[M any] struct {
+	chatCompletionOptions
+	Messages []M `json:"messages"`
 }
 
 type LLMProvider interface {

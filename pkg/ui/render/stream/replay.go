@@ -78,6 +78,7 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 	textFlushed := sr.liveReplayTextFlushed
 	markdownEnabled := sr.markdownEnabled
 	bashSyntaxColor := sr.bashSyntaxColor
+	interactiveQuestions := sr.interactiveQuestions
 	activeCall := sr.liveActiveCall
 	showMicroseconds := sr.showMicroseconds
 	sr.mu.Unlock()
@@ -149,7 +150,8 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 			if !ok {
 				continue
 			}
-			if i > 0 && events[i-1].kind != "reasoning" {
+			normName := domaintool.NormalizeName(call.name)
+			if i > 0 && events[i-1].kind != "reasoning" && !(normName == "ask_user" && interactiveQuestions) {
 				fmt.Fprintln(w)
 			}
 			status := render.ToolStatusPending
@@ -159,12 +161,30 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 					status = render.ToolStatusError
 				}
 			}
-			normName := domaintool.NormalizeName(call.name)
 			path := call.path
 			if normName == "ask_user" {
 				path = ""
 			} else if path == "" {
 				path = "…"
+			}
+			if normName == "ask_user" && interactiveQuestions {
+				if call.resultRecorded {
+					fmt.Fprintln(w, formatAskUserHeaderLine(theme))
+					render.RenderToolOutputWithStats(w, call.output, call.failed, collapsed, theme, call.name, call.arguments, false, bashSyntaxColor, call.lineChanges)
+					continue
+				}
+				if !call.completed && !call.failed && !call.streamComplete {
+					clean := safeLiveLabel(strings.Join(strings.Fields(call.content), " "))
+					maxExcerpt := 72
+					if viewportWidth > 0 && viewportWidth < 100 {
+						maxExcerpt = max(0, viewportWidth-28)
+					}
+					clean = render.TailCells(clean, maxExcerpt)
+					fmt.Fprintln(w, formatAskUserDraftLine(theme, clean, maxExcerpt))
+				} else if !call.failed {
+					fmt.Fprintln(w, formatAskUserHeaderLine(theme))
+				}
+				continue
 			}
 			if call.name == "bash" {
 				// Command text was displayed inline after the shell prompt.
@@ -197,7 +217,7 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 				for _, line := range render.FormatEditDiffLines(call.editDiff, theme) {
 					fmt.Fprintln(w, line)
 				}
-			} else if !call.failed && ((collapsed && normName != "bash" && normName != "todo" && (normName == "write" || call.bytes > 0)) || normName == "edit" || normName == "ask_user") {
+			} else if !call.failed && ((collapsed && normName != "bash" && normName != "todo" && (normName == "write" || call.bytes > 0)) || normName == "edit" || normName == "subagent") {
 				var label string
 				if call.streamComplete {
 					label = formatQueuedLiveCallLabel(normName, call.index, call.bytes, call.editDiff)
@@ -209,10 +229,10 @@ func (sr *StreamRenderer) ReplayActiveTurn(w io.Writer, collapsed bool, theme st
 						maxExcerpt = max(0, viewportWidth-28)
 					}
 					clean = render.TailCells(clean, maxExcerpt)
-					if normName == "ask_user" {
-						label = "↳ drafting question…"
+					if normName == "subagent" {
+						label = "↳ drafting task…"
 						if clean != "" && maxExcerpt > 0 {
-							label = "↳ drafting question: " + clean
+							label = "↳ drafting task: " + clean
 						}
 					} else {
 						label = fmt.Sprintf("↳ receiving %s #%d (%d bytes)", normName, call.index+1, call.bytes)

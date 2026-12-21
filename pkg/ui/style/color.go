@@ -1,6 +1,7 @@
 package style
 
 import (
+	"fmt"
 	"image/color"
 	"strings"
 )
@@ -70,43 +71,47 @@ func IsValidHexColor(s string) bool {
 
 // NormalizeHexColor converts #RGB or #RRGGBB (with or without leading '#') to #RRGGBB.
 func NormalizeHexColor(s string) (string, bool) {
-	if !IsValidHexColor(s) {
+	cv, err := ParseColor(s)
+	if err != nil {
 		return "", false
 	}
-	return Color(strings.TrimSpace(s)).Hex(), true
+	return cv.Hex(), true
+}
+
+// ParseColor strictly parses #RGB or #RRGGBB (with optional leading '#').
+func ParseColor(hex string) (colorVal, error) {
+	s := strings.TrimSpace(hex)
+	if len(s) > 0 && s[0] == '#' {
+		s = s[1:]
+	}
+	switch len(s) {
+	case 3:
+		r, ok1 := hexNibble(s[0])
+		g, ok2 := hexNibble(s[1])
+		b, ok3 := hexNibble(s[2])
+		if !ok1 || !ok2 || !ok3 {
+			return colorVal{}, fmt.Errorf("invalid hex color %q", hex)
+		}
+		return colorVal{R: r<<4 | r, G: g<<4 | g, B: b<<4 | b}, nil
+	case 6:
+		r1, ok1 := hexNibble(s[0])
+		r2, ok2 := hexNibble(s[1])
+		g1, ok3 := hexNibble(s[2])
+		g2, ok4 := hexNibble(s[3])
+		b1, ok5 := hexNibble(s[4])
+		b2, ok6 := hexNibble(s[5])
+		if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 || !ok6 {
+			return colorVal{}, fmt.Errorf("invalid hex color %q", hex)
+		}
+		return colorVal{R: r1<<4 | r2, G: g1<<4 | g2, B: b1<<4 | b2}, nil
+	default:
+		return colorVal{}, fmt.Errorf("invalid hex color %q", hex)
+	}
 }
 
 func Color(hex string) colorVal {
-	if len(hex) > 0 && hex[0] == '#' {
-		hex = hex[1:]
-	}
-	if len(hex) == 3 {
-		r, _ := hexNibble(hex[0])
-		g, _ := hexNibble(hex[1])
-		b, _ := hexNibble(hex[2])
-		return colorVal{R: r<<4 | r, G: g<<4 | g, B: b<<4 | b}
-	}
-	if len(hex) == 6 {
-		r1, ok1 := hexNibble(hex[0])
-		r2, ok2 := hexNibble(hex[1])
-		g1, ok3 := hexNibble(hex[2])
-		g2, ok4 := hexNibble(hex[3])
-		b1, ok5 := hexNibble(hex[4])
-		b2, ok6 := hexNibble(hex[5])
-		if ok1 && ok2 && ok3 && ok4 && ok5 && ok6 {
-			return colorVal{R: r1<<4 | r2, G: g1<<4 | g2, B: b1<<4 | b2}
-		}
-		var r, g, b uint8
-		if ok1 && ok2 {
-			r = r1<<4 | r2
-		}
-		if ok3 && ok4 {
-			g = g1<<4 | g2
-		}
-		if ok5 && ok6 {
-			b = b1<<4 | b2
-		}
-		return colorVal{R: r, G: g, B: b}
+	if cv, err := ParseColor(hex); err == nil {
+		return cv
 	}
 	return colorVal{255, 255, 255}
 }

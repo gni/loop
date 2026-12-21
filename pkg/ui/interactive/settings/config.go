@@ -4,12 +4,15 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"strings"
 
 	"github.com/alecthomas/chroma/v3/quick"
 
 	"loop/pkg/config"
 	"loop/pkg/domain/limits"
+	"loop/pkg/terminal"
 	"loop/pkg/ui/interactive"
 	"loop/pkg/ui/style"
 )
@@ -37,77 +40,6 @@ func ResolveConfigCategory(raw string) (string, bool) {
 	default:
 		return "", false
 	}
-}
-
-// ConfigCategoryOrder defines which config keys belong to each category tab in display order.
-var configCategoryKeys = []struct {
-	id          string
-	label       string
-	description string
-	keys        []string
-}{
-	{
-		id:          "general",
-		label:       "General",
-		description: "Model, reasoning effort, temperature, timeout, and primary context limits",
-		keys: []string{
-			"model", "reasoning_effort", "temperature", "show_thinking",
-			"timeout", "context_profile", "context_window_limit",
-			"max_completion_tokens", "max_reasoning_steps",
-		},
-	},
-	{
-		id:          "appearance",
-		label:       "Appearance",
-		description: "Color themes, syntax highlighting, status bar badges, and scroll mode",
-		keys: []string{
-			"theme", "syntax_theme", "bash_syntax_color", "markdown_render",
-			"collapse_results",
-			"prompt_max_lines", "native_scroll", "show_tokens", "show_cost", "currency", "show_workspace",
-			"show_session", "show_reasoning_badge", "show_collapse_badge",
-			"show_git_branch", "show_sticky_question", "show_auto_badge",
-			"hover_tooltips", "show_microseconds",
-		},
-	},
-	{
-		id:          "behavior",
-		label:       "Behavior",
-		description: "Approvals, guided workflow, tool parallelism, safety guards, and loop controls",
-		keys: []string{
-			"auto_approve", "guided_mode", "ask_user_mode", "parallel_tool_calls",
-			"batch_fail_fast", "stream_writes", "direct_commands", "persistent_bash",
-			"file_observation_guard", "strict_syntax", "atomic_writes", "adaptive_steps",
-			"tool_exposure",
-			"repeat_guard_limit", "repeat_reminder_thresholds",
-		},
-	},
-	{
-		id:          "context",
-		label:       "Context",
-		description: "Dynamic context scaling, history compression, and memory files",
-		keys: []string{
-			"auto_adapt_context", "min_context_window", "history_compression",
-			"compression_threshold", "context_files", "memory_policy",
-			"prompt_cache_breakpoints", "history_page_size", "max_tool_output_bytes",
-		},
-	},
-	{
-		id:          "tools",
-		label:       "Tools & MCP",
-		description: "MCP servers, local plugins, tool restrictions, hooks, prompts, and debug logging",
-		keys: []string{
-			"mcp", "local_plugins", "disabled_tools",
-			"before_tool_hook", "after_tool_hook", "debug_log_file", "debug_log_payloads",
-		},
-	},
-	{
-		id:          "security",
-		label:       "Security",
-		description: "Post-quantum cryptography (ML-KEM + ML-DSA) and TLS certificates",
-		keys: []string{
-			"tls_verify", "ca_file", "cert_file", "key_file",
-		},
-	},
 }
 
 func buildAppearancePreview(cloned *config.Config) func(*strings.Builder) {
@@ -147,7 +79,7 @@ func buildAppearancePreview(cloned *config.Config) func(*strings.Builder) {
 	}
 }
 
-func buildConfigCategories(cloned *config.Config) []interactive.SettingCategory {
+func buildConfigCategories(cloned *config.Config, profileItems func() []*interactive.SettingItem) []interactive.SettingCategory {
 	allItems := buildConfigSettingItems(cloned)
 	byID := make(map[string]*interactive.SettingItem, len(allItems))
 	for _, it := range allItems {
@@ -184,34 +116,34 @@ func buildConfigCategories(cloned *config.Config) []interactive.SettingCategory 
 		},
 	}
 
-	categories := make([]interactive.SettingCategory, 0, len(configCategoryKeys)+1)
-	for _, spec := range configCategoryKeys {
+	categories := make([]interactive.SettingCategory, 0, len(config.SettingsCategories)+1)
+	for _, spec := range config.SettingsCategories {
 		var catItems []*interactive.SettingItem
-		if spec.id == "security" {
+		if spec.ID == "security" {
 			for _, it := range cryptItems {
-				it.Category = spec.label
+				it.Category = spec.Label
 				catItems = append(catItems, it)
 			}
 		}
-		for _, k := range spec.keys {
+		for _, k := range spec.Keys {
 			if it, ok := byID[k]; ok && !assigned[k] {
-				it.Category = spec.label
+				it.Category = spec.Label
 				catItems = append(catItems, it)
 				assigned[k] = true
 			}
 		}
-		if spec.id == "security" {
+		if spec.ID == "security" {
 			catItems = append(catItems, resetCrypt)
 		}
 		itemsSlice := catItems
 		var extra func(*strings.Builder)
-		if spec.id == "appearance" {
+		if spec.ID == "appearance" {
 			extra = buildAppearancePreview(cloned)
 		}
 		categories = append(categories, interactive.SettingCategory{
-			ID:          spec.id,
-			Label:       spec.label,
-			Description: spec.description,
+			ID:          spec.ID,
+			Label:       spec.Label,
+			Description: spec.Description,
 			Items:       func() []*interactive.SettingItem { return itemsSlice },
 			ExtraRender: extra,
 		})
@@ -231,7 +163,7 @@ func buildConfigCategories(cloned *config.Config) []interactive.SettingCategory 
 		categories[0].Items = func() []*interactive.SettingItem { return merged }
 	}
 
-	// Agents category tab.
+	// Agents category tab: switch active profile, add/edit/delete profiles, and tune global orchestration.
 	subagentItems := interactive.BuildSubagentGlobalItems(cloned)
 	for _, it := range subagentItems {
 		it.Category = "Agents"
@@ -244,17 +176,30 @@ func buildConfigCategories(cloned *config.Config) []interactive.SettingCategory 
 		Value:       func() string { return config.FormatSubagentsSummary(cloned.Subagents) },
 		OnAction: func() error {
 			profiles := config.CopySubagentProfiles(cloned.Subagents.Profiles)
+			active := cloned.Subagents.ActiveProfile
 			cloned.Subagents = config.DefaultSubagentsConfig()
 			cloned.Subagents.Profiles = profiles
+			cloned.Subagents.ActiveProfile = active
 			return nil
 		},
 	}
-	agentsItems := append(subagentItems, resetSubagents)
+	baseAgentsItems := append(subagentItems, resetSubagents)
 	categories = append(categories, interactive.SettingCategory{
 		ID:          "agents",
 		Label:       "Agents",
-		Description: "Subagent orchestration mode (sequential Ansible vs parallel), concurrency, token/step budgets (use /agent for profiles)",
-		Items:       func() []*interactive.SettingItem { return agentsItems },
+		Description: "Switch active agent profile, add/edit/delete profiles, and tune sequential/parallel orchestration",
+		Items: func() []*interactive.SettingItem {
+			if profileItems == nil {
+				return baseAgentsItems
+			}
+			extra := profileItems()
+			out := make([]*interactive.SettingItem, 0, len(extra)+len(baseAgentsItems))
+			for _, it := range extra {
+				it.Category = "Agents"
+				out = append(out, it)
+			}
+			return append(out, baseAgentsItems...)
+		},
 	})
 
 	// Limits category tab.
@@ -274,11 +219,22 @@ func buildConfigCategories(cloned *config.Config) []interactive.SettingCategory 
 // RunCategorizedConfigMenu runs the categorized tabbed settings menu on cloned without
 // opening a separate alt-screen lifecycle (useful inside an existing alt-screen or tests).
 func RunCategorizedConfigMenu(rlInput io.Reader, rlOutput io.Writer, cloned *config.Config, initialCategory string) error {
-	categories := buildConfigCategories(cloned)
 	resolveTheme := func() style.UITheme {
 		return style.ResolveConfiguredTheme(cloned.Theme, cloned.SyntaxTheme)
 	}
-	return interactive.RunCategorizedSettingsLoop(rlInput, rlOutput, resolveTheme, "Settings", categories, initialCategory)
+	sr, ok := rlInput.(*interactive.SessionReader)
+	if !ok {
+		sr = interactive.NewSessionReader(rlInput)
+		defer sr.Close()
+	}
+	sigChan := make(chan os.Signal, 1)
+	terminal.NotifyResize(sigChan)
+	defer signal.Stop(sigChan)
+	profileItems := func() []*interactive.SettingItem {
+		return interactive.BuildSubagentProfileItems(cloned, nil, sr, sigChan, rlOutput, resolveTheme())
+	}
+	categories := buildConfigCategories(cloned, profileItems)
+	return interactive.RunCategorizedSettingsLoop(sr, rlOutput, resolveTheme, "Settings", categories, initialCategory)
 }
 
 // RunInteractiveConfigCategory opens the categorized interactive settings UI focused on initialCategory.

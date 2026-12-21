@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"net/url"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 )
@@ -34,6 +33,7 @@ type SubagentProfile struct {
 // and saved profiles.
 type SubagentsConfig struct {
 	Enabled           bool                       `json:"enabled"`
+	ActiveProfile     string                     `json:"active_profile,omitempty"` // active main agent profile name ("" = default)
 	ExecutionMode     string                     `json:"execution_mode,omitempty"` // sequential (Ansible turn-by-turn) or parallel (like tools)
 	MaxParallel       int                        `json:"max_parallel,omitempty"`
 	ParallelInference bool                       `json:"parallel_inference,omitempty"`
@@ -51,7 +51,7 @@ func DefaultSubagentsConfig() SubagentsConfig {
 		MaxParallel:       4,
 		ParallelInference: false,
 		MaxDepth:          1,
-		DefaultMaxTokens:  24000,
+		DefaultMaxTokens:  128000,
 		DefaultMaxSteps:   15,
 		DefaultTimeout:    300,
 		Profiles:          make(map[string]SubagentProfile),
@@ -144,6 +144,7 @@ func (s *SubagentsConfig) Normalize() {
 	if s == nil {
 		return
 	}
+	s.ActiveProfile = strings.TrimSpace(s.ActiveProfile)
 	if mode, err := NormalizeSubagentExecutionMode(s.ExecutionMode, false); err == nil {
 		s.ExecutionMode = mode
 	} else {
@@ -254,6 +255,71 @@ func (s *SubagentsConfig) Validate() error {
 			return fmt.Errorf("subagents.profiles.%s.%w", name, err)
 		}
 	}
+	if s.ActiveProfile != "" {
+		if _, ok := s.Profiles[s.ActiveProfile]; !ok {
+			return fmt.Errorf("subagents.active_profile %q does not match any saved profile", s.ActiveProfile)
+		}
+	}
+	return nil
+}
+
+// ActiveAgentProfile returns the currently selected main agent profile, if any.
+func (cfg *Config) ActiveAgentProfile() (SubagentProfile, bool) {
+	if cfg == nil {
+		return SubagentProfile{}, false
+	}
+	name := strings.TrimSpace(cfg.Subagents.ActiveProfile)
+	if name == "" || len(cfg.Subagents.Profiles) == 0 {
+		return SubagentProfile{}, false
+	}
+	prof, ok := cfg.Subagents.Profiles[name]
+	return prof, ok
+}
+
+// ApplyAgentProfile switches the active main agent profile (""/"default"/"none"
+// clears back to the default agent). When the target profile pins provider,
+// model, or reasoning effort, those settings are applied to cfg as well.
+func (cfg *Config) ApplyAgentProfile(rawName string) error {
+	if cfg == nil {
+		return fmt.Errorf("config is nil")
+	}
+	name := strings.TrimSpace(rawName)
+	if name == "" || strings.EqualFold(name, "default") || strings.EqualFold(name, "none") {
+		cfg.Subagents.ActiveProfile = ""
+		return nil
+	}
+	var matchedKey string
+	var matched SubagentProfile
+	if p, ok := cfg.Subagents.Profiles[name]; ok {
+		matchedKey, matched = name, p
+	} else {
+		for k, p := range cfg.Subagents.Profiles {
+			if strings.EqualFold(k, name) {
+				matchedKey, matched = k, p
+				break
+			}
+		}
+	}
+	if matchedKey == "" {
+		return fmt.Errorf("agent profile %q not found", name)
+	}
+	if matched.Provider != "" {
+		if err := cfg.ActivateProvider(matched.Provider); err != nil {
+			return fmt.Errorf("activate profile %q provider: %w", matchedKey, err)
+		}
+	}
+	if matched.Model != "" {
+		cfg.Model = matched.Model
+		cfg.UpdateActiveProvider()
+	}
+	if matched.ReasoningEffort != "" {
+		effort, err := ParseReasoningEffort(matched.ReasoningEffort)
+		if err != nil {
+			return fmt.Errorf("profile %q reasoning_effort: %w", matchedKey, err)
+		}
+		cfg.ReasoningEffort = effort
+	}
+	cfg.Subagents.ActiveProfile = matchedKey
 	return nil
 }
 
@@ -265,10 +331,10 @@ func CopySubagentProfiles(src map[string]SubagentProfile) map[string]SubagentPro
 	for k, p := range src {
 		cp := p
 		if p.Tools != nil {
-			cp.Tools = append([]string(nil), p.Tools...)
+			cp.Tools = slices.Clone(p.Tools)
 		}
 		if p.Skills != nil {
-			cp.Skills = append([]string(nil), p.Skills...)
+			cp.Skills = slices.Clone(p.Skills)
 		}
 		out[k] = cp
 	}
@@ -286,7 +352,7 @@ func SubagentSettingKeys() []string {
 		"subagents.default_max_steps",
 		"subagents.default_timeout",
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	return keys
 }
 
@@ -298,6 +364,8 @@ func (cfg *Config) SubagentSettingValue(key string) (string, error) {
 	switch norm {
 	case "enabled":
 		return strconv.FormatBool(cfg.Subagents.Enabled), nil
+	case "active_profile", "active":
+		return cfg.Subagents.ActiveProfile, nil
 	case "execution_mode", "mode":
 		return cfg.Subagents.ExecutionMode, nil
 	case "max_parallel":
@@ -330,6 +398,16 @@ func (cfg *Config) SetSubagentValue(key, raw string) error {
 			return fmt.Errorf("%s: %w", key, err)
 		}
 		candidate.Enabled = v
+	case "active_profile", "active":
+		next := *cfg
+		next.Subagents = candidate
+		next.Subagents.Profiles = CopySubagentProfiles(cfg.Subagents.Profiles)
+		if err := next.ApplyAgentProfile(raw); err != nil {
+			return err
+		}
+		next.Subagents.Normalize()
+		*cfg = next
+		return nil
 	case "execution_mode", "mode":
 		mode, err := NormalizeSubagentExecutionMode(raw, false)
 		if err != nil {

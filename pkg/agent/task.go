@@ -92,7 +92,7 @@ func (tw *taskWriter) Write(p []byte) (n int, err error) {
 
 	drain := false
 	if tw.agent.StreamingTask == tw.task.ID && tw.agent.Tasks[tw.task.ID] == tw.task {
-		drain = tw.agent.queueTaskOutputLocked(tw.w, append([]byte(nil), tw.filtered.Bytes()...))
+		drain = tw.agent.queueTaskOutputLocked(tw.w, bytes.Clone(tw.filtered.Bytes()))
 	}
 	tw.filtered.Reset()
 	tw.agent.broadcastTaskChangeLocked()
@@ -728,8 +728,8 @@ func (a *Agent) ToggleStreaming(id string, w io.Writer) {
 		} else {
 			notice = fmt.Sprintf("\n[recorded output of %s]\n", resolvedID)
 		}
-		outBytes = append([]byte(nil), task.Stdout.Bytes()...)
-		errBytes = append([]byte(nil), task.Stderr.Bytes()...)
+		outBytes = bytes.Clone(task.Stdout.Bytes())
+		errBytes = bytes.Clone(task.Stderr.Bytes())
 		task.mu.Unlock()
 	}
 	var frame bytes.Buffer
@@ -740,7 +740,7 @@ func (a *Agent) ToggleStreaming(id string, w io.Writer) {
 	if len(errBytes) > 0 {
 		_, _ = output.NewSafeShellOutputWriter(&frame).Write(errBytes)
 	}
-	drain := a.queueTaskOutputLocked(w, append([]byte(nil), frame.Bytes()...))
+	drain := a.queueTaskOutputLocked(w, bytes.Clone(frame.Bytes()))
 	a.TasksMu.Unlock()
 	if drain {
 		go a.drainTaskOutput()

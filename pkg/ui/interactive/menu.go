@@ -531,7 +531,7 @@ func RunSettingsMenuLoop(rlInput io.Reader, rlOutput io.Writer, theme style.UITh
 		}
 		if clickX, clickY, ok := MouseLeftClick(keyData); ok {
 			for _, hit := range layout.hits {
-				if clickY == hit.termRow && clickX >= hit.startCol && clickX <= hit.endCol {
+				if hit.contains(clickX, clickY) {
 					wasSelected := selectedIdx == hit.index
 					selectedIdx = hit.index
 					if wasSelected || (hit.valStartCol > 0 && clickX >= hit.valStartCol) {
@@ -555,29 +555,11 @@ func RunSettingsMenuLoop(rlInput io.Reader, rlOutput io.Writer, theme style.UITh
 			continue
 		}
 
+		if next, moved := moveMenuSelection(key, selectedIdx, len(filtered), layout.pageSize); moved {
+			selectedIdx = next
+			continue
+		}
 		switch key {
-		case "\x1b[5~":
-			selectedIdx = max(0, selectedIdx-layout.pageSize)
-			continue
-		case "\x1b[6~":
-			selectedIdx = min(max(0, len(filtered)-1), selectedIdx+layout.pageSize)
-			continue
-		case "\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~":
-			selectedIdx = 0
-			continue
-		case "\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~":
-			selectedIdx = max(0, len(filtered)-1)
-			continue
-		case "\x1b[A", "\x1bOA":
-			if len(filtered) > 0 {
-				selectedIdx = (selectedIdx - 1 + len(filtered)) % len(filtered)
-			}
-			continue
-		case "\x1b[B", "\x1bOB":
-			if len(filtered) > 0 {
-				selectedIdx = (selectedIdx + 1) % len(filtered)
-			}
-			continue
 		case "\x1b[C", "\x1bOC":
 			if len(filtered) > 0 {
 				if !useTwoCols && filtered[selectedIdx].CanStep() {
@@ -633,30 +615,69 @@ func RunSettingsMenuLoop(rlInput io.Reader, rlOutput io.Writer, theme style.UITh
 			}
 			return nil
 		case "\x7f", "\x08":
-			if len(searchQuery) > 0 {
-				_, size := utf8.DecodeLastRuneInString(searchQuery)
-				searchQuery = searchQuery[:len(searchQuery)-size]
-			}
+			popSearchQueryRune(&searchQuery)
 			continue
 		}
 
-		if keyData[0] != 27 {
-			for i := 0; i < len(keyData); {
-				r, size := utf8.DecodeRune(keyData[i:])
-				if r == utf8.RuneError && size == 1 {
-					i++
-					continue
-				}
-				if r >= 32 && r != 127 && !unicode.IsControl(r) && len(searchQuery)+size <= maxMenuInputBytes {
-					searchQuery += string(r)
-				}
-				i += size
-			}
-		}
+		appendSearchQueryRunes(keyData, &searchQuery)
 	}
 }
 
+func popSearchQueryRune(query *string) bool {
+	if len(*query) == 0 {
+		return false
+	}
+	_, size := utf8.DecodeLastRuneInString(*query)
+	*query = (*query)[:len(*query)-size]
+	return true
+}
+
+func appendSearchQueryRunes(keyData []byte, query *string) bool {
+	if len(keyData) == 0 || keyData[0] == 27 {
+		return false
+	}
+	added := false
+	for i := 0; i < len(keyData); {
+		r, size := utf8.DecodeRune(keyData[i:])
+		if r == utf8.RuneError && size == 1 {
+			i++
+			continue
+		}
+		if r >= 32 && r != 127 && !unicode.IsControl(r) && len(*query)+size <= maxMenuInputBytes {
+			*query += string(r)
+			added = true
+		}
+		i += size
+	}
+	return added
+}
+
 var ErrSelectionCancelled = errors.New("selection cancelled")
+
+func moveMenuSelection(key string, selected, count, pageSize int) (int, bool) {
+	switch key {
+	case "\x1b[5~":
+		return max(0, selected-pageSize), true
+	case "\x1b[6~":
+		return min(max(0, count-1), selected+pageSize), true
+	case "\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~":
+		return 0, true
+	case "\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~":
+		return max(0, count-1), true
+	case "\x1b[A", "\x1bOA":
+		if count > 0 {
+			return (selected - 1 + count) % count, true
+		}
+		return selected, true
+	case "\x1b[B", "\x1bOB":
+		if count > 0 {
+			return (selected + 1) % count, true
+		}
+		return selected, true
+	default:
+		return selected, false
+	}
+}
 
 // ConfigSnapshot returns a canonical JSON snapshot of cfg for detecting whether
 // an interactive modal actually modified any setting before saving or cancelling.
@@ -669,6 +690,19 @@ func ConfigSnapshot(cfg *config.Config) ([]byte, error) {
 		return nil, fmt.Errorf("snapshot config: %w", err)
 	}
 	return data, nil
+}
+
+// ConfigsEqual reports whether two configs serialize identically via ConfigSnapshot.
+func ConfigsEqual(a, b *config.Config) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	before, err := ConfigSnapshot(a)
+	if err != nil {
+		return false
+	}
+	modified, err := ConfigModified(before, b)
+	return err == nil && !modified
 }
 
 // ConfigModified reports whether cfg differs from a prior ConfigSnapshot.
@@ -798,13 +832,7 @@ func RunInteractiveSelectWithDefault(sr *SessionReader, signals chan os.Signal, 
 			rows = append(rows, mutedStyle.Render("  No matching items"))
 		}
 		for row := start; row < end; row++ {
-			clean := strings.Join(strings.Fields(style.StripAnsi(items[indexes[row]])), " ")
-			maxCells := max(1, availW-4)
-			if style.CellWidth(clean) > maxCells && maxCells > 1 {
-				clean = style.TruncateCells(clean, maxCells-1) + "…"
-			} else {
-				clean = style.TruncateCells(clean, maxCells)
-			}
+			clean := style.TruncateEllipsis(strings.Join(strings.Fields(style.StripAnsi(items[indexes[row]])), " "), max(1, availW-4))
 			if row == selected {
 				rows = append(rows, titleStyle.Render("  › "+clean))
 			} else {
@@ -871,6 +899,10 @@ func RunInteractiveSelectWithDefault(sr *SessionReader, signals chan os.Signal, 
 		if _, _, _, _, isMouse := ParseMouseEvent(key); isMouse {
 			continue
 		}
+		if next, moved := moveMenuSelection(string(key), selected, len(indexes), visible); moved {
+			selected = next
+			continue
+		}
 		switch string(key) {
 		case "\x1b", "\x03", "\x04":
 			if query != "" && string(key) == "\x1b" {
@@ -883,38 +915,11 @@ func RunInteractiveSelectWithDefault(sr *SessionReader, signals chan os.Signal, 
 			if len(indexes) > 0 {
 				return indexes[selected], nil
 			}
-		case "\x1b[A", "\x1bOA":
-			if len(indexes) > 0 {
-				selected = (selected - 1 + len(indexes)) % len(indexes)
-			}
-		case "\x1b[B", "\x1bOB":
-			if len(indexes) > 0 {
-				selected = (selected + 1) % len(indexes)
-			}
-		case "\x1b[5~":
-			selected = max(0, selected-visible)
-		case "\x1b[6~":
-			selected = min(max(0, len(indexes)-1), selected+visible)
-		case "\x1b[H", "\x1bOH", "\x1b[1~", "\x1b[7~":
-			selected = 0
-		case "\x1b[F", "\x1bOF", "\x1b[4~", "\x1b[8~":
-			selected = max(0, len(indexes)-1)
 		case "\x7f", "\x08":
-			if len(query) > 0 {
-				_, size := utf8.DecodeLastRuneInString(query)
-				query = query[:len(query)-size]
-			}
+			popSearchQueryRune(&query)
 			selected = 0
 		default:
-			if len(key) > 0 && key[0] != 27 {
-				for _, r := range string(key) {
-					if r >= 32 && r != 127 && !unicode.IsControl(r) {
-						size := utf8.RuneLen(r)
-						if size > 0 && len(query)+size <= maxMenuInputBytes {
-							query += string(r)
-						}
-					}
-				}
+			if appendSearchQueryRunes(key, &query) {
 				selected = 0
 			}
 		}

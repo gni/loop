@@ -4,9 +4,14 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
+	"time"
 
+	"loop/pkg/domain/document"
 	domaintool "loop/pkg/domain/tool"
+	"loop/pkg/storage"
 )
 
 type attachmentSourceKey struct{}
@@ -56,11 +61,123 @@ func PromptDirectories(agentDir, workspace string, trusted bool, additional []st
 func PromptTemplates(directories []string) map[string]domaintool.PromptTemplate {
 	templates := make(map[string]domaintool.PromptTemplate)
 	for _, dir := range directories {
-		for _, tpl := range domaintool.LoadPromptTemplates(dir) {
+		for _, tpl := range loadPromptTemplates(dir) {
 			templates[tpl.Name] = tpl
 		}
 	}
 	return templates
+}
+
+type cachedTemplateFile struct {
+	modTime  time.Time
+	size     int64
+	template domaintool.PromptTemplate
+}
+
+type cachedTemplateDir struct {
+	checkedAt time.Time
+	files     map[string]cachedTemplateFile
+	templates []domaintool.PromptTemplate
+}
+
+var (
+	templateCacheMu sync.Mutex
+	templateCache   = make(map[string]*cachedTemplateDir)
+)
+
+func loadPromptTemplates(dir string) []domaintool.PromptTemplate {
+	if dir == "" {
+		return nil
+	}
+	cleanDir := filepath.Clean(dir)
+	now := time.Now()
+
+	templateCacheMu.Lock()
+	cached := templateCache[cleanDir]
+	if cached != nil && now.Sub(cached.checkedAt) < 500*time.Millisecond {
+		out := slices.Clone(cached.templates)
+		templateCacheMu.Unlock()
+		return out
+	}
+	templateCacheMu.Unlock()
+
+	dirInfo, err := os.Stat(cleanDir)
+	if err != nil || !dirInfo.IsDir() {
+		templateCacheMu.Lock()
+		delete(templateCache, cleanDir)
+		templateCacheMu.Unlock()
+		return nil
+	}
+
+	evalDir, err := filepath.EvalSymlinks(cleanDir)
+	if err != nil {
+		return nil
+	}
+	entries, err := os.ReadDir(cleanDir)
+	if err != nil {
+		return nil
+	}
+
+	templateCacheMu.Lock()
+	var prevFiles map[string]cachedTemplateFile
+	if existing := templateCache[cleanDir]; existing != nil {
+		prevFiles = existing.files
+	}
+	templateCacheMu.Unlock()
+
+	nextFiles := make(map[string]cachedTemplateFile, len(entries))
+	var out []domaintool.PromptTemplate
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".md") {
+			continue
+		}
+		path := filepath.Join(cleanDir, e.Name())
+		resolved, evalErr := filepath.EvalSymlinks(path)
+		if evalErr != nil {
+			continue
+		}
+		rel, relErr := filepath.Rel(evalDir, resolved)
+		if relErr != nil || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
+			continue
+		}
+		info, infoErr := os.Stat(resolved)
+		if infoErr != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		if prevFiles != nil {
+			if prev, ok := prevFiles[e.Name()]; ok && prev.modTime.Equal(info.ModTime()) && prev.size == info.Size() {
+				nextFiles[e.Name()] = prev
+				out = append(out, prev.template)
+				continue
+			}
+		}
+		raw, err := storage.ReadFile(resolved, 512<<10)
+		if err != nil {
+			continue
+		}
+		name := strings.TrimSuffix(e.Name(), ".md")
+		desc, body := parseTemplateFrontmatter(string(raw))
+		tpl := domaintool.PromptTemplate{Name: name, Description: desc, Content: body, FilePath: path}
+		nextFiles[e.Name()] = cachedTemplateFile{modTime: info.ModTime(), size: info.Size(), template: tpl}
+		out = append(out, tpl)
+	}
+
+	templateCacheMu.Lock()
+	templateCache[cleanDir] = &cachedTemplateDir{
+		checkedAt: now,
+		files:     nextFiles,
+		templates: slices.Clone(out),
+	}
+	templateCacheMu.Unlock()
+	return out
+}
+
+func parseTemplateFrontmatter(content string) (string, string) {
+	metadata, body, err := document.Frontmatter(content)
+	if err != nil {
+		return "", content
+	}
+	return metadata["description"], body
 }
 
 func ExpandTemplate(name, args string, directories []string) (string, bool) {

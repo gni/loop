@@ -108,7 +108,7 @@ func (p *OpenAICompatibleProvider) budgetRequestContextWithFallback(ctx context.
 	}
 	if available <= 0 {
 		if taskLimit > 0 {
-			return nil, ContextBudget{}, run.ErrTokenBudget
+			return nil, ContextBudget{}, fmt.Errorf("%w: reserved output (%d) and safety headroom (%d) exceed the remaining %d tokens; omit max_tokens to use the default cumulative budget", run.ErrTokenBudget, floor, headroom, taskLimit)
 		}
 		return nil, ContextBudget{}, &run.InferenceFailure{Kind: run.ContextOverflow, Cause: fmt.Errorf("reserved output exceeds model context limit %d", contextLimit)}
 	}
@@ -118,16 +118,15 @@ func (p *OpenAICompatibleProvider) budgetRequestContextWithFallback(ctx context.
 	ratio := p.requestCounter().estimateScale()
 	used := 0
 	measured := false
-	triedCompactFallback := false
-	for attempt := 0; attempt < 4; {
+	measure := func(allowAnchor bool) error {
 		if ctx != nil && ctx.Err() != nil {
-			return nil, ContextBudget{}, ctx.Err()
+			return ctx.Err()
 		}
 		approximate := budget.EstimatedInput
 		used, measured = p.countRequestTokens(ctx, clean, tools, output)
 		if measured {
 			ratio = max(ratio, float64(used)/float64(max(1, approximate)))
-		} else if attempt == 0 && !triedCompactFallback && anchorIdx >= 0 {
+		} else if allowAnchor && anchorIdx >= 0 {
 			used = initialTokens
 			if calibratedScale > 0 {
 				if scaled := int(math.Ceil(float64(approximate) * calibratedScale)); scaled > used && schemaTokens > anchorPrompt {
@@ -168,29 +167,38 @@ func (p *OpenAICompatibleProvider) budgetRequestContextWithFallback(ctx context.
 		budget.Output = max(0, min(output, outputCeiling-used-headroom))
 		budget.Measured, budget.Removed = measured, originalCount-len(clean)
 		p.setContextBudget(budget)
-		if used <= preferredAvailable {
-			run.RecordRequestBudget(ctx, used, budget.Output)
-			return clean, budget, nil
-		}
-		// Only run historical tool output compaction when context pressure
-		// actually exceeds preferredAvailable, preserving KV cache prefixes
-		// during normal turns while reclaiming space before evicting messages.
-		if compactFallback != nil && !triedCompactFallback {
-			triedCompactFallback = true
-			candidate := message.PairedToolHistory(compactFallback())
-			if next := contextBreakdownFor(candidate, schemaTokens, preserveReasoning); next.EstimatedInput < approximate {
-				clean, budget = candidate, next
-				continue
+		return nil
+	}
+
+	// Stage 1: measure/estimate initial candidate.
+	if err := measure(true); err != nil {
+		return nil, ContextBudget{}, err
+	}
+	if used <= preferredAvailable {
+		run.RecordRequestBudget(ctx, used, budget.Output)
+		return clean, budget, nil
+	}
+
+	// Stage 2: run historical tool output compaction once before evicting messages,
+	// preserving KV cache prefixes during normal turns.
+	if compactFallback != nil {
+		approximate := budget.EstimatedInput
+		candidate := message.PairedToolHistory(compactFallback())
+		if next := contextBreakdownFor(candidate, schemaTokens, preserveReasoning); next.EstimatedInput < approximate {
+			clean, budget = candidate, next
+			if err := measure(false); err != nil {
+				return nil, ContextBudget{}, err
 			}
-		}
-		if attempt == 3 {
-			if used <= available {
+			if used <= preferredAvailable {
 				run.RecordRequestBudget(ctx, used, budget.Output)
 				return clean, budget, nil
 			}
-			break
 		}
-		attempt++
+	}
+
+	// Stage 3: up to 3 bounded trim iterations.
+	for range 3 {
+		approximate := budget.EstimatedInput
 		target := preferredAvailable - schemaTokens
 		if measured || used != approximate {
 			// Leave a little room for the changed template when pruning old units.
@@ -200,20 +208,27 @@ func (p *OpenAICompatibleProvider) budgetRequestContextWithFallback(ctx context.
 		// An omission marker can replace a large turn without reducing the message count.
 		next := contextBreakdownFor(trimmed, schemaTokens, preserveReasoning)
 		if next.EstimatedInput >= approximate {
-			if used <= available {
-				run.RecordRequestBudget(ctx, used, budget.Output)
-				return clean, budget, nil
-			}
 			break
 		}
 		clean, budget = trimmed, next
+		if err := measure(false); err != nil {
+			return nil, ContextBudget{}, err
+		}
+		if used <= preferredAvailable {
+			run.RecordRequestBudget(ctx, used, budget.Output)
+			return clean, budget, nil
+		}
+	}
+	if used <= available {
+		run.RecordRequestBudget(ctx, used, budget.Output)
+		return clean, budget, nil
 	}
 	qualifier := "approximately "
 	if measured {
 		qualifier = ""
 	}
 	if taskLimit > 0 {
-		return nil, ContextBudget{}, fmt.Errorf("%w: required input and output cannot fit the remaining %d tokens", run.ErrTokenBudget, taskLimit)
+		return nil, ContextBudget{}, fmt.Errorf("%w: required input and output cannot fit the remaining %d tokens (need %s%d input + %d output + %d safety; system %d, tools %d, task %d, evidence %d, history %d estimated); omit max_tokens to use the default cumulative budget", run.ErrTokenBudget, taskLimit, qualifier, used, floor, headroom, budget.System, budget.Tools, budget.Task, budget.Evidence, budget.History)
 	}
 	return nil, ContextBudget{}, &run.InferenceFailure{Kind: run.ContextOverflow, Cause: fmt.Errorf("required context needs %s%d input tokens plus %d output and %d safety tokens; limit %d (system %d, tools %d, task %d, evidence %d, history %d estimated)", qualifier, used, floor, headroom, contextLimit, budget.System, budget.Tools, budget.Task, budget.Evidence, budget.History)}
 }

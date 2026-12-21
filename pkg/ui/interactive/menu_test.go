@@ -171,3 +171,21 @@ func TestReadFreeTextAnswerTruncatesAtMaxPasteBytes(t *testing.T) {
 		t.Fatalf("len(got) = %d, want %d", len(got), maxMenuInputBytes)
 	}
 }
+
+func TestChoiceMenuCardPlainTopBorder(t *testing.T) {
+	theme := style.GetTheme("plain")
+	var out bytes.Buffer
+	in := strings.NewReader("1")
+	opts := []ChoiceMenuOption{
+		{Label: "Yes", Badge: "1", Keys: "1"},
+		{Label: "No", Badge: "2", Keys: "2"},
+	}
+	idx, dismissed, _ := runChoiceMenuEx(in, &out, theme, "Proceed?", opts, 0, choiceCardStyle{PlainTop: true})
+	if dismissed || idx != 0 {
+		t.Fatalf("runChoiceMenuEx() = (idx=%d, dismissed=%v), want (0, false)", idx, dismissed)
+	}
+	lines := strings.Split(style.StripAnsi(out.String()), "\n")
+	if len(lines) == 0 || !strings.HasPrefix(strings.TrimSpace(lines[0]), "╭───") || strings.Contains(lines[0], "Question") {
+		t.Fatalf("expected plain top border without Question header, got %q", lines[0])
+	}
+}

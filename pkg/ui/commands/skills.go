@@ -37,7 +37,7 @@ func handleSkillsCommand(
 	printSkillsList := func() {
 		activeSkills := a.GetActiveSkills()
 		render.RenderSkills(w, activeSkills, *theme)
-		if len(activeSkills) == 0 && a.Config != nil {
+		if len(activeSkills) == 0 {
 			dirs := a.ConfiguredSkillDirs()
 			if len(dirs) > 0 {
 				fmt.Fprintf(w, "searched: %s\n", strings.Join(dirs, ", "))

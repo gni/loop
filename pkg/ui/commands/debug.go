@@ -9,6 +9,7 @@ import (
 
 	"loop/pkg/agent"
 	"loop/pkg/config"
+	"loop/pkg/resources"
 )
 
 func handleDebugCommand(a *agent.Agent, parts []string, w io.Writer) {
@@ -33,6 +34,23 @@ func handleDebugCommand(a *agent.Agent, parts []string, w io.Writer) {
 			target = filepath.Join(a.WorkspaceRoot, "loop_debug.log")
 		} else if !filepath.IsAbs(target) && a.WorkspaceRoot != "" {
 			target = filepath.Join(a.WorkspaceRoot, target)
+		}
+		if _, err := a.SafePath(target); err != nil {
+			if absTarget, absErr := filepath.Abs(target); absErr != nil {
+				fmt.Fprintf(w, "invalid debug log path: %v\n", err)
+				return
+			} else if resolved, resErr := resources.ResolveExistingAncestorSymlinks(filepath.Clean(absTarget), target); resErr != nil {
+				fmt.Fprintf(w, "invalid debug log path: %v\n", resErr)
+				return
+			} else if protErr := resources.CheckProtectedRuntimePath(resolved, a.ConfigPath); protErr != nil {
+				fmt.Fprintf(w, "debug log path rejected: %v\n", protErr)
+				return
+			} else if !resources.SamePath(filepath.Clean(absTarget), resolved) {
+				fmt.Fprintf(w, "debug log path rejected: symlink destinations outside workspace are not allowed\n")
+				return
+			} else {
+				target = resolved
+			}
 		}
 		handleDebugFileUpdate(a, target, w)
 	case "off", "disable":

@@ -1,8 +1,6 @@
 package repl
 
 import (
-	"bytes"
-	"context"
 	"fmt"
 	"strings"
 	"time"
@@ -17,27 +15,6 @@ import (
 
 const activePasteIdleTimeout = 2 * time.Second
 
-func readNextRawByte(ctx context.Context, rawChan <-chan byte, timeout time.Duration) (byte, bool) {
-	var done <-chan struct{}
-	if ctx != nil {
-		done = ctx.Done()
-	}
-	timer := time.NewTimer(timeout)
-	defer timer.Stop()
-
-	select {
-	case <-done:
-		return 0, false
-	case b, ok := <-rawChan:
-		if !ok {
-			return 0, false
-		}
-		return b, true
-	case <-timer.C:
-		return 0, false
-	}
-}
-
 func forwardToInputChan(kiReader *interceptor.KeyInterceptorReader, data ...byte) bool {
 	if len(data) == 0 {
 		return true
@@ -51,17 +28,34 @@ func forwardToInputChan(kiReader *interceptor.KeyInterceptorReader, data ...byte
 	// partial escape bytes cannot corrupt the prompt while keeping Ctrl+C free.
 	if len(data) > 1 && len(data) <= 64 && cap(kiReader.InputChan) >= len(data) {
 		deadline := time.Now().Add(25 * time.Millisecond)
+		var pollTimer *time.Timer
+		defer func() {
+			if pollTimer != nil {
+				pollTimer.Stop()
+			}
+		}()
 		for cap(kiReader.InputChan)-len(kiReader.InputChan) < len(data) {
 			if time.Now().After(deadline) {
 				return true
 			}
+			if pollTimer == nil {
+				pollTimer = time.NewTimer(time.Millisecond)
+			} else {
+				pollTimer.Reset(time.Millisecond)
+			}
 			select {
 			case <-done:
 				return false
-			case <-time.After(time.Millisecond):
+			case <-pollTimer.C:
 			}
 		}
 	}
+	var sendTimer *time.Timer
+	defer func() {
+		if sendTimer != nil {
+			sendTimer.Stop()
+		}
+	}()
 	for _, b := range data {
 		select {
 		case <-done:
@@ -70,14 +64,17 @@ func forwardToInputChan(kiReader *interceptor.KeyInterceptorReader, data ...byte
 			continue
 		default:
 		}
-		timer := time.NewTimer(15 * time.Millisecond)
+		if sendTimer == nil {
+			sendTimer = time.NewTimer(15 * time.Millisecond)
+		} else {
+			sendTimer.Reset(15 * time.Millisecond)
+		}
 		select {
 		case <-done:
-			timer.Stop()
 			return false
 		case kiReader.InputChan <- b:
-			timer.Stop()
-		case <-timer.C:
+			sendTimer.Stop()
+		case <-sendTimer.C:
 			// Drop remaining bytes if InputChan is stalled so Ctrl+C / ApprovalChan never starve.
 			return true
 		}
@@ -126,112 +123,12 @@ func forwardApprovalBytes(ki *interceptor.KeyInterceptorReader, data ...byte) bo
 	return true
 }
 
-func readCompleteEscapeSequence(ctx context.Context, raw <-chan byte, esc byte) ([]byte, bool) {
-	timeout := limits.EscapeDisambiguation()
-	next, ok := readNextRawByte(ctx, raw, timeout)
-	if !ok {
-		return []byte{esc}, false
-	}
-	seq := make([]byte, 2, 16)
-	seq[0] = esc
-	seq[1] = next
-
-	switch next {
-	case '[':
-		first, ok := readNextRawByte(ctx, raw, timeout)
-		if !ok {
-			return seq, true
-		}
-		seq = append(seq, first)
-		if first == 'M' {
-			for range 3 {
-				mb, mok := readNextRawByte(ctx, raw, timeout)
-				if !mok {
-					break
-				}
-				seq = append(seq, mb)
-			}
-			return seq, true
-		}
-		if first == '[' {
-			// Linux console CSI-[A..E sequences carry one extra byte after the second '['.
-			if extra, ok := readNextRawByte(ctx, raw, timeout); ok {
-				seq = append(seq, extra)
-			}
-			return seq, true
-		}
-		b := first
-		for len(seq) < 64 && !(b >= 0x40 && b <= 0x7e) {
-			nb, nok := readNextRawByte(ctx, raw, timeout)
-			if !nok {
-				break
-			}
-			seq = append(seq, nb)
-			b = nb
-		}
-		return seq, true
-	case 'O':
-		if third, ok := readNextRawByte(ctx, raw, timeout); ok {
-			seq = append(seq, third)
-		}
-		return seq, true
-	case ']', 'P', 'X', '^', '_':
-		prevEsc := false
-		for range 4096 {
-			b, bok := readNextRawByte(ctx, raw, timeout)
-			if !bok {
-				break
-			}
-			if next == ']' && b == '\a' {
-				break
-			}
-			if prevEsc && b == '\\' {
-				break
-			}
-			prevEsc = b == '\x1b'
-		}
-		return seq, true
-	default:
-		return seq, true
-	}
-}
-
-func readBoundedBracketedPaste(ctx context.Context, raw <-chan byte) ([]byte, bool) {
-	endSeq := []byte(input.BracketedPasteEnd)
-	var body []byte
-	var tail []byte
-	for {
-		if ctx != nil && ctx.Err() != nil {
-			return body, false
-		}
-		b, ok := readNextRawByte(ctx, raw, activePasteIdleTimeout)
-		if !ok {
-			if len(tail) > 0 && len(body) < input.MaxPasteBytes {
-				rem := input.MaxPasteBytes - len(body)
-				if len(tail) > rem {
-					tail = tail[:rem]
-				}
-				body = append(body, tail...)
-			}
-			return body, false
-		}
-		tail = append(tail, b)
-		if len(tail) > len(endSeq) {
-			if len(body) < input.MaxPasteBytes {
-				body = append(body, tail[0])
-			}
-			tail = tail[1:]
-		}
-		if len(tail) == len(endSeq) && bytes.Equal(tail, endSeq) {
-			return body, true
-		}
-	}
-}
-
 // Keep paste contents out of shortcut dispatch, even if the prompt closes
 // while a slow paste is arriving. Its remaining bytes are then discarded.
 func forwardApprovalEscape(raw <-chan byte, ki *interceptor.KeyInterceptorReader, onBareEscape func()) bool {
-	sequence, hasFollowup := readCompleteEscapeSequence(ki.InputContext, raw, 27)
+	tr := input.NewTimeoutReader(ki.InputContext, raw, nil)
+	defer tr.Stop()
+	sequence, hasFollowup := input.ReadEscapeSequence(tr.Next, 27, limits.EscapeDisambiguation())
 	if !hasFollowup {
 		onBareEscape()
 		forwardApprovalBytes(ki, sequence...)
@@ -241,7 +138,7 @@ func forwardApprovalEscape(raw <-chan byte, ki *interceptor.KeyInterceptorReader
 	if string(sequence) != input.BracketedPasteStart {
 		return true
 	}
-	body, complete := readBoundedBracketedPaste(ki.InputContext, raw)
+	body, complete := input.ReadBracketedPaste(ki.InputContext, tr.Next, activePasteIdleTimeout)
 	if !complete && ki.InputContext != nil && ki.InputContext.Err() != nil {
 		return false
 	}
@@ -254,7 +151,9 @@ func forwardApprovalEscape(raw <-chan byte, ki *interceptor.KeyInterceptorReader
 }
 
 func handleActiveTurnEscape(rawChan <-chan byte, kiReader *interceptor.KeyInterceptorReader, esc byte, onBareEscape func()) {
-	sequence, hasFollowup := readCompleteEscapeSequence(kiReader.InputContext, rawChan, esc)
+	tr := input.NewTimeoutReader(kiReader.InputContext, rawChan, nil)
+	defer tr.Stop()
+	sequence, hasFollowup := input.ReadEscapeSequence(tr.Next, esc, limits.EscapeDisambiguation())
 	if !hasFollowup {
 		onBareEscape()
 		return
@@ -273,7 +172,7 @@ func handleActiveTurnEscape(rawChan <-chan byte, kiReader *interceptor.KeyInterc
 	seqStr := string(sequence)
 	switch seqStr {
 	case input.BracketedPasteStart:
-		pasted, complete := readBoundedBracketedPaste(kiReader.InputContext, rawChan)
+		pasted, complete := input.ReadBracketedPaste(kiReader.InputContext, tr.Next, activePasteIdleTimeout)
 		if !complete && kiReader.InputContext != nil && kiReader.InputContext.Err() != nil {
 			return
 		}
@@ -413,7 +312,14 @@ func startREPLRawInputDispatcher(rawChan <-chan byte, kiReader *interceptor.KeyI
 					}
 				}
 				qStyle := style.NewStyle().Foreground(activeTheme.TextMuted).Italic(true)
-				fmt.Fprintf(output, "\n%s\n", qStyle.Render(fmt.Sprintf("[queue cleared: %d item(s)]", cleared)))
+				msg := fmt.Sprintf("\n%s\n", qStyle.Render(fmt.Sprintf("[queue cleared: %d item(s)]", cleared)))
+				if _, isPP := output.(*ui.PromptPreservingWriter); isPP {
+					fmt.Fprint(output, msg)
+				} else if output != nil {
+					ui.TerminalMu.Lock()
+					fmt.Fprint(output, msg)
+					ui.TerminalMu.Unlock()
+				}
 			}
 		} else {
 			kiReader.RedrawTypeAhead()

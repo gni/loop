@@ -39,6 +39,15 @@ func IsBuiltinSlashCommand(trimmed string) bool {
 	return slash.Builtin(strings.Fields(trimmed)[0]) != ""
 }
 
+func runCommandModal(kiReader *interceptor.KeyInterceptorReader, fn func(io.Reader, io.Writer) error) error {
+	input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
+	defer cleanup()
+	ui.ShutdownStatusBar(os.Stderr)
+	err := fn(input, output)
+	ui.InitStatusBar(os.Stderr)
+	return err
+}
+
 func runWithCommandSpinner(a *agent.Agent, fallbackTheme style.UITheme, label string, fn func()) {
 	start := time.Now()
 	stop := make(chan struct{})
@@ -92,7 +101,10 @@ func syncCommandStatus(
 	calcHistoryTokens func() (int, int, bool),
 	refreshConsole bool,
 ) {
-	if a == nil || a.Config == nil || calcHistoryTokens == nil {
+	if a == nil || calcHistoryTokens == nil {
+		return
+	}
+	if cfg, err := a.Configuration(); err != nil || cfg == nil {
 		return
 	}
 	pTok, cTok, estimated := calcHistoryTokens()

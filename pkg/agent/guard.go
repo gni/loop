@@ -14,6 +14,7 @@ import (
 	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/limits"
+	domaintool "loop/pkg/domain/tool"
 )
 
 var (
@@ -264,7 +265,7 @@ func isReadWindowNew(toolName, target, arguments string, windows map[string]map[
 }
 
 func (g *TurnExecutionGuard) ExtractTargetFile(toolName, arguments string) string {
-	toolName = tool.NormalizeName(toolName)
+	toolName = domaintool.NormalizeName(toolName)
 	switch toolName {
 	case "read", "write", "edit":
 		return extractPathArg(arguments, "")

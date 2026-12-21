@@ -26,7 +26,7 @@ func RenderBackgroundTasks(w io.Writer, tasks []agent.TaskInfo, theme style.UITh
 		if item.Status == "killed" {
 			label, mark, tint = "Stopped", "-", theme.TextMuted
 		}
-		line := fmt.Sprintf("%s %s · %s · %s · %s", mark, label, item.ID, item.Duration.Round(time.Second), humanBytes(item.BytesOut))
+		line := fmt.Sprintf("%s %s · %s · %s · %s", mark, label, item.ID, item.Duration.Round(time.Second), style.FormatBytes(item.BytesOut))
 		fmt.Fprintln(w, style.NewStyle().Foreground(tint).Render(style.TruncateCells(line, max(1, width-2))))
 		command := strings.Join(strings.Fields(SanitizeTerminalText(item.Command)), " ")
 		fmt.Fprintln(w, "  "+style.NewStyle().Foreground(theme.TextMuted).Render(style.TruncateCells(command, max(1, width-3))))
@@ -64,16 +64,6 @@ func RenderBackgroundTask(w io.Writer, id, command, status, output string, colla
 	if limit < len(lines) {
 		RenderCollapsedNotice(w, len(lines)-limit, theme)
 	}
-}
-
-func humanBytes(size int) string {
-	if size >= 1<<20 {
-		return fmt.Sprintf("%.1f MiB", float64(size)/(1<<20))
-	}
-	if size >= 1<<10 {
-		return fmt.Sprintf("%.1f KiB", float64(size)/(1<<10))
-	}
-	return fmt.Sprintf("%d B", size)
 }
 
 func taskStateAppearance(status string, theme style.UITheme) (string, string, color.Color) {

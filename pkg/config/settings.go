@@ -6,7 +6,6 @@ import (
 	"math"
 	"reflect"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 
@@ -82,7 +81,7 @@ func collectSettingDescriptors(t reflect.Type, prefix []int) []settingDescriptor
 	fields := make([]settingDescriptor, 0, t.NumField())
 	for i := 0; i < t.NumField(); i++ {
 		field := t.Field(i)
-		index := append(append([]int(nil), prefix...), i)
+		index := append(slices.Clone(prefix), i)
 		if field.Anonymous && field.Type.Kind() == reflect.Struct && field.Tag.Get("json") == "" {
 			fields = append(fields, collectSettingDescriptors(field.Type, index)...)
 			continue
@@ -117,7 +116,7 @@ func SettingKeys() []string {
 	for _, setting := range settingsSchema {
 		keys = append(keys, setting.key)
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	return keys
 }
 

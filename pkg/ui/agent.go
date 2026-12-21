@@ -16,7 +16,10 @@ import (
 	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/lifecycle"
 	"loop/pkg/terminal"
+	"loop/pkg/ui/interactive"
+	"loop/pkg/ui/interceptor"
 	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/chrome"
 	"loop/pkg/ui/render/stream"
 	"loop/pkg/ui/style"
 )
@@ -84,15 +87,15 @@ type AgentUIImpl struct {
 	LastStatusBarText    string
 	PromptHint           string
 	ActiveThemeName      string
-	HoverTarget          render.HoverTarget
+	HoverTarget          chrome.HoverTarget
 	SlashMenuOpen        bool
-	PromptHitboxes       []render.Hitbox
-	PromptMetrics        render.PromptLayoutMetrics
-	QueueHitbox          *render.Hitbox
-	StatusHitbox         *render.Hitbox
-	StatusQueueHitbox    *render.Hitbox
-	StatusPlanHitbox     *render.Hitbox
-	StatusTasksHitbox    *render.Hitbox
+	PromptHitboxes       []chrome.Hitbox
+	PromptMetrics        chrome.PromptLayoutMetrics
+	QueueHitbox          *chrome.Hitbox
+	StatusHitbox         *chrome.Hitbox
+	StatusQueueHitbox    *chrome.Hitbox
+	StatusPlanHitbox     *chrome.Hitbox
+	StatusTasksHitbox    *chrome.Hitbox
 	LastCtrlD            time.Time
 	CtrlDTimer           *time.Timer
 	promptHintTimer      *time.Timer
@@ -121,7 +124,7 @@ func NewAgentUI(cfg *config.Config, theme style.UITheme) *AgentUIImpl {
 		uiImpl.State.HideSession = !cfg.ShowSession
 		uiImpl.State.Model = cfg.Model
 	}
-	ActiveUI = uiImpl
+	setActiveUI(uiImpl)
 
 	lifecycle.Default().OnCancel(func() bool {
 		if IsInteractiveMode() {
@@ -255,7 +258,7 @@ func (ui *AgentUIImpl) SetConfig(cfg *config.Config) {
 		ui.CollapseResults = cfg.CollapseResults
 		nativeScroll = cfg.NativeScroll
 		if nativeScroll {
-			ui.HoverTarget = render.HoverNone
+			ui.HoverTarget = chrome.HoverNone
 		}
 	}
 	ui.LastStatusBarText = ""
@@ -288,10 +291,10 @@ func (ui *AgentUIImpl) SetActiveThemeName(name string) {
 }
 
 // HitTestChrome checks 1-based terminal coordinates against active UI chrome hitboxes.
-func (ui *AgentUIImpl) HitTestChrome(x, y int) render.HoverTarget {
+func (ui *AgentUIImpl) HitTestChrome(x, y int) chrome.HoverTarget {
 	ui.StateMu.Lock()
 	defer ui.StateMu.Unlock()
-	if hit := render.HitTest(ui.PromptHitboxes, x, y); hit != render.HoverNone {
+	if hit := chrome.HitTest(ui.PromptHitboxes, x, y); hit != chrome.HoverNone {
 		return hit
 	}
 	if ui.QueueHitbox != nil && ui.QueueHitbox.Row == y && x >= ui.QueueHitbox.StartCol && x <= ui.QueueHitbox.EndCol {
@@ -309,11 +312,11 @@ func (ui *AgentUIImpl) HitTestChrome(x, y int) render.HoverTarget {
 	if ui.StatusTasksHitbox != nil && ui.StatusTasksHitbox.Row == y && x >= ui.StatusTasksHitbox.StartCol && x <= ui.StatusTasksHitbox.EndCol {
 		return ui.StatusTasksHitbox.Target
 	}
-	return render.HoverNone
+	return chrome.HoverNone
 }
 
 // SetHoverTarget updates the active hover target and reports whether it changed.
-func (ui *AgentUIImpl) SetHoverTarget(next render.HoverTarget) (changed bool, prev render.HoverTarget) {
+func (ui *AgentUIImpl) SetHoverTarget(next chrome.HoverTarget) (changed bool, prev chrome.HoverTarget) {
 	ui.StateMu.Lock()
 	defer ui.StateMu.Unlock()
 	prev = ui.HoverTarget
@@ -321,10 +324,10 @@ func (ui *AgentUIImpl) SetHoverTarget(next render.HoverTarget) (changed bool, pr
 		return false, prev
 	}
 	ui.HoverTarget = next
-	if prev == render.HoverCollapseBadge || next == render.HoverCollapseBadge ||
-		prev == render.HoverQueueBadge || next == render.HoverQueueBadge ||
-		prev == render.HoverPlanBadge || next == render.HoverPlanBadge ||
-		prev == render.HoverTasksBadge || next == render.HoverTasksBadge {
+	if prev == chrome.HoverCollapseBadge || next == chrome.HoverCollapseBadge ||
+		prev == chrome.HoverQueueBadge || next == chrome.HoverQueueBadge ||
+		prev == chrome.HoverPlanBadge || next == chrome.HoverPlanBadge ||
+		prev == chrome.HoverTasksBadge || next == chrome.HoverTasksBadge {
 		ui.LastStatusBarText = ""
 	}
 	return true, prev
@@ -420,11 +423,6 @@ func (ui *AgentUIImpl) ShutdownStatusBar(w io.Writer) {
 	_, _ = w.Write(buf.Bytes())
 }
 
-// Implement the rest of agent.AgentUI interface by calling the package-level drawing functions.
-func (ui *AgentUIImpl) DrawStatusBar(w io.Writer, theme style.UITheme) {
-	DrawStatusBar(w, theme)
-}
-
 func (ui *AgentUIImpl) DrawPromptSeparator(w io.Writer, showThinking bool, reasoningEffort string, theme style.UITheme, spinnerFrame string) {
 	DrawStaticPromptSeparatorWithSpinner(w, showThinking, reasoningEffort, theme, spinnerFrame)
 }
@@ -439,7 +437,7 @@ func (ui *AgentUIImpl) NewStreamRenderer(w io.Writer, theme style.UITheme, showT
 	}
 	ui.StateMu.Unlock()
 	hasActiveDraft := func(reader io.Reader) bool {
-		ki, ok := reader.(*keyInterceptorReader)
+		ki, ok := reader.(*interceptor.KeyInterceptorReader)
 		if !ok || ki == nil {
 			return false
 		}
@@ -499,7 +497,7 @@ func (ui *AgentUIImpl) NewStreamRenderer(w io.Writer, theme style.UITheme, showT
 			} else {
 				fmt.Fprintf(&buf, "\x1b7\x1b[1;%dr\x1b8", scrollBottom)
 				if history != nil {
-					history.PaintIfNeededToLocked(render.WrapSyncFrame(&buf))
+					history.PaintIfNeededToLocked(terminal.WrapSyncFrame(&buf))
 				}
 			}
 			buf.WriteString(terminal.EndSyncOutput)
@@ -508,14 +506,6 @@ func (ui *AgentUIImpl) NewStreamRenderer(w io.Writer, theme style.UITheme, showT
 	}
 	sr := stream.NewStreamRenderer(w, theme, showThinking, streamWrites, options)
 	return sr
-}
-
-func (ui *AgentUIImpl) UpdateStatus(model string, promptTokens, completionTokens, currentCompletionTokens int, contextLimit int, isGenerating bool, tps float64, activeTasks int, showTokens bool, tokenEstimate ...bool) {
-	UpdateStatus(model, promptTokens, completionTokens, currentCompletionTokens, contextLimit, isGenerating, tps, activeTasks, showTokens, tokenEstimate...)
-}
-
-func (ui *AgentUIImpl) UpdateSessionCost(cost float64, known bool) {
-	UpdateSessionCost(cost, known)
 }
 
 func (ui *AgentUIImpl) UpdatePlanStatus(completed, total int) {
@@ -599,22 +589,56 @@ func (ui *AgentUIImpl) DrawActivityStatsLine(w io.Writer, theme style.UITheme, t
 	RedrawCurrentStatsLineLocked(w, theme)
 }
 
+func init() {
+	interactive.SetActiveReaderProvider(func() io.Reader {
+		ui := getUI()
+		if ui != nil {
+			return ui.GetActiveInputReader()
+		}
+		return nil
+	})
+	interactive.OnApprovalPromptChange(func(in bool) {
+		ui := getUI()
+		if ui != nil {
+			ui.StateMu.Lock()
+			ui.InApprovalPrompt = in
+			if !in {
+				ui.LastStatusBarText = ""
+			}
+			ui.StateMu.Unlock()
+		}
+	})
+	interactive.OnInteractiveMenuChange(func(in bool) {
+		ui := getUI()
+		if ui != nil {
+			ui.StateMu.Lock()
+			if in {
+				ui.InInteractiveMenu = true
+			} else if !ui.activeModalOwned {
+				ui.InInteractiveMenu = false
+				ui.LastStatusBarText = ""
+			}
+			ui.StateMu.Unlock()
+		}
+	})
+}
+
 func (ui *AgentUIImpl) AskForApproval(w io.Writer, theme style.UITheme, allowSession bool) (bool, bool) {
 	ui.WaitModalClosed()
-	return AskForApproval(w, theme, allowSession)
+	return interactive.AskForApproval(w, theme, allowSession)
 }
 
 func (ui *AgentUIImpl) AskForScopedApproval(w io.Writer, theme style.UITheme, scopeLabel string, allowSession bool) agent.ApprovalScope {
 	ui.WaitModalClosed()
-	return AskForScopedApproval(w, theme, scopeLabel, allowSession)
+	return interactive.AskForScopedApproval(w, theme, scopeLabel, allowSession)
 }
 
 func (ui *AgentUIImpl) AskUserQuestion(w io.Writer, theme style.UITheme, question string, options []string, recommended string) (string, error) {
-	return AskUserQuestion(w, theme, question, options, recommended)
+	return interactive.AskUserQuestion(w, theme, question, options, recommended)
 }
 
 func (ui *AgentUIImpl) AskUserOptionsQuestion(w io.Writer, theme style.UITheme, question string, options []domaintool.AskUserOption, recommended string) (string, error) {
-	return AskUserOptionsQuestion(w, theme, question, options, recommended)
+	return interactive.AskUserOptionsQuestion(w, theme, question, options, recommended)
 }
 
 func (ui *AgentUIImpl) RenderToolHeader(w io.Writer, theme style.UITheme, toolName string, toolArgs string) {

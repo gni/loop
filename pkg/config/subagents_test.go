@@ -77,3 +77,36 @@ func TestSubagentsConfigSettingsAndPersistence(t *testing.T) {
 		t.Fatalf("loaded reviewer profile mismatch: %+v", prof)
 	}
 }
+
+func TestApplyAgentProfileSwitchesModelProviderEffortAndValidates(t *testing.T) {
+	cfg := DefaultConfig()
+	cfg.Providers["alt"] = ProviderConfig{Name: "alt", Endpoint: "https://alt.example.com/v1", Model: "alt-default"}
+	cfg.Subagents.Profiles["reviewer"] = SubagentProfile{
+		Name:            "reviewer",
+		TaskKind:        "review",
+		Provider:        "alt",
+		Model:           "alt-review",
+		ReasoningEffort: "high",
+		ReadOnly:        true,
+	}
+
+	if err := cfg.ApplyAgentProfile("reviewer"); err != nil {
+		t.Fatalf("ApplyAgentProfile reviewer: %v", err)
+	}
+	if cfg.Subagents.ActiveProfile != "reviewer" || cfg.ActiveProvider != "alt" || cfg.Model != "alt-review" || cfg.ReasoningEffort != "high" {
+		t.Fatalf("unexpected config after ApplyAgentProfile: active=%q provider=%q model=%q effort=%q",
+			cfg.Subagents.ActiveProfile, cfg.ActiveProvider, cfg.Model, cfg.ReasoningEffort)
+	}
+	if err := cfg.Subagents.Validate(); err != nil {
+		t.Fatalf("Validate active profile: %v", err)
+	}
+	if err := cfg.ApplyAgentProfile("default"); err != nil {
+		t.Fatalf("ApplyAgentProfile default: %v", err)
+	}
+	if cfg.Subagents.ActiveProfile != "" {
+		t.Fatalf("expected cleared ActiveProfile, got %q", cfg.Subagents.ActiveProfile)
+	}
+	if err := cfg.ApplyAgentProfile("missing"); err == nil {
+		t.Fatal("expected error for unknown agent profile")
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/model"
+	transporthttp "loop/pkg/transport/http"
 	"loop/pkg/ui"
 	"loop/pkg/ui/interactive"
 	"loop/pkg/ui/interceptor"
@@ -82,11 +83,12 @@ func handleModelCommand(
 			return
 		}
 		providerName := displayProviderName(next.ActiveProvider)
+		redactedEndpoint := style.SanitizeSingleLine(transporthttp.RedactURL(next.Endpoint))
 		if len(discovered) == 0 {
-			fmt.Fprintf(w, "No models returned by provider '%s' (%s).\n", providerName, next.Endpoint)
+			fmt.Fprintf(w, "No models returned by provider '%s' (%s).\n", style.SanitizeSingleLine(providerName), redactedEndpoint)
 			return
 		}
-		fmt.Fprintf(w, "Found %d model(s) on %s (%s) and enabled them for this session.\n", len(discovered), providerName, next.Endpoint)
+		fmt.Fprintf(w, "Found %d model(s) on %s (%s) and enabled them for this session.\n", len(discovered), style.SanitizeSingleLine(providerName), redactedEndpoint)
 
 		filtered := filterSessionModels(discovered, filter)
 		if len(filtered) == 0 {
@@ -319,7 +321,9 @@ func displayProviderName(name string) string {
 	return name
 }
 
-func collectPricingCandidateModels(a *agent.Agent, cfg *config.Config, messages *[]db.Message) []string {
+// PricingCandidateModels returns provider-scoped and bare model identifiers
+// seen in config, active session history, and subagent runs for pricing setup.
+func PricingCandidateModels(a *agent.Agent, cfg *config.Config, messages *[]db.Message) []string {
 	var out []string
 	seen := make(map[string]bool)
 	add := func(id string) {
@@ -369,7 +373,14 @@ func collectPricingCandidateModels(a *agent.Agent, cfg *config.Config, messages 
 		}
 	}
 	if messages != nil {
-		for _, m := range *messages {
+		if a != nil {
+			a.MessagesMu.RLock()
+		}
+		snapshot := slices.Clone(*messages)
+		if a != nil {
+			a.MessagesMu.RUnlock()
+		}
+		for _, m := range snapshot {
 			if m.Model != "" {
 				if m.Provider != "" {
 					add(config.ModelPricingKey(m.Provider, m.Model))
@@ -414,11 +425,12 @@ func handleModelPriceCommand(
 	}
 
 	if len(args) == 0 {
-		input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
-		defer cleanup()
-		ui.ShutdownStatusBar(os.Stderr)
-		updatedCfg, menuErr := interactive.RunInteractiveModelPricing(next, collectPricingCandidateModels(a, next, messages), activeTheme, input, output)
-		ui.InitStatusBar(os.Stderr)
+		var updatedCfg *config.Config
+		menuErr := runCommandModal(kiReader, func(input io.Reader, output io.Writer) error {
+			var runErr error
+			updatedCfg, runErr = interactive.RunInteractiveModelPricing(next, PricingCandidateModels(a, next, messages), activeTheme, input, output)
+			return runErr
+		})
 		if errors.Is(menuErr, interactive.ErrSelectionCancelled) {
 			ui.ShowTransientHint(w, a, kiReader, activeTheme, "Pricing changes discarded (Esc saves)")
 			ui.RestoreAfterModal(w, a, kiReader)
@@ -471,11 +483,12 @@ func handleModelPriceCommand(
 			for i, id := range ids {
 				labels[i] = fmt.Sprintf("%-28s %s", id, config.FormatPricingSummaryIn(next.Currency, next.ModelPricing[id]))
 			}
-			input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
-			defer cleanup()
-			ui.ShutdownStatusBar(os.Stderr)
-			chosen, selErr := interactive.RunInteractiveSelectOption("Remove model price", labels, 0, activeTheme, input, output)
-			ui.InitStatusBar(os.Stderr)
+			var chosen int
+			selErr := runCommandModal(kiReader, func(input io.Reader, output io.Writer) error {
+				var err error
+				chosen, err = interactive.RunInteractiveSelectOption("Remove model price", labels, 0, activeTheme, input, output)
+				return err
+			})
 			ui.RestoreAfterModal(w, a, kiReader)
 			if selErr != nil {
 				if !errors.Is(selErr, interactive.ErrSelectionCancelled) {

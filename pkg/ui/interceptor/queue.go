@@ -3,6 +3,7 @@ package interceptor
 import (
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 )
 
@@ -16,7 +17,7 @@ type PromptInput struct {
 func clonePromptInput(in PromptInput) PromptInput {
 	out := PromptInput{ID: in.ID, Text: in.Text}
 	if len(in.Pastes) > 0 {
-		out.Pastes = append([]string(nil), in.Pastes...)
+		out.Pastes = slices.Clone(in.Pastes)
 	}
 	if len(in.CodeBlocks) > 0 {
 		out.CodeBlocks = make(map[string]string, len(in.CodeBlocks))

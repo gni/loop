@@ -353,13 +353,7 @@ func summarizeDiffParts(parts []diffPart) evidence.LineChanges {
 	var stats evidence.LineChanges
 	var delCount, insCount int
 	flush := func() {
-		if delCount == 0 && insCount == 0 {
-			return
-		}
-		modified := min(delCount, insCount)
-		stats.Modified += modified
-		stats.Added += insCount - modified
-		stats.Deleted += delCount - modified
+		stats.AddHunk(delCount, insCount)
 		delCount, insCount = 0, 0
 	}
 	for _, part := range parts {
@@ -427,14 +421,9 @@ func summarizeLargeDiffLines(oldContent, newContent string) evidence.LineChanges
 		newRem = newRem[:newLineStart]
 	}
 
-	delCount := countTextLines(oldRem)
-	insCount := countTextLines(newRem)
-	modified := min(delCount, insCount)
-	return evidence.LineChanges{
-		Modified: modified,
-		Added:    insCount - modified,
-		Deleted:  delCount - modified,
-	}
+	var stats evidence.LineChanges
+	stats.AddHunk(countTextLines(oldRem), countTextLines(newRem))
+	return stats
 }
 
 func lastLineStart(s string) int {

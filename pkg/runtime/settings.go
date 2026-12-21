@@ -6,26 +6,26 @@ import (
 	"fmt"
 	"slices"
 
-	"loop/pkg/agent/tool"
 	"loop/pkg/config"
 	"loop/pkg/domain/session"
+	domaintool "loop/pkg/domain/tool"
 )
 
 type savedSettings struct {
-	Provider      *string         `json:"provider"`
-	Model         string          `json:"model"`
-	Reasoning     string          `json:"reasoning"`
-	DisabledTools []string        `json:"disabled_tools"`
-	Tools         []string        `json:"tools"`
-	Todos         []tool.TodoItem `json:"todos"`
+	Provider      *string               `json:"provider"`
+	Model         string                `json:"model"`
+	Reasoning     string                `json:"reasoning"`
+	DisabledTools []string              `json:"disabled_tools"`
+	Tools         []string              `json:"tools"`
+	Todos         []domaintool.TodoItem `json:"todos"`
 }
 
-func restoreSettingsFromEntries(entries []session.Record, cfg *config.Config, tools *[]string, keepSelection, keepDisabledTools bool) ([]tool.TodoItem, error) {
+func restoreSettingsFromEntries(entries []session.Record, cfg *config.Config, tools *[]string, keepSelection, keepDisabledTools bool) ([]domaintool.TodoItem, error) {
 	todos, _, err := restoreSettingsFromPath(session.LeafPath(entries, ""), cfg, tools, keepSelection, keepDisabledTools)
 	return todos, err
 }
 
-func restoreSettingsFromPath(path []session.Record, cfg *config.Config, tools *[]string, keepSelection, keepDisabledTools bool) ([]tool.TodoItem, bool, error) {
+func restoreSettingsFromPath(path []session.Record, cfg *config.Config, tools *[]string, keepSelection, keepDisabledTools bool) ([]domaintool.TodoItem, bool, error) {
 	todos, err := restorePlan(path)
 	if err != nil {
 		return nil, false, err

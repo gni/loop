@@ -6,8 +6,8 @@ import (
 	"unicode/utf16"
 	"unicode/utf8"
 
-	"loop/pkg/agent/tool"
 	filetool "loop/pkg/agent/tool/file"
+	domaintool "loop/pkg/domain/tool"
 )
 
 const (
@@ -115,7 +115,7 @@ func (d *streamedDraft) appendPlain(r rune) {
 }
 
 func (d *streamedDraft) appendJSON(fragment string) {
-	normTool := tool.NormalizeName(d.toolName)
+	normTool := domaintool.NormalizeName(d.toolName)
 	for _, r := range fragment {
 		if d.inString {
 			if d.unicodeRemaining > 0 {
@@ -258,6 +258,11 @@ func (d *streamedDraft) appendJSON(fragment string) {
 						d.bodyNeedsNewline = true
 					}
 				}
+			} else if normTool == "subagent" {
+				d.readingBody = d.valueNext && (key == "task" || key == "prompt" || key == "system_prompt" || key == "instructions")
+				if d.readingBody {
+					d.bodyNeedsNewline = true
+				}
 			} else if d.edit && d.valueNext {
 				switch key {
 				case "oldtext", "old_text", "old_string", "oldstring", "old", "old_str", "oldstr", "search", "targetcontent", "target_content":
@@ -289,7 +294,9 @@ func (d *streamedDraft) appendJSON(fragment string) {
 				}
 			}
 			d.readingPath = d.valueNext && allowPathUpdate && normTool != "todo" && (key == "path" || key == "file_path" || key == "filename" || key == "pattern" || key == "query" || key == "url" || key == "name" || key == "task_id")
-			if normTool == "write" || normTool == "edit" {
+			if normTool == "subagent" {
+				d.readingPath = d.valueNext && allowPathUpdate && (key == "name" || key == "profile")
+			} else if normTool == "write" || normTool == "edit" {
 				d.readingPath = d.valueNext && allowPathUpdate && filetool.IsFilePathKey(key)
 			}
 			// Never treat the top-level path key as both path and body simultaneously.

@@ -2,13 +2,13 @@ package interactive
 
 import (
 	"fmt"
-	"image/color"
 	"io"
 	"os"
 	"os/signal"
 	"strings"
 
 	"loop/pkg/terminal"
+	"loop/pkg/ui/render/chrome"
 	"loop/pkg/ui/screen"
 	"loop/pkg/ui/style"
 )
@@ -25,37 +25,6 @@ type queueRowHit struct {
 	index       int
 	delStartCol int
 	delEndCol   int
-}
-
-type queueButtonHit struct {
-	termRow  int
-	startCol int
-	endCol   int
-}
-
-type queueHoverKind uint8
-
-const (
-	queueHoverNone queueHoverKind = iota
-	queueHoverClose
-	queueHoverClear
-	queueHoverRow
-	queueHoverDelete
-)
-
-type queueHoverState struct {
-	kind  queueHoverKind
-	index int
-}
-
-func queueHoverButtonStyle(theme style.UITheme, accent color.Color) style.Style {
-	if accent == nil {
-		accent = theme.Primary
-	}
-	if theme.Background != nil {
-		return style.NewStyle().Foreground(theme.Background).Background(accent).Bold(true)
-	}
-	return style.NewStyle().Foreground(accent).Bold(true).Underline(true)
 }
 
 // RunQueueManager opens an interactive alt-screen modal showing all currently
@@ -106,36 +75,36 @@ func RunQueueManager(
 		comp := screen.NewCompositor(0, 0)
 		selected := 0
 		scrollTop := 0
-		hover := queueHoverState{}
+		hover := chrome.QueueMenuHover{}
 		dirty := true
 
 		var (
 			items    []QueueItem
-			clearHit queueButtonHit
-			closeHit queueButtonHit
+			clearHit hitRect
+			closeHit hitRect
 			rowHits  []queueRowHit
 		)
 
-		hitTestHover := func(x, y int) queueHoverState {
-			if closeHit.termRow > 0 && y == closeHit.termRow && x >= closeHit.startCol && x <= closeHit.endCol {
-				return queueHoverState{kind: queueHoverClose}
+		hitTestHover := func(x, y int) chrome.QueueMenuHover {
+			if closeHit.contains(x, y) {
+				return chrome.QueueMenuHover{Kind: chrome.QueueMenuHoverClose}
 			}
-			if clearHit.termRow > 0 && y == clearHit.termRow && x >= clearHit.startCol && x <= clearHit.endCol {
-				return queueHoverState{kind: queueHoverClear}
+			if clearHit.contains(x, y) {
+				return chrome.QueueMenuHover{Kind: chrome.QueueMenuHoverClear}
 			}
 			for _, hit := range rowHits {
 				if y != hit.termRow {
 					continue
 				}
 				if x >= hit.delStartCol-1 && x <= hit.delEndCol+1 {
-					return queueHoverState{kind: queueHoverDelete, index: hit.index}
+					return chrome.QueueMenuHover{Kind: chrome.QueueMenuHoverDelete, Index: hit.index}
 				}
 				if x >= 1 && x < hit.delStartCol-1 {
-					return queueHoverState{kind: queueHoverRow, index: hit.index}
+					return chrome.QueueMenuHover{Kind: chrome.QueueMenuHoverRow, Index: hit.index}
 				}
 				break
 			}
-			return queueHoverState{kind: queueHoverNone}
+			return chrome.QueueMenuHover{Kind: chrome.QueueMenuHoverNone}
 		}
 
 		for {
@@ -144,8 +113,8 @@ func RunQueueManager(
 				if len(items) == 0 {
 					selected = 0
 					scrollTop = 0
-					if hover.kind == queueHoverClear || hover.kind == queueHoverRow || hover.kind == queueHoverDelete {
-						hover = queueHoverState{}
+					if hover.Kind != chrome.QueueMenuHoverNone && hover.Kind != chrome.QueueMenuHoverClose {
+						hover = chrome.QueueMenuHover{}
 						setPointer(false)
 					}
 				} else if selected >= len(items) {
@@ -170,8 +139,8 @@ func RunQueueManager(
 				textStyle := style.NewStyle().Foreground(theme.Text)
 				delStyle := style.NewStyle().Foreground(theme.Error)
 				delSelectedStyle := style.NewStyle().Foreground(theme.Error).Bold(true)
-				delHoverStyle := queueHoverButtonStyle(theme, theme.Error)
-				closeHoverStyle := queueHoverButtonStyle(theme, theme.Primary)
+				delHoverStyle := style.HoverButtonStyle(theme, theme.Error)
+				closeHoverStyle := style.HoverButtonStyle(theme, theme.Primary)
 
 				rows := make([]string, 0, height)
 				rows = append(rows, "")
@@ -181,15 +150,15 @@ func RunQueueManager(
 				headerLeft := titleStyle.Render(headerLeftPlain)
 				clearBtnPlain := "[clear all]"
 				closeBtnPlain := "[close]"
-				clearHit = queueButtonHit{}
-				closeHit = queueButtonHit{}
+				clearHit = hitRect{}
+				closeHit = hitRect{}
 
 				closeRendered := mutedStyle.Render(closeBtnPlain)
-				if hover.kind == queueHoverClose {
+				if hover.Kind == chrome.QueueMenuHoverClose {
 					closeRendered = closeHoverStyle.Render(closeBtnPlain)
 				}
 				clearRendered := delStyle.Render(clearBtnPlain)
-				if hover.kind == queueHoverClear {
+				if hover.Kind == chrome.QueueMenuHoverClear {
 					clearRendered = delHoverStyle.Render(clearBtnPlain)
 				}
 
@@ -209,19 +178,19 @@ func RunQueueManager(
 					headerRow = headerLeft + strings.Repeat(" ", gap) + rightStyled
 					rightStart := leftW + gap + 1
 					if showClearBtn {
-						clearHit = queueButtonHit{
+						clearHit = hitRect{
 							termRow:  2,
 							startCol: rightStart,
 							endCol:   rightStart + style.CellWidth(clearBtnPlain) - 1,
 						}
 						closeStart := rightStart + style.CellWidth(clearBtnPlain) + 2
-						closeHit = queueButtonHit{
+						closeHit = hitRect{
 							termRow:  2,
 							startCol: closeStart,
 							endCol:   closeStart + style.CellWidth(closeBtnPlain) - 1,
 						}
 					} else {
-						closeHit = queueButtonHit{
+						closeHit = hitRect{
 							termRow:  2,
 							startCol: rightStart,
 							endCol:   rightStart + style.CellWidth(closeBtnPlain) - 1,
@@ -265,8 +234,8 @@ func RunQueueManager(
 						item := items[i]
 						termRow := len(rows) + 1
 						isSel := i == selected
-						isRowHover := hover.kind == queueHoverRow && hover.index == i
-						isDelHover := hover.kind == queueHoverDelete && hover.index == i
+						isRowHover := hover.Kind == chrome.QueueMenuHoverRow && hover.Index == i
+						isDelHover := hover.Kind == chrome.QueueMenuHoverDelete && hover.Index == i
 
 						prefixPlain := "    "
 						prefixStyled := "    "
@@ -290,14 +259,7 @@ func RunQueueManager(
 
 						leadW := style.CellWidth(prefixPlain) + style.CellWidth(numPlain)
 						textBudget := max(6, rightEdge-leadW-delBtnW-2)
-						displayText := singleLine
-						if style.CellWidth(displayText) > textBudget {
-							if textBudget > 1 {
-								displayText = style.TruncateCells(displayText, textBudget-1) + "…"
-							} else {
-								displayText = style.TruncateCells(displayText, textBudget)
-							}
-						}
+						displayText := style.TruncateEllipsis(singleLine, textBudget)
 						textW := style.CellWidth(displayText)
 						gap := max(2, rightEdge-leadW-textW-delBtnW)
 
@@ -367,7 +329,7 @@ func RunQueueManager(
 
 			if mx, my, ok := MouseMotion(key); ok {
 				nextHover := hitTestHover(mx, my)
-				setPointer(nextHover.kind != queueHoverNone)
+				setPointer(nextHover.Kind != chrome.QueueMenuHoverNone)
 				if nextHover != hover {
 					hover = nextHover
 					dirty = true
@@ -387,10 +349,10 @@ func RunQueueManager(
 			}
 
 			if clickX, clickY, ok := MouseLeftClick(key); ok {
-				if closeHit.termRow > 0 && clickY == closeHit.termRow && clickX >= closeHit.startCol && clickX <= closeHit.endCol {
+				if closeHit.contains(clickX, clickY) {
 					return nil
 				}
-				if clearHit.termRow > 0 && clickY == clearHit.termRow && clickX >= clearHit.startCol && clickX <= clearHit.endCol {
+				if clearHit.contains(clickX, clickY) {
 					if onClear != nil {
 						deletedTotal += onClear()
 					}
@@ -467,12 +429,7 @@ func formatQueuePreviewLines(text string, maxWidth, maxLines int) []string {
 		if len(out) >= maxLines {
 			break
 		}
-		trimmed := line
-		if style.CellWidth(trimmed) > maxWidth && maxWidth > 1 {
-			trimmed = style.TruncateCells(trimmed, maxWidth-1) + "…"
-		} else {
-			trimmed = style.TruncateCells(trimmed, maxWidth)
-		}
+		trimmed := style.TruncateEllipsis(line, maxWidth)
 		if len(out) == maxLines-1 && idx < len(rawLines)-1 {
 			if maxWidth > 1 {
 				trimmed = style.TruncateCells(trimmed, maxWidth-1) + "…"

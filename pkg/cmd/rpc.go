@@ -14,6 +14,7 @@ import (
 
 	"loop/pkg/config"
 	"loop/pkg/runtime"
+	"loop/pkg/storage"
 )
 
 type rpcCommand struct {
@@ -244,31 +245,9 @@ var errRPCLineTooLong = errors.New("RPC command exceeds 16 MiB limit")
 // bufio.Scanner's fixed token limit, draining any oversized frame so the
 // connection can report an error and stay alive.
 func readBoundedRPCLine(r *bufio.Reader, maxBytes int) ([]byte, error) {
-	var buf []byte
-	tooLong := false
-	for {
-		chunk, err := r.ReadSlice('\n')
-		if !tooLong {
-			if len(buf)+len(chunk) > maxBytes {
-				tooLong = true
-				buf = nil
-			} else if len(chunk) > 0 {
-				buf = append(buf, chunk...)
-			}
-		}
-		if err == bufio.ErrBufferFull {
-			continue
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) && (len(buf) > 0 || tooLong) {
-				break
-			}
-			return nil, err
-		}
-		break
-	}
-	if tooLong {
+	line, err := storage.ReadBoundedLine(r, maxBytes)
+	if errors.Is(err, storage.ErrLineTooLong) {
 		return nil, errRPCLineTooLong
 	}
-	return bytes.TrimRight(buf, "\r\n"), nil
+	return bytes.TrimRight(line, "\r\n"), err
 }

@@ -42,20 +42,83 @@ type geminiEvent struct {
 	} `json:"error"`
 }
 
-func (geminiProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequestInput) (string, map[string]any, error) {
-	var turns []map[string]any
-	var pendingToolImages []map[string]any
+type geminiFileData struct {
+	MimeType string `json:"mimeType"`
+	FileURI  string `json:"fileUri"`
+}
+
+type geminiInlineData struct {
+	MimeType string `json:"mimeType"`
+	Data     string `json:"data"`
+}
+
+type geminiFunctionCall struct {
+	ID   string         `json:"id"`
+	Name string         `json:"name"`
+	Args map[string]any `json:"args"`
+}
+
+type geminiFunctionResponse struct {
+	Name     string            `json:"name"`
+	ID       string            `json:"id"`
+	Response map[string]string `json:"response"`
+}
+
+type geminiPartPayload struct {
+	Text             string                  `json:"text,omitempty"`
+	FileData         *geminiFileData         `json:"fileData,omitempty"`
+	InlineData       *geminiInlineData       `json:"inlineData,omitempty"`
+	FunctionCall     *geminiFunctionCall     `json:"functionCall,omitempty"`
+	FunctionResponse *geminiFunctionResponse `json:"functionResponse,omitempty"`
+	ThoughtSignature string                  `json:"thoughtSignature,omitempty"`
+}
+
+type geminiContent struct {
+	Role  string              `json:"role,omitempty"`
+	Parts []geminiPartPayload `json:"parts"`
+}
+
+type geminiFunctionDecl struct {
+	Name                 string `json:"name"`
+	Description          string `json:"description"`
+	ParametersJsonSchema any    `json:"parametersJsonSchema"`
+}
+
+type geminiTools struct {
+	FunctionDeclarations []geminiFunctionDecl `json:"functionDeclarations"`
+}
+
+type geminiThinkingConfig struct {
+	ThinkingBudget  int  `json:"thinkingBudget"`
+	IncludeThoughts bool `json:"includeThoughts"`
+}
+
+type geminiGenerationConfig struct {
+	MaxOutputTokens int                   `json:"maxOutputTokens"`
+	ThinkingConfig  *geminiThinkingConfig `json:"thinkingConfig,omitempty"`
+}
+
+type geminiRequest struct {
+	Contents          []geminiContent        `json:"contents"`
+	SystemInstruction geminiContent          `json:"systemInstruction"`
+	GenerationConfig  geminiGenerationConfig `json:"generationConfig"`
+	Tools             []geminiTools          `json:"tools,omitempty"`
+}
+
+func (geminiProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequestInput) (string, any, error) {
+	var turns []geminiContent
+	var pendingToolImages []geminiPartPayload
 	flushToolImages := func() {
 		if len(pendingToolImages) == 0 {
 			return
 		}
 		// Keep the complete function-response batch ahead of image input.
 		// Ordinary user image parts also work with pre-Gemini-3 models.
-		parts := append([]map[string]any{{"text": "Attached image(s) from tool result:"}}, pendingToolImages...)
-		if len(turns) > 0 && turns[len(turns)-1]["role"] == "user" {
-			turns[len(turns)-1]["parts"] = append(turns[len(turns)-1]["parts"].([]map[string]any), parts...)
+		parts := append([]geminiPartPayload{{Text: "Attached image(s) from tool result:"}}, pendingToolImages...)
+		if len(turns) > 0 && turns[len(turns)-1].Role == "user" {
+			turns[len(turns)-1].Parts = append(turns[len(turns)-1].Parts, parts...)
 		} else {
-			turns = append(turns, map[string]any{"role": "user", "parts": parts})
+			turns = append(turns, geminiContent{Role: "user", Parts: parts})
 		}
 		pendingToolImages = nil
 	}
@@ -68,13 +131,13 @@ func (geminiProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequest
 		if msg.Role == "assistant" {
 			role = "model"
 		}
-		var parts []map[string]any
+		var parts []geminiPartPayload
 		if msg.Role == "tool" {
-			parts = append(parts, map[string]any{"functionResponse": map[string]any{"name": msg.Name, "id": msg.ToolCallID, "response": map[string]any{"result": msg.Content}}})
+			parts = append(parts, geminiPartPayload{FunctionResponse: &geminiFunctionResponse{Name: msg.Name, ID: msg.ToolCallID, Response: map[string]string{"result": msg.Content}}})
 			pendingToolImages = append(pendingToolImages, generateContentBlockParts(msg.ContentBlocks)...)
 		} else {
 			if msg.Content != "" {
-				parts = append(parts, map[string]any{"text": msg.Content})
+				parts = append(parts, geminiPartPayload{Text: msg.Content})
 			}
 			parts = append(parts, generateContentBlockParts(msg.ContentBlocks)...)
 			for callIdx, call := range msg.ToolCalls {
@@ -82,7 +145,7 @@ func (geminiProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequest
 				if err := json.Unmarshal([]byte(call.Function.Arguments), &arguments); err != nil || arguments == nil {
 					arguments = map[string]any{"_raw_arguments": call.Function.Arguments}
 				}
-				part := map[string]any{"functionCall": map[string]any{"id": call.ID, "name": call.Function.Name, "args": arguments}}
+				part := geminiPartPayload{FunctionCall: &geminiFunctionCall{ID: call.ID, Name: call.Function.Name, Args: arguments}}
 				if msg.Provider == p.Config.ActiveProvider && msg.Model == p.Config.Model {
 					exactSig := ""
 					fallbackSig := ""
@@ -97,64 +160,60 @@ func (geminiProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequest
 						}
 					}
 					if exactSig != "" {
-						part["thoughtSignature"] = exactSig
+						part.ThoughtSignature = exactSig
 					} else if callIdx == 0 && fallbackSig != "" {
-						part["thoughtSignature"] = fallbackSig
+						part.ThoughtSignature = fallbackSig
 					}
 				}
 				parts = append(parts, part)
 			}
 		}
 		if len(parts) > 0 {
-			if len(turns) > 0 && turns[len(turns)-1]["role"] == role {
-				turns[len(turns)-1]["parts"] = append(turns[len(turns)-1]["parts"].([]map[string]any), parts...)
+			if len(turns) > 0 && turns[len(turns)-1].Role == role {
+				turns[len(turns)-1].Parts = append(turns[len(turns)-1].Parts, parts...)
 			} else {
-				turns = append(turns, map[string]any{"role": role, "parts": parts})
+				turns = append(turns, geminiContent{Role: role, Parts: parts})
 			}
 		}
 	}
 	flushToolImages()
-	if len(turns) > 0 && turns[0]["role"] != "user" {
-		turns = append([]map[string]any{{
-			"role":  "user",
-			"parts": []map[string]any{{"text": "[earlier conversation context omitted]"}},
+	if len(turns) > 0 && turns[0].Role != "user" {
+		turns = append([]geminiContent{{
+			Role:  "user",
+			Parts: []geminiPartPayload{{Text: message.OmittedContextPlaceholder}},
 		}}, turns...)
 	}
 
-	definitions := make([]map[string]any, 0, len(in.tools))
+	definitions := make([]geminiFunctionDecl, 0, len(in.tools))
 	for _, definition := range in.tools {
 		fn := definition.Function
-		definitions = append(definitions, map[string]any{
-			"name":                 fn.Name,
-			"description":          fn.Description,
-			"parametersJsonSchema": fn.Parameters,
+		definitions = append(definitions, geminiFunctionDecl{
+			Name:                 fn.Name,
+			Description:          fn.Description,
+			ParametersJsonSchema: fn.Parameters,
 		})
 	}
 
-	generation := map[string]any{"maxOutputTokens": in.maxTokens}
+	generation := geminiGenerationConfig{MaxOutputTokens: in.maxTokens}
 	if effort := normalizedReasoningEffort(p.Config); effort == "" || effort == "off" || effort == "none" {
-		modelID := strings.ToLower(strings.TrimPrefix(in.modelName, "models/"))
-		switch {
-		case strings.HasPrefix(modelID, "gemini-2.5-flash"):
-			generation["thinkingConfig"] = map[string]any{"thinkingBudget": 0, "includeThoughts": false}
-		case strings.HasPrefix(modelID, "gemini-2.5-"), strings.HasPrefix(modelID, "gemini-3"), strings.HasPrefix(modelID, "gemini-4"):
-			return "", nil, fmt.Errorf("reasoning:off is not supported by Gemini model %q; select a model that supports disabling thinking", in.modelName)
-		default:
-			if in.hasReasoningCap {
-				generation["thinkingConfig"] = map[string]any{"thinkingBudget": 0, "includeThoughts": false}
+		if in.hasReasoningCap {
+			if in.canDisableReasoning {
+				generation.ThinkingConfig = &geminiThinkingConfig{ThinkingBudget: 0, IncludeThoughts: false}
+			} else {
+				return "", nil, fmt.Errorf("reasoning:off is not supported by Gemini model %q; select a model that supports disabling thinking", in.modelName)
 			}
 		}
 	} else {
-		generation["thinkingConfig"] = map[string]any{"thinkingBudget": p.GetLimits().ReasoningTokenBudgets[effort], "includeThoughts": true}
+		generation.ThinkingConfig = &geminiThinkingConfig{ThinkingBudget: p.GetLimits().ReasoningTokenBudgets[effort], IncludeThoughts: true}
 	}
 
-	payload := map[string]any{
-		"contents":          turns,
-		"systemInstruction": map[string]any{"parts": []map[string]string{{"text": strings.Join(in.system, "\n\n")}}},
-		"generationConfig":  generation,
+	payload := geminiRequest{
+		Contents:          turns,
+		SystemInstruction: geminiContent{Parts: []geminiPartPayload{{Text: strings.Join(in.system, "\n\n")}}},
+		GenerationConfig:  generation,
 	}
 	if len(definitions) > 0 {
-		payload["tools"] = []map[string]any{{"functionDeclarations": definitions}}
+		payload.Tools = []geminiTools{{FunctionDeclarations: definitions}}
 	}
 
 	base := in.base

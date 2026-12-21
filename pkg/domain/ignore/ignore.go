@@ -8,7 +8,7 @@ package ignore
 
 import (
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 )
 
@@ -18,7 +18,7 @@ func DirectoryNames() []string {
 	for name := range dirNames {
 		names = append(names, name)
 	}
-	sort.Strings(names)
+	slices.Sort(names)
 	return names
 }
 

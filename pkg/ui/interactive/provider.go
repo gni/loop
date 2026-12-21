@@ -6,12 +6,13 @@ import (
 	"maps"
 	"os"
 	"os/signal"
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
 	"loop/pkg/config"
 	"loop/pkg/terminal"
+	transporthttp "loop/pkg/transport/http"
 	"loop/pkg/ui/style"
 )
 
@@ -21,11 +22,7 @@ func CloneProviderConfig(cfg *config.Config) *config.Config {
 	}
 	cloned, err := config.Clone(cfg)
 	if err != nil || cloned == nil {
-		fallback := *cfg
-		fallback.Providers = make(map[string]config.ProviderConfig, len(cfg.Providers))
-		maps.Copy(fallback.Providers, cfg.Providers)
-		fallback.ModelPricing = config.CopyModelPricing(cfg.ModelPricing)
-		return &fallback
+		return nil
 	}
 	if cloned.Providers == nil {
 		cloned.Providers = make(map[string]config.ProviderConfig)
@@ -45,9 +42,6 @@ func RunInteractiveProviderConfig(
 		return nil, fmt.Errorf("provider configuration is unavailable")
 	}
 	cloned := *clonedConfig
-	if cloned.Providers == nil {
-		cloned.Providers = make(map[string]config.ProviderConfig)
-	}
 	before, err := ConfigSnapshot(&cloned)
 	if err != nil {
 		return nil, err
@@ -59,11 +53,7 @@ func RunInteractiveProviderConfig(
 
 		itemsProvider := func() []*SettingItem {
 			var items []*SettingItem
-			var pNames []string
-			for p := range cloned.Providers {
-				pNames = append(pNames, p)
-			}
-			sort.Strings(pNames)
+			pNames := slices.Sorted(maps.Keys(cloned.Providers))
 
 			for _, pn := range pNames {
 				pName := pn
@@ -289,7 +279,7 @@ func RunInteractiveProviderConfig(
 			for k := range cloned.Providers {
 				keys = append(keys, k)
 			}
-			sort.Strings(keys)
+			slices.Sort(keys)
 
 			for _, name := range keys {
 				p := cloned.Providers[name]
@@ -299,22 +289,20 @@ func RunInteractiveProviderConfig(
 					marker = " ➔ "
 					nameColor = theme.Success
 				}
-				nameStyled := style.NewStyle().Foreground(nameColor).Bold(true).Render(fmt.Sprintf("%-12s", name))
+				nameStyled := style.NewStyle().Foreground(nameColor).Bold(true).Render(fmt.Sprintf("%-12s", MenuDisplayText(name)))
 
-				modelStr := p.Model
+				modelStr := MenuDisplayText(p.Model)
 				if modelStr == "" {
 					modelStr = "default"
 				}
-				if len(modelStr) > 20 {
-					modelStr = modelStr[:17] + "..."
-				}
+				modelStr = style.TruncateRunes(modelStr, 20)
 
 				timeoutStr := ""
 				if p.Timeout > 0 {
 					timeoutStr = fmt.Sprintf(" (%ds)", p.Timeout)
 				}
 
-				buf.WriteString(fmt.Sprintf("  %s%s model: %-20s  url: %s%s\n", marker, nameStyled, modelStr, p.Endpoint, timeoutStr))
+				buf.WriteString(fmt.Sprintf("  %s%s model: %-20s  url: %s%s\n", marker, nameStyled, modelStr, MenuDisplayText(transporthttp.RedactURL(p.Endpoint)), timeoutStr))
 			}
 		}
 

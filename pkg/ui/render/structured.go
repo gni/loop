@@ -3,7 +3,8 @@ package render
 import (
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 
 	"loop/pkg/ui/render/markdown"
@@ -15,7 +16,7 @@ func renderStructuredSummary(w io.Writer, value any, theme style.UITheme) {
 	describe := func(value any) string {
 		switch v := value.(type) {
 		case string:
-			return strings.Join(strings.Fields(SanitizeTerminalText(v)), " ")
+			return singleLineSanitized(v)
 		case []any:
 			return fmt.Sprintf("%d items", len(v))
 		case map[string]any:
@@ -37,11 +38,7 @@ func renderStructuredSummary(w io.Writer, value any, theme style.UITheme) {
 	}
 	switch v := value.(type) {
 	case map[string]any:
-		keys := make([]string, 0, len(v))
-		for key := range v {
-			keys = append(keys, key)
-		}
-		sort.Strings(keys)
+		keys := slices.Sorted(maps.Keys(v))
 		if len(keys) == 0 {
 			line("", "Done")
 			return

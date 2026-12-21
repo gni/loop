@@ -266,9 +266,8 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 				ui.InitStatusBar(os.Stderr)
 			}
 
-			if kiReader.CtrlCInterrupted {
+			if kiReader.ConsumeCtrlCInterrupted() {
 				ui.GetUI().ClearPromptHint()
-				kiReader.CtrlCInterrupted = false
 				kiReader.SetPromptDraft("", 0)
 				kiReader.SetPastedText("")
 				_ = kiReader.TakePastedCodeBlocks()

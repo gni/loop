@@ -9,7 +9,8 @@ import (
 	"loop/pkg/agent"
 	"loop/pkg/config"
 	"loop/pkg/terminal"
-	"loop/pkg/ui/render"
+	"loop/pkg/ui/interceptor"
+	"loop/pkg/ui/render/chrome"
 	"loop/pkg/ui/style"
 )
 
@@ -17,7 +18,7 @@ func GetPromptSymbol(_ *config.Config) string {
 	return "▹ "
 }
 
-func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader, drawPrompt bool) {
+func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *interceptor.KeyInterceptorReader, drawPrompt bool) {
 	state := getUI()
 	inAlt := terminal.Default().InAltScreen()
 	state.StateMu.Lock()
@@ -98,7 +99,7 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 
 	state.StateMu.Lock()
 	oldOffset := state.PasteLinesOffset
-	queueHovered := state.HoverTarget == render.HoverQueueBadge && !live.NativeScroll
+	queueHovered := state.HoverTarget == chrome.HoverQueueBadge && !live.NativeScroll
 	hint := state.PromptHint
 	state.StateMu.Unlock()
 
@@ -113,7 +114,7 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 		}
 	}
 
-	render.DrawConsoleControls(w, render.ConsoleControls{
+	chrome.DrawConsoleControls(w, chrome.ConsoleControls{
 		Width: termW, Height: height, Theme: activeTheme,
 		PromptPrefix: promptPrefix, QueueLength: qLen, QueueHovered: queueHovered,
 		InputLine: inputLine, InputPosition: posOffset, MaxInputRows: maxInputRows,
@@ -122,7 +123,7 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 				impl.PPWriter.SetPromptPositionLocked(row, col)
 			}
 		},
-		SetQueueHitbox: func(hb *render.Hitbox) {
+		SetQueueHitbox: func(hb *chrome.Hitbox) {
 			state.StateMu.Lock()
 			if live.NativeScroll {
 				state.QueueHitbox = nil
@@ -131,7 +132,7 @@ func DrawConsoleStaticControlsLocked(w io.Writer, a *agent.Agent, kiReader *keyI
 			}
 			state.StateMu.Unlock()
 		},
-		SetPromptMetrics: func(metrics render.PromptLayoutMetrics) {
+		SetPromptMetrics: func(metrics chrome.PromptLayoutMetrics) {
 			state.StateMu.Lock()
 			state.PromptMetrics = metrics
 			state.StateMu.Unlock()
@@ -187,7 +188,7 @@ func ResetPromptAfterSubmit(w io.Writer, a *agent.Agent, ppWriter *PromptPreserv
 	history := state.GetChatHistory()
 	var frame bytes.Buffer
 	frame.WriteString(terminal.BeginSyncOutput)
-	wrappedFrame := render.WrapSyncFrame(&frame)
+	wrappedFrame := terminal.WrapSyncFrame(&frame)
 	if prevOffset > 0 {
 		for r := height - 4 - prevOffset; r <= height-2; r++ {
 			if r >= 1 {
@@ -221,8 +222,8 @@ func ResetPromptAfterSubmit(w io.Writer, a *agent.Agent, ppWriter *PromptPreserv
 	qLen := state.State.QueuedPromptsCount
 	if qLen > 0 && !live.NativeScroll && height >= 3 {
 		tag := fmt.Sprintf("[queue: %d]", qLen)
-		state.QueueHitbox = &render.Hitbox{
-			Target:   render.HoverQueueBadge,
+		state.QueueHitbox = &chrome.Hitbox{
+			Target:   chrome.HoverQueueBadge,
 			Row:      height - 2,
 			StartCol: 1,
 			EndCol:   min(termW, style.CellWidth(tag)),
@@ -235,7 +236,7 @@ func ResetPromptAfterSubmit(w io.Writer, a *agent.Agent, ppWriter *PromptPreserv
 	prefixCells := style.CellWidth(fullPrefix)
 	if height >= 4 {
 		state.StateMu.Lock()
-		state.PromptMetrics = render.PromptLayoutMetrics{
+		state.PromptMetrics = chrome.PromptLayoutMetrics{
 			TopRow:        height - 2,
 			BottomRow:     height - 2,
 			StartRowIndex: 0,

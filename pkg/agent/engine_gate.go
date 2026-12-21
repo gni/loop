@@ -9,6 +9,7 @@ import (
 
 	"loop/pkg/agent/tool"
 	"loop/pkg/db"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/style"
 )
 
@@ -25,7 +26,7 @@ func (e *TurnEngine) verifyGuidedGate(ctx context.Context, sr StreamRenderer, lo
 
 	execCtx := executionContext(e, e.agent)
 	getTodos := e.agent.GetTodos
-	if state, ok := execCtx.(tool.TodoState); ok {
+	if state, ok := execCtx.(domaintool.TodoState); ok {
 		getTodos = state.GetTodos
 	}
 	todos := currentTaskPlan(execCtx.Context(), getTodos)
@@ -208,7 +209,7 @@ func (e *TurnEngine) checkGuardPreExecution(ctx context.Context, tc db.ToolCall)
 	}
 	if guardErr != nil {
 		e.consecutiveGuardRejections++
-		if e.agent != nil && e.agent.DebugLogger != nil {
+		if e.agent != nil {
 			e.agent.DebugLogRepetition(e.policy.SessionKey, tc.Function.Name, tc.Function.Arguments, e.guard.ConsecutiveIdenticalCount(), guardErr.Error())
 		}
 		return guardErr

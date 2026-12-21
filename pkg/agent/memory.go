@@ -83,13 +83,19 @@ func (a *Agent) approveInstructions(files []resources.InstructionFile) bool {
 }
 
 func (a *Agent) LoadMemoryContext() string {
-	if a == nil || (a.Config != nil && !a.Config.ContextFiles) {
+	if a == nil {
+		return ""
+	}
+	a.LLMProviderMu.RLock()
+	cfg := a.Config
+	a.LLMProviderMu.RUnlock()
+	if cfg != nil && !cfg.ContextFiles {
 		return ""
 	}
 	var output strings.Builder
 	policy := "auto"
-	if a.Config != nil && a.Config.MemoryPolicy != "" {
-		policy = strings.ToLower(strings.TrimSpace(a.Config.MemoryPolicy))
+	if cfg != nil && cfg.MemoryPolicy != "" {
+		policy = strings.ToLower(strings.TrimSpace(cfg.MemoryPolicy))
 	}
 	readMemory := func(path string) bool {
 		if policy == "off" {
@@ -128,8 +134,8 @@ func (a *Agent) LoadMemoryContext() string {
 		output.WriteString(resources.FormatInstructions(files))
 	}
 
-	// Optional MEMORY.md (workspace when trusted, else user-global).
-	trusted := a.Config == nil || a.Config.ProjectResources
+	// Optional MEMORY.md (workspace when explicitly trusted, else user-global).
+	trusted := cfg != nil && cfg.ProjectResources
 	loadedMemory := false
 	if trusted {
 		for i := len(roots) - 1; i >= 0; i-- {

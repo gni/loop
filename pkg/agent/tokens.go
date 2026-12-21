@@ -268,7 +268,7 @@ func CalculateHistoryTokens(history []db.Message) (int, int) {
 	var totalPrompt, totalCompletion, chars, systemChars int
 	sawNonSlash := false
 	for _, m := range history {
-		if strings.HasPrefix(m.Content, "[user manually executed slash command:") {
+		if m.IsManualSlashCommand() {
 			continue
 		}
 		isFirstMsg := !sawNonSlash
@@ -323,6 +323,16 @@ func (a *Agent) GetGlobalTokens(messages []db.Message, allowedTools []string) (i
 	return prompt, completion
 }
 
+// advanceCompactionBoundary returns the last message index invalidated by a
+// compaction summary at idx. Legacy summaries lacking a valid tail count
+// invalidate the entire message slice.
+func advanceCompactionBoundary(current, idx, total int, msg db.Message) int {
+	if msg.CompactionTailMessages <= 0 || msg.CompactionTailMessages >= total-idx {
+		return total
+	}
+	return max(current, idx+msg.CompactionTailMessages)
+}
+
 // lastMeasuredPromptIndex keeps the display and request budget on the same
 // measurement. Compaction replaces earlier prompts, including the prompts
 // measured for any assistant messages carried over in the retained tail.
@@ -331,12 +341,11 @@ func lastMeasuredPromptIndex(messages []db.Message, activeModel string) int {
 	for i, msg := range messages {
 		if (msg.Role == "system" || msg.Role == "user") && (msg.Usage != nil || msg.IsContextSummary()) {
 			last = -1
-			tail := msg.CompactionTailMessages
-			if tail <= 0 || tail >= len(messages)-i {
+			boundary = advanceCompactionBoundary(boundary, i, len(messages), msg)
+			if boundary >= len(messages) {
 				// Legacy summaries without a reliable boundary stay estimated.
 				return -1
 			}
-			boundary = max(boundary, i+tail)
 		}
 		if i > boundary && msg.Role == "assistant" && msg.PromptTokens > 0 &&
 			(activeModel == "" || msg.Model == "" || msg.Model == activeModel) {

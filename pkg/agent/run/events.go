@@ -7,6 +7,7 @@ import (
 
 	"loop/pkg/domain/message"
 	"loop/pkg/domain/tool"
+	"slices"
 )
 
 // Event contains semantic lifecycle state, never terminal escape sequences.
@@ -30,12 +31,12 @@ type inheritedInstructionsKey struct{}
 // WithInheritedInstructions carries exact user instructions, never summaries
 // extracted from tool output. Each child receives an independent slice.
 func WithInheritedInstructions(ctx context.Context, instructions []string) context.Context {
-	return context.WithValue(ctx, inheritedInstructionsKey{}, append([]string(nil), instructions...))
+	return context.WithValue(ctx, inheritedInstructionsKey{}, slices.Clone(instructions))
 }
 
 func WithObjective(ctx context.Context, objective string) context.Context {
 	inherited, _ := ctx.Value(inheritedInstructionsKey{}).([]string)
-	return context.WithValue(ctx, objectiveKey{}, &taskInstructions{objective: strings.TrimSpace(objective), inherited: append([]string(nil), inherited...)})
+	return context.WithValue(ctx, objectiveKey{}, &taskInstructions{objective: strings.TrimSpace(objective), inherited: slices.Clone(inherited)})
 }
 
 func WithoutTaskInstructions(ctx context.Context) context.Context {
@@ -77,7 +78,7 @@ func Instructions(ctx context.Context) []string {
 	}
 	state.mu.RLock()
 	defer state.mu.RUnlock()
-	instructions := append([]string(nil), state.inherited...)
+	instructions := slices.Clone(state.inherited)
 	if state.objective != "" {
 		instructions = append(instructions, state.objective)
 	}

@@ -4,15 +4,15 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sort"
-	"strings"
 	"time"
 
 	"loop/pkg/agent"
 	"loop/pkg/config"
 	"loop/pkg/db"
+	"loop/pkg/ui/interceptor"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/style"
+	"slices"
 )
 
 func HandleMCPCommand(
@@ -21,9 +21,13 @@ func HandleMCPCommand(
 	messages *[]db.Message,
 	theme UITheme,
 	w io.Writer,
-	kiReader *keyInterceptorReader,
+	kiReader *interceptor.KeyInterceptorReader,
 ) {
-	if a == nil || a.Config == nil {
+	if a == nil {
+		fmt.Fprintln(w, "MCP configuration is unavailable")
+		return
+	}
+	if cfg, err := a.Configuration(); err != nil || cfg == nil {
 		fmt.Fprintln(w, "MCP configuration is unavailable")
 		return
 	}
@@ -32,7 +36,7 @@ func HandleMCPCommand(
 		if messages != nil {
 			msgs = *messages
 		}
-		return calculateActiveTokenUsage(a, msgs, activeToolAllowlist(kiReader))
+		return interceptor.CalculateActiveTokenUsage(a, msgs, interceptor.ActiveToolAllowlist(kiReader))
 	}
 
 	applyMCP := func(next *config.Config) bool {
@@ -105,20 +109,22 @@ func HandleMCPCommand(
 			for k := range next.MCPServers {
 				keys = append(keys, k)
 			}
-			sort.Strings(keys)
+			slices.Sort(keys)
 			for _, name := range keys {
 				status, active := mcpStatuses[name]
 				cfg := next.MCPServers[name]
+				statusStyle := style.NewStyle()
 				if !next.MCP {
 					status = "MCP disabled"
 				} else if !cfg.Enabled {
-					status = "\x1b[31mdisabled\x1b[0m"
+					status = "disabled"
+					statusStyle = statusStyle.Foreground(theme.Error)
 				} else if !active {
 					status = "not connected"
 				}
-				name = strings.Join(strings.Fields(render.SanitizeTerminalText(name)), " ")
-				status = strings.Join(strings.Fields(render.SanitizeTerminalText(status)), " ")
-				fmt.Fprintf(w, "  - %-10s : %s\n", style.NewStyle().Foreground(theme.Secondary).Bold(true).Render(name), status)
+				name = style.SanitizeSingleLine(name)
+				status = style.SanitizeSingleLine(status)
+				fmt.Fprintf(w, "  - %-10s : %s\n", style.NewStyle().Foreground(theme.Secondary).Bold(true).Render(name), statusStyle.Render(status))
 			}
 		}
 	case "add":
@@ -163,7 +169,7 @@ func HandleMCPCommand(
 			return
 		}
 		fmt.Fprintf(w, "MCP Server '%s' %sd.\n", name, sub)
-		if cfg.Enabled && !a.Config.MCP {
+		if cfg.Enabled && !next.MCP {
 			fmt.Fprintln(w, "MCP is disabled globally. Use /mcp enable to activate enabled servers.")
 		}
 	case "remove", "delete":
@@ -189,8 +195,8 @@ func HandleMCPCommand(
 		} else {
 			for _, t := range mcpTools {
 				fmt.Fprintf(w, "  - %s: %s\n",
-					style.NewStyle().Foreground(theme.Highlight).Bold(true).Render(t.Function.Name),
-					t.Function.Description,
+					style.NewStyle().Foreground(theme.Highlight).Bold(true).Render(style.SanitizeSingleLine(t.Function.Name)),
+					style.SanitizeSingleLine(t.Function.Description),
 				)
 			}
 		}

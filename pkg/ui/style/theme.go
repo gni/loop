@@ -18,9 +18,7 @@ type UITheme struct {
 	Background color.Color // Surface background (if controlling canvas)
 
 	// Borders & Dividers
-	Border         color.Color // Standard/subdued border (legacy compatibility)
-	BorderActive   color.Color // Focused pane border
-	BorderInactive color.Color // Unfocused pane borders and column rules
+	Border color.Color // Standard/subdued border
 
 	// Functional Status
 	Success color.Color // OK, clean state, added lines
@@ -34,30 +32,25 @@ type UITheme struct {
 func makeTheme(
 	primary, secondary, highlight,
 	text, textMuted, bg,
-	border, borderActive, borderInactive,
+	border,
 	success, warning, errColor, chroma string,
 ) UITheme {
-	if borderInactive == "" {
-		borderInactive = border
-	}
 	var textColor color.Color
 	if text != "" {
 		textColor = Color(text)
 	}
 	return UITheme{
-		Primary:        Color(primary),
-		Secondary:      Color(secondary),
-		Highlight:      Color(highlight),
-		Text:           textColor,
-		TextMuted:      Color(textMuted),
-		Background:     Color(bg),
-		Border:         Color(border),
-		BorderActive:   Color(borderActive),
-		BorderInactive: Color(borderInactive),
-		Success:        Color(success),
-		Warning:        Color(warning),
-		Error:          Color(errColor),
-		ChromaStyle:    chroma,
+		Primary:     Color(primary),
+		Secondary:   Color(secondary),
+		Highlight:   Color(highlight),
+		Text:        textColor,
+		TextMuted:   Color(textMuted),
+		Background:  Color(bg),
+		Border:      Color(border),
+		Success:     Color(success),
+		Warning:     Color(warning),
+		Error:       Color(errColor),
+		ChromaStyle: chroma,
 	}
 }
 
@@ -67,8 +60,8 @@ func GetTheme(themeName string) UITheme {
 
 var defaultStudioTheme = makeTheme(
 	"#8BB8D6", "#9AA8C7", "#D8C38E",
-	"#DCE2EA", "#8592A6", "#0F172A",
-	"#333C4A", "#8BB8D6", "",
+	"#DCE2EA", "#8592A6", "#111317",
+	"#333C4A",
 	"#7EB89E", "#D6A66C", "#D47A86",
 	"github-dark",
 )
@@ -79,147 +72,147 @@ var builtinThemeMap = map[string]UITheme{
 	"ashen": makeTheme(
 		"#C4846C", "#A89C94", "#D4B483",
 		"#D5D2CE", "#847F7B", "#121212",
-		"#32302F", "#C4846C", "",
+		"#32302F",
 		"#8AA382", "#C99D66", "#B85C5C",
 		"ashen",
 	),
 	"graphite": makeTheme(
 		"#B4C0D0", "#8E9AA8", "#D2C39A",
 		"#D4D7DC", "#7C838E", "#141518",
-		"#2E3138", "#B4C0D0", "",
+		"#2E3138",
 		"#7CA892", "#C7A36B", "#C7767E",
 		"ashen",
 	),
 	"kanagawa-dragon": makeTheme(
 		"#8BA4B0", "#8EA4A2", "#C4B28A",
 		"#C5C9C5", "#7A8382", "#181616",
-		"#393836", "#8BA4B0", "",
+		"#393836",
 		"#87A987", "#C49A6C", "#C4746E",
 		"kanagawa-dragon",
 	),
 	"kanagawa": makeTheme(
 		"#7E9CD8", "#7AA89F", "#D2B886",
 		"#D5D0B6", "#8A897E", "#1F1F28",
-		"#3B3B4C", "#7E9CD8", "",
+		"#3B3B4C",
 		"#93B070", "#D4986A", "#CF6F79",
 		"kanagawa-wave",
 	),
 	"everforest": makeTheme(
 		"#83B892", "#7FB0AA", "#D2B682",
 		"#D0C4A8", "#939F95", "#272E33",
-		"#474F54", "#83B892", "",
+		"#474F54",
 		"#9EB87E", "#D49573", "#CF7C7E",
 		"evergarden",
 	),
 	"rose-pine": makeTheme(
 		"#95C2CC", "#B59ED4", "#DFB780",
 		"#D8D6EC", "#8B87A4", "#232136",
-		"#423F56", "#95C2CC", "",
+		"#423F56",
 		"#84B8A0", "#DFB780", "#D4728C",
 		"rose-pine-moon",
 	),
 	"catppuccin-frappe": makeTheme(
 		"#8CAAEE", "#99B3D6", "#DEC48E",
 		"#C6D0F5", "#8C95B0", "#303446",
-		"#4C5166", "#8CAAEE", "",
+		"#4C5166",
 		"#9BC28D", "#DBA682", "#D8818D",
 		"catppuccin-frappe",
 	),
 	"catppuccin-mocha": makeTheme(
 		"#89AEEC", "#A6B1E6", "#E3CEA0",
 		"#C9D2EE", "#8D93AB", "#1E1E2E",
-		"#444658", "#89AEEC", "",
+		"#444658",
 		"#9AC996", "#DFA47E", "#DC839C",
 		"catppuccin-mocha",
 	),
 	"tokyo-night": makeTheme(
 		"#7B9CE0", "#7DB4CC", "#CEAC74",
 		"#BCC5E8", "#7681A8", "#1A1B26",
-		"#39405C", "#7B9CE0", "",
+		"#39405C",
 		"#92BA70", "#CEAC74", "#D8768B",
 		"tokyonight-moon",
 	),
 	"nord": makeTheme(
 		"#88B8C8", "#819EC0", "#D9BE8A",
 		"#DCE1E8", "#8492A8", "#2E3440",
-		"#4A5466", "#88B8C8", "",
+		"#4A5466",
 		"#9BB488", "#C88A72", "#B8666E",
 		"nordic",
 	),
 	"minimal": makeTheme(
 		"#D8DCE2", "#A4ACB8", "#E6E8EC",
 		"#CFD4DC", "#7E8590", "#111317",
-		"#343942", "#C4CCD6", "",
+		"#343942",
 		"#82AE94", "#C9AB78", "#C7787F",
 		"ashen",
 	),
 	"light": makeTheme(
 		"#357EA8", "#6B68B8", "#B87A28",
-		"", "#758294", "#FAFAFA",
-		"#8E9AAB", "#357EA8", "",
+		"#1E2430", "#596579", "#FAFAFA",
+		"#8E9AAB",
 		"#2E8A57", "#B87A28", "#C7445C",
 		"catppuccin-latte",
 	),
 	"zenburn": makeTheme(
 		"#88C2C5", "#8FAFD6", "#DFCFA4",
 		"#D4D4C6", "#96968A", "#2B2B2B",
-		"#4B4B4B", "#88C2C5", "",
+		"#4B4B4B",
 		"#7F9F7F", "#D2A78A", "#C28A8A",
 		"evergarden",
 	),
 	"gruvbox": makeTheme(
 		"#83A598", "#8CB57B", "#D7A842",
 		"#E2D3AD", "#9E907C", "#282828",
-		"#4E4743", "#83A598", "",
+		"#4E4743",
 		"#A8AE3A", "#D6803A", "#CC5B4E",
 		"gruvbox",
 	),
 	"solarized-dark": makeTheme(
 		"#5697C4", "#5FA5A0", "#B8933B",
 		"#9AA8A9", "#6C8086", "#002B36",
-		"#204B56", "#5697C4", "",
+		"#204B56",
 		"#859936", "#C46C34", "#C8504E",
 		"solarized-dark",
 	),
 	"amber-crt": makeTheme(
 		"#D89E4C", "#B88648", "#E6B86E",
 		"#D8B782", "#8C724E", "#14100A",
-		"#3E3222", "#D89E4C", "",
+		"#3E3222",
 		"#A8A458", "#D89E4C", "#C46A52",
 		"gruvbox",
 	),
 	"green-crt": makeTheme(
 		"#7EC48B", "#69A37B", "#B4CFA0",
 		"#B5CEB8", "#647D6A", "#0D140F",
-		"#283B2E", "#7EC48B", "",
+		"#283B2E",
 		"#7EC48B", "#B8AA66", "#BA736E",
 		"evergarden",
 	),
 	"darcula": makeTheme(
 		"#6E9BC8", "#9A82B0", "#C9AE6C",
 		"#C2C7CC", "#7D848B", "#2B2B2B",
-		"#46494D", "#6E9BC8", "",
+		"#46494D",
 		"#7BA46B", "#C9955A", "#C46C6A",
 		"darcula",
 	),
 	"modus": makeTheme(
 		"#7CA8D8", "#7DB8B8", "#CFC07A",
 		"#DCDCDC", "#8E9298", "#0F1012",
-		"#3A3D44", "#7CA8D8", "",
+		"#3A3D44",
 		"#76B882", "#D0A264", "#D47676",
 		"modus-vivendi",
 	),
 	"paper": makeTheme(
 		"#457EA0", "#766CA6", "#AE7A30",
-		"", "#807A6E", "#F7F4EC",
-		"#9C9588", "#457EA0", "",
+		"#23201B", "#5F5A4F", "#F7F4EC",
+		"#8C8578",
 		"#43885C", "#B57C32", "#C25259",
 		"kanagawa-lotus",
 	),
 	"solarized-light": makeTheme(
 		"#268BD2", "#2AA198", "#B58900",
-		"", "#788B91", "#FDF6E3",
-		"#93A1A1", "#268BD2", "",
+		"#3C4B52", "#586E75", "#FDF6E3",
+		"#839496",
 		"#859900", "#CB4B16", "#DC322F",
 		"solarized-light",
 	),

@@ -43,11 +43,11 @@ func mergeRequestTextBlocks(msg db.Message) db.Message {
 	return msg
 }
 
-func responsesBlockParts(blocks []message.ContentBlock, textKind string) []map[string]any {
-	var parts []map[string]any
+func responsesBlockParts(blocks []message.ContentBlock, textKind string) []responsesContentPart {
+	var parts []responsesContentPart
 	for _, block := range blocks {
 		if block.Type == "text" && block.Text != "" {
-			parts = append(parts, map[string]any{"type": textKind, "text": block.Text})
+			parts = append(parts, responsesContentPart{Type: textKind, Text: block.Text})
 			continue
 		}
 		if block.Type != "image" {
@@ -57,25 +57,25 @@ func responsesBlockParts(blocks []message.ContentBlock, textKind string) []map[s
 		if image == "" {
 			image = "data:" + block.MimeType + ";base64," + block.Data
 		}
-		parts = append(parts, map[string]any{"type": "input_image", "image_url": image})
+		parts = append(parts, responsesContentPart{Type: "input_image", ImageURL: image})
 	}
 	return parts
 }
 
-func generateContentBlockParts(blocks []message.ContentBlock) []map[string]any {
-	var parts []map[string]any
+func generateContentBlockParts(blocks []message.ContentBlock) []geminiPartPayload {
+	var parts []geminiPartPayload
 	for _, block := range blocks {
 		if block.Type == "text" && block.Text != "" {
-			parts = append(parts, map[string]any{"text": block.Text})
+			parts = append(parts, geminiPartPayload{Text: block.Text})
 			continue
 		}
 		if block.Type != "image" {
 			continue
 		}
 		if block.URL != "" {
-			parts = append(parts, map[string]any{"fileData": map[string]string{"mimeType": block.MimeType, "fileUri": block.URL}})
+			parts = append(parts, geminiPartPayload{FileData: &geminiFileData{MimeType: block.MimeType, FileURI: block.URL}})
 		} else {
-			parts = append(parts, map[string]any{"inlineData": map[string]string{"mimeType": block.MimeType, "data": block.Data}})
+			parts = append(parts, geminiPartPayload{InlineData: &geminiInlineData{MimeType: block.MimeType, Data: block.Data}})
 		}
 	}
 	return parts

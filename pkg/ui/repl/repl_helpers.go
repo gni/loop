@@ -120,6 +120,11 @@ func configureREPLCallbacks(kiReader *interceptor.KeyInterceptorReader, _ *style
 	kiReader.OnClearCancelFunc = func() {
 		ui.GetUI().SetActiveCancel(nil)
 	}
+	kiReader.OnLockTerminal = func(fn func()) {
+		ui.TerminalMu.Lock()
+		defer ui.TerminalMu.Unlock()
+		fn()
+	}
 }
 
 func startREPLInputReader(kiReader *interceptor.KeyInterceptorReader) <-chan byte {
@@ -320,6 +325,16 @@ func shouldRecordSessionHistory(line string) bool {
 	switch cmd {
 	case "/exit", "/quit", "/clear":
 		return false
+	case "/provider":
+		// Skip recording literal API keys passed positionally to /provider add.
+		if len(fields) >= 5 && strings.EqualFold(fields[1], "add") && !strings.HasPrefix(strings.ToLower(fields[4]), "env:") {
+			return false
+		}
+	case "/agent":
+		// Skip recording literal API keys passed positionally to /agent endpoint.
+		if len(fields) >= 6 && strings.EqualFold(fields[1], "endpoint") && !strings.HasPrefix(strings.ToLower(fields[5]), "env:") {
+			return false
+		}
 	}
 	return true
 }

@@ -14,6 +14,7 @@ import (
 
 	"loop/pkg/agent/tool"
 	"loop/pkg/db"
+	"loop/pkg/storage"
 	transporthttp "loop/pkg/transport/http"
 )
 
@@ -130,24 +131,12 @@ func (p *OpenAICompatibleProvider) countRequestTokens(ctx context.Context, messa
 	countCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
 
-	client := http.DefaultClient
-	if p.HTTPClient != nil {
-		client = p.HTTPClient
-	}
 	// Keep optional accounting on the same endpoint, including redirects.
-	localClient := *client
-	localClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	localClient := transporthttp.WithoutRedirects(p.HTTPClient)
 
 	recordCount := func(count int, detectedMode tokenCounterMode) (int, bool) {
 		state.mu.Lock()
-		if _, exists := state.cache[key]; !exists {
-			if len(state.order) >= 32 {
-				delete(state.cache, state.order[0])
-				state.order = state.order[1:]
-			}
-			state.order = append(state.order, key)
-		}
-		state.cache[key] = cachedTokenCount{count, time.Now().Add(time.Minute)}
+		storage.PutBounded(state.cache, &state.order, 32, key, cachedTokenCount{count, time.Now().Add(time.Minute)})
 		state.mode = detectedMode
 		state.mu.Unlock()
 		state.observe(count, requestTokensFor(reqBody.Messages, preserveReasoning)+EstimateToolSchemaTokens(tools))
@@ -156,7 +145,7 @@ func (p *OpenAICompatibleProvider) countRequestTokens(ctx context.Context, messa
 
 	retryDelay := time.Minute
 	if mode == tokenCounterAuto || mode == tokenCounterInputTokens {
-		count, status, ok := p.countViaInputTokens(countCtx, &localClient, endpoint, data)
+		count, status, ok := p.countViaInputTokens(countCtx, localClient, endpoint, data)
 		if ok {
 			return recordCount(count, tokenCounterInputTokens)
 		}
@@ -164,7 +153,7 @@ func (p *OpenAICompatibleProvider) countRequestTokens(ctx context.Context, messa
 		if notSupported {
 			retryDelay = 10 * time.Minute
 			if mode == tokenCounterAuto {
-				llamaCount, llamaStatus, llamaOK := p.countViaLlamaTokenize(countCtx, &localClient, endpoint, reqBody, preserveReasoning)
+				llamaCount, llamaStatus, llamaOK := p.countViaLlamaTokenize(countCtx, localClient, endpoint, reqBody, preserveReasoning)
 				if llamaOK {
 					return recordCount(llamaCount, tokenCounterLlamaTokenize)
 				}
@@ -174,7 +163,7 @@ func (p *OpenAICompatibleProvider) countRequestTokens(ctx context.Context, messa
 			}
 		}
 	} else if mode == tokenCounterLlamaTokenize {
-		llamaCount, llamaStatus, llamaOK := p.countViaLlamaTokenize(countCtx, &localClient, endpoint, reqBody, preserveReasoning)
+		llamaCount, llamaStatus, llamaOK := p.countViaLlamaTokenize(countCtx, localClient, endpoint, reqBody, preserveReasoning)
 		if llamaOK {
 			return recordCount(llamaCount, tokenCounterLlamaTokenize)
 		}

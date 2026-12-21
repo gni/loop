@@ -17,39 +17,14 @@ const maxAttachmentFiles = 32
 const maxAttachmentBytes = 20 << 20
 
 func isProtectedLoopPath(resolved string) bool {
-	var loopDirs []string
-	if home, err := os.UserHomeDir(); err == nil && home != "" {
-		homeResolved := home
-		if r, evalErr := filepath.EvalSymlinks(home); evalErr == nil {
-			homeResolved = r
-		}
-		loopDirs = append(loopDirs, filepath.Join(homeResolved, ".loop"))
+	if err := CheckProtectedRuntimePath(resolved, ""); err != nil {
+		return true
 	}
-	if envDir := os.Getenv("LOOP_AGENT_DIR"); envDir != "" {
-		if absEnv, err := filepath.Abs(envDir); err == nil {
-			if r, evalErr := filepath.EvalSymlinks(absEnv); evalErr == nil {
-				absEnv = r
-			}
-			loopDirs = append(loopDirs, absEnv)
-		}
-	}
-	for _, loopDir := range loopDirs {
-		if resolved == filepath.Join(loopDir, "LOOP.md") {
+	for _, loopDir := range RuntimeAgentDirs("") {
+		if SamePath(resolved, filepath.Join(loopDir, "LOOP.md")) {
 			continue
 		}
-		rel, err := filepath.Rel(loopDir, resolved)
-		if err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
-			return true
-		}
-	}
-	base := filepath.Base(resolved)
-	parent := filepath.Base(filepath.Dir(resolved))
-	if parent == ".loop" {
-		switch base {
-		case "auth.json", "config.json", "mcp.json", "providers.json", "packages.json":
-			return true
-		}
-		if strings.HasSuffix(base, ".lock") {
+		if WithinRoot(loopDir, resolved) {
 			return true
 		}
 	}

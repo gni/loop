@@ -103,7 +103,7 @@ func isSkippedSlashRecord(msg message.Message) bool {
 	if msg.Role != message.RoleUser {
 		return false
 	}
-	return (strings.TrimSpace(msg.Content) == "" && len(msg.ContentBlocks) == 0) || strings.HasPrefix(msg.Content, "[user manually executed slash command:")
+	return (strings.TrimSpace(msg.Content) == "" && len(msg.ContentBlocks) == 0) || msg.IsManualSlashCommand()
 }
 
 func (s *JSONLStore) sessionPath(sessionID string) string {
@@ -416,18 +416,6 @@ func withStoreVal[T any](fn func(*JSONLStore) (T, error)) (T, error) {
 		return zero, err
 	}
 	return fn(store)
-}
-
-func SaveMessage(sessionID string, msg Message) error {
-	return SaveMessageContext(context.Background(), sessionID, msg)
-}
-
-func SaveMessageContext(ctx context.Context, sessionID string, msg Message) error {
-	return withStore(func(s *JSONLStore) error { return s.SaveMessageContext(ctx, sessionID, msg) })
-}
-
-func LoadMessages(sessionID string) ([]Message, error) {
-	return LoadMessagesContext(context.Background(), sessionID)
 }
 
 func LoadMessagesContext(ctx context.Context, sessionID string) ([]Message, error) {

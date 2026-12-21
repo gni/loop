@@ -4,14 +4,17 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"sort"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	"loop/pkg/agent/run"
+	"loop/pkg/agent/skills"
 	filetool "loop/pkg/agent/tool/file"
+	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/limits"
 	"loop/pkg/domain/message"
@@ -33,7 +36,7 @@ func (a *Agent) CompressionThreshold() float64 {
 }
 
 func CompressionThresholdRatio() float64 {
-	return 0.80
+	return config.DefaultCompressionThreshold
 }
 
 // CompactionLimit returns the token count at which automatic history
@@ -104,13 +107,9 @@ func (a *Agent) maybeCompress(ctx context.Context, messages *[]db.Message, sessi
 	if engine != nil && engine.CompactionCooldownActive(promptTokens, effectiveLimit) {
 		return promptTokens, effectiveLimit, nil
 	}
-	if a != nil {
-		a.MessagesMu.RLock()
-	}
+	a.MessagesMu.RLock()
 	current := append([]db.Message(nil), (*messages)...)
-	if a != nil {
-		a.MessagesMu.RUnlock()
-	}
+	a.MessagesMu.RUnlock()
 	if a.autoCompactionDue(current, promptTokens, completionTokens, effectiveLimit) {
 		compacted, err := a.CompressHistoryWithOutcome(ctx, messages, sessionID, theme, w)
 		if err != nil {
@@ -125,13 +124,9 @@ func (a *Agent) maybeCompress(ctx context.Context, messages *[]db.Message, sessi
 		if engine != nil {
 			engine.ClearCompactionCooldown()
 		}
-		if a != nil {
-			a.MessagesMu.RLock()
-		}
+		a.MessagesMu.RLock()
 		updated := append([]db.Message(nil), (*messages)...)
-		if a != nil {
-			a.MessagesMu.RUnlock()
-		}
+		a.MessagesMu.RUnlock()
 		recomputed, limit := a.estimateTurnContext(updated, allowlist)
 		return recomputed, limit, nil
 	}
@@ -149,10 +144,8 @@ func (a *Agent) AutoCompactionDue(messages []db.Message, promptTokens, completio
 // Explicit compression and recovery after a real overflow bypass this gate.
 func (a *Agent) autoCompactionDue(messages []db.Message, promptTokens, completionTokens, effectiveLimit int) bool {
 	compactionEffective := effectiveLimit
-	if a != nil {
-		if ceiling := a.GetContextCeiling(); ceiling > compactionEffective {
-			compactionEffective = ceiling
-		}
+	if ceiling := a.GetContextCeiling(); ceiling > compactionEffective {
+		compactionEffective = ceiling
 	}
 	if len(messages) <= 4 || !a.CompactionTrigger(promptTokens, completionTokens, compactionEffective) {
 		return false
@@ -199,15 +192,6 @@ func keepRecentMessageCount(messages []db.Message, budgets ...int) int {
 		kept++
 	}
 	return kept
-}
-
-func sortedMapKeys(m map[string]bool) []string {
-	keys := make([]string, 0, len(m))
-	for k := range m {
-		keys = append(keys, k)
-	}
-	sort.Strings(keys)
-	return keys
 }
 
 func collectPriorSummaryFiles(content string, readFilesMap, modifiedFilesMap map[string]bool) {
@@ -274,26 +258,18 @@ func (a *Agent) CompressHistoryWithOutcome(
 	}
 	a.emit(Event{Type: "compaction_start", SessionID: sessionID})
 	started := time.Now()
-	if a != nil {
-		a.MessagesMu.RLock()
-	}
+	a.MessagesMu.RLock()
 	snapshot := message.CloneAll(*messages)
-	if a != nil {
-		a.MessagesMu.RUnlock()
-	}
+	a.MessagesMu.RUnlock()
 	beforeCount := len(snapshot)
 	beforeTokens := requestTokens(snapshot)
 	defer func() {
 		var metrics any
-		if a.EventSink != nil {
-			if a != nil {
-				a.MessagesMu.RLock()
-			}
+		if a.eventSink() != nil {
+			a.MessagesMu.RLock()
 			afterCount := len(*messages)
 			afterTokens := requestTokens(*messages)
-			if a != nil {
-				a.MessagesMu.RUnlock()
-			}
+			a.MessagesMu.RUnlock()
 			metrics = map[string]any{"elapsed_ms": time.Since(started).Milliseconds(), "before_messages": beforeCount, "after_messages": afterCount, "before_tokens_estimate": beforeTokens, "after_tokens_estimate": afterTokens}
 		}
 		a.emit(Event{Type: "compaction_end", SessionID: sessionID, IsError: compressionErr != nil, Data: metrics})
@@ -305,7 +281,7 @@ func (a *Agent) CompressHistoryWithOutcome(
 	keepIdx := len(snapshot) - keepMsgCount
 	if keepIdx <= 1 {
 		fmt.Fprintln(w, "conversation is already compact (too few messages to compress).")
-		return
+		return false, nil
 	}
 
 	toCompress := snapshot[1:keepIdx]
@@ -314,8 +290,8 @@ func (a *Agent) CompressHistoryWithOutcome(
 	transcript := compactionTranscript(toCompress, transcriptBudget)
 	readFilesMap, modifiedFilesMap := observedCompactionFiles(toCompress)
 
-	readFiles := sortedMapKeys(readFilesMap)
-	modifiedFiles := sortedMapKeys(modifiedFilesMap)
+	readFiles := slices.Sorted(maps.Keys(readFilesMap))
+	modifiedFiles := slices.Sorted(maps.Keys(modifiedFilesMap))
 
 	summaryPrompt := fmt.Sprintf(domaintool.CompressionPrompt, transcript)
 	if len(instructions) > 0 && strings.TrimSpace(instructions[0]) != "" {
@@ -327,190 +303,16 @@ func (a *Agent) CompressHistoryWithOutcome(
 	fmt.Fprintln(w, a.formatNotice("[system: context usage threshold reached. compressing older conversation history...]", "info", theme))
 
 	streamToTerminal := w != nil && w != io.Discard
-	mutedStyle := style.NewStyle().Foreground(theme.TextMuted)
-	thinkStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
-	showThinking := a != nil && a.ShouldShowThinking()
-	rawW := UnwrapWriter(w)
-
-	streamedText := false
-	runSummaryAttempt := func(attempt int) (*db.Message, error) {
-		if streamToTerminal && attempt > 0 {
-			fmt.Fprintln(w, a.formatNotice("  [retrying compression summary...]", "muted", theme))
-		}
-		chunkChan := make(chan StreamChunk, 100)
-		drained := make(chan struct{})
-		var attemptStreamed atomic.Bool
-		var writeMu sync.Mutex
-		var abandoned atomic.Bool
-		atLineStart := true
-		inThinking := false
-		var streamChars int
-		var genStart, lastDraw time.Time
-
-		writeSanitized := func(raw string, st style.Style) {
-			clean := sanitizeStreamDelta(raw)
-			if clean == "" {
-				return
-			}
-			for clean != "" {
-				if atLineStart {
-					fmt.Fprint(w, "  ")
-					atLineStart = false
-				}
-				idx := strings.IndexByte(clean, '\n')
-				if idx < 0 {
-					fmt.Fprint(w, st.Render(clean))
-					return
-				}
-				if idx > 0 {
-					fmt.Fprint(w, st.Render(clean[:idx]))
-				}
-				fmt.Fprint(w, "\n")
-				atLineStart = true
-				clean = clean[idx+1:]
-			}
-		}
-
-		go func() {
-			defer close(drained)
-			for chunk := range chunkChan {
-				if chunk.Content == "" || abandoned.Load() {
-					continue
-				}
-				if genStart.IsZero() {
-					genStart = time.Now()
-					lastDraw = genStart
-				}
-				streamChars += len(chunk.Content)
-				if streamToTerminal {
-					writeMu.Lock()
-					if !abandoned.Load() {
-						switch chunk.Type {
-						case "reasoning":
-							if showThinking {
-								if !inThinking && !attemptStreamed.Load() {
-									inThinking = true
-								}
-								if inThinking {
-									writeSanitized(chunk.Content, thinkStyle)
-								}
-							}
-						case "text":
-							if inThinking {
-								if !atLineStart {
-									fmt.Fprint(w, "\n")
-									atLineStart = true
-								}
-								inThinking = false
-							}
-							writeSanitized(chunk.Content, mutedStyle)
-							attemptStreamed.Store(true)
-						}
-					}
-					writeMu.Unlock()
-				}
-				if streamToTerminal && a != nil && a.UI != nil && !abandoned.Load() {
-					if now := time.Now(); now.Sub(lastDraw) >= 100*time.Millisecond {
-						live := a.LiveSettings()
-						toks := DisplayTokensFromChars(streamChars)
-						writeMu.Lock()
-						if !abandoned.Load() {
-							a.UI.UpdateStatus(live.Model, -1, -1, toks, a.CompactionLimit(ceilingLimit), true, CalcStreamTPS(toks, genStart, now), a.CountActiveTasks(), live.ShowTokens)
-							a.UI.DrawStatusBar(rawW, theme)
-						}
-						writeMu.Unlock()
-						lastDraw = now
-					}
-				}
-			}
-			if streamToTerminal && !abandoned.Load() {
-				writeMu.Lock()
-				if !abandoned.Load() && !atLineStart {
-					fmt.Fprint(w, "\n")
-				}
-				writeMu.Unlock()
-			}
-		}()
-		msg, _, _, callErr := a.StreamChatCompletionsIsolated(run.WithoutTaskInstructions(ctx), summaryMsgs, []string{}, chunkChan)
-		close(chunkChan)
-		select {
-		case <-drained:
-		case <-time.After(2 * time.Second):
-			abandoned.Store(true)
-		}
-		if callErr == nil && (!hasUsableAssistantResponse(msg) || strings.TrimSpace(msg.Content) == "" || len(msg.ToolCalls) > 0) {
-			callErr = ErrEmptyResponse
-		}
-		if callErr == nil && attemptStreamed.Load() {
-			streamedText = true
-		}
-		return msg, callErr
-	}
-
-	summaryAssistantMsg, err := runSummaryAttempt(0)
-	if err != nil && ctx.Err() == nil {
-		// Retry once on transient/empty summarizer failure before giving up.
-		summaryAssistantMsg, err = runSummaryAttempt(1)
-	}
+	summaryAssistantMsg, streamedText, err := a.runCompressionSummary(ctx, summaryMsgs, ceilingLimit, streamToTerminal, theme, w)
 	if err != nil {
 		compressionErr = err
 		if ctx.Err() == nil {
 			fmt.Fprintf(w, "%s Failed to compress conversation context: %v\n", a.formatNotice("WARNING:", "error", theme), err)
 		}
-		return
+		return false, err
 	}
 
-	var fileOpsParts []string
-	if len(readFiles) > 0 {
-		fileOpsParts = append(fileOpsParts, fmt.Sprintf("- Files Read: %s", strings.Join(readFiles, ", ")))
-	}
-	if len(modifiedFiles) > 0 {
-		fileOpsParts = append(fileOpsParts, fmt.Sprintf("- Files Modified: %s", strings.Join(modifiedFiles, ", ")))
-	}
-	var fileOpsHeader string
-	if len(fileOpsParts) > 0 {
-		fileOpsHeader = "\n" + strings.Join(fileOpsParts, "\n") + "\n"
-	}
-	if a != nil {
-		if todos := run.Plan(ctx, a.GetTodos); len(todos) > 0 {
-			todoParts := make([]string, 0, len(todos))
-			for _, t := range todos {
-				todoParts = append(todoParts, fmt.Sprintf("[%s] %s: %s", t.Status, t.ID, t.Task))
-			}
-			fileOpsHeader += fmt.Sprintf("- Active Plan: %s\n", strings.Join(todoParts, " | "))
-		}
-	}
-
-	usage := message.MergeUsage(message.TotalUsage(toCompress), message.TotalUsage([]db.Message{*summaryAssistantMsg}))
-	if a != nil {
-		// Preserve cumulative tokens and spend from all condensed turns (including
-		// retroactive model prices, prior compaction summaries, and estimated usage
-		// when a server omitted usage), excluding subagents tracked separately.
-		condensed := a.summarizeMessagesUsage(snapshot[:keepIdx], false, true)
-		sumCall := a.summarizeMessagesUsage([]db.Message{summaryMsgs[0], *summaryAssistantMsg}, false, false)
-		usage.Input = condensed.Input + sumCall.Input
-		usage.Output = condensed.Output + sumCall.Output
-		usage.CacheRead = condensed.CacheRead + sumCall.CacheRead
-		usage.CacheWrite = condensed.CacheWrite + sumCall.CacheWrite
-		if condensed.CostKnown || sumCall.CostKnown {
-			totalCost := condensed.Cost + sumCall.Cost
-			usage.Cost = &totalCost
-		}
-	}
-	inherited := run.DelegationInstructions(ctx)
-	if len(inherited) == 0 {
-		inherited = delegationUserInstructions(snapshot)
-	}
-	summaryMsg := db.Message{
-		InheritedInstructions: inherited,
-		TaskState:             taskSnapshotForHistory(ctx, snapshot),
-		Usage:                 &usage,
-		Provider:              summaryAssistantMsg.Provider,
-		Model:                 summaryAssistantMsg.Model,
-		Role:                  "user",
-		ContextKind:           "summary",
-		Content:               fmt.Sprintf("[System: Below is a summary of the earlier conversation history:%s\n%s]", fileOpsHeader, summaryAssistantMsg.Content),
-	}
+	summaryMsg := a.buildCompactionSummaryMessage(ctx, snapshot, keepIdx, toCompress, summaryMsgs[0], summaryAssistantMsg, readFiles, modifiedFiles)
 
 	keptMessages := make([]db.Message, 0, len(snapshot[keepIdx:]))
 	for _, m := range snapshot[keepIdx:] {
@@ -522,14 +324,14 @@ func (a *Agent) CompressHistoryWithOutcome(
 	newMessages = append(newMessages, snapshot[0])
 	newMessages = append(newMessages, pinnedTaskInstructions(ctx, keptMessages, snapshot)...)
 	newMessages = append(newMessages, summaryMsg)
-	newMessages = append(newMessages, pinnedSkillInstructions(toCompress, keptMessages)...)
+	newMessages = append(newMessages, skills.PinnedInstructions(toCompress, keptMessages)...)
 	newMessages = append(newMessages, keptMessages...)
 	newMessages = EnforceToolPairingInvariance(newMessages)
 	markCompactionBoundary(newMessages, summaryMsg.Usage)
 
 	if afterTokens := requestTokens(newMessages); beforeTokens > 0 && afterTokens >= beforeTokens && len(instructions) == 0 {
 		fmt.Fprintln(w, a.formatNotice("[system: compression summary was not smaller than existing history; keeping current messages]", "muted", theme))
-		return
+		return false, nil
 	}
 
 	if sessionID != "" {
@@ -538,14 +340,9 @@ func (a *Agent) CompressHistoryWithOutcome(
 			return false, err
 		}
 	}
-	if a != nil {
-		a.MessagesMu.Lock()
-	}
+	a.MessagesMu.Lock()
 	*messages = newMessages
-	if a != nil {
-		a.MessagesMu.Unlock()
-	}
-	compacted = true
+	a.MessagesMu.Unlock()
 
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, a.formatNotice("[system: context compression complete]", "muted", theme))
@@ -557,39 +354,7 @@ func (a *Agent) CompressHistoryWithOutcome(
 		fmt.Fprintln(w, CompressionSummaryPreview(summaryMsg.Content))
 	}
 	fmt.Fprintln(w)
-	return
-}
-
-func sanitizeStreamDelta(input string) string {
-	input = strings.ToValidUTF8(input, "")
-	var out strings.Builder
-	out.Grow(len(input))
-	for i := 0; i < len(input); {
-		switch input[i] {
-		case '\r':
-			if i+1 < len(input) && input[i+1] == '\n' {
-				i++
-			}
-			out.WriteByte('\n')
-			i++
-		case '\n':
-			out.WriteByte('\n')
-			i++
-		case '\t':
-			out.WriteString("    ")
-			i++
-		case '\x1b':
-			i = style.SkipAnsiEscape(input, i)
-		default:
-			if input[i] < 0x20 || input[i] == 0x7f {
-				i++
-				continue
-			}
-			out.WriteByte(input[i])
-			i++
-		}
-	}
-	return out.String()
+	return true, nil
 }
 
 func markCompactionBoundary(messages []db.Message, summaryUsage *message.Usage) {
@@ -598,5 +363,195 @@ func markCompactionBoundary(messages []db.Message, summaryUsage *message.Usage) 
 			messages[index].CompactionTailMessages = len(messages) - index - 1
 			return
 		}
+	}
+}
+
+func (a *Agent) runCompressionSummary(
+	ctx context.Context,
+	summaryMsgs []db.Message,
+	ceilingLimit int,
+	streamToTerminal bool,
+	theme style.UITheme,
+	w io.Writer,
+) (*db.Message, bool, error) {
+	msg, streamed, err := a.runCompressionSummaryAttempt(ctx, summaryMsgs, ceilingLimit, streamToTerminal, 0, theme, w)
+	if err != nil && ctx.Err() == nil {
+		// Retry once on transient/empty summarizer failure before giving up.
+		msg, streamed, err = a.runCompressionSummaryAttempt(ctx, summaryMsgs, ceilingLimit, streamToTerminal, 1, theme, w)
+	}
+	return msg, streamed, err
+}
+
+func (a *Agent) runCompressionSummaryAttempt(
+	ctx context.Context,
+	summaryMsgs []db.Message,
+	ceilingLimit int,
+	streamToTerminal bool,
+	attempt int,
+	theme style.UITheme,
+	w io.Writer,
+) (*db.Message, bool, error) {
+	if streamToTerminal && attempt > 0 {
+		fmt.Fprintln(w, a.formatNotice("  [retrying compression summary...]", "muted", theme))
+	}
+	mutedStyle := style.NewStyle().Foreground(theme.TextMuted)
+	thinkStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
+	showThinking := a.ShouldShowThinking()
+	rawW := UnwrapWriter(w)
+
+	chunkChan := make(chan StreamChunk, 100)
+	drained := make(chan struct{})
+	var attemptStreamed, abandoned atomic.Bool
+	var writeMu sync.Mutex
+	atLineStart := true
+	inThinking := false
+	var streamChars int
+	var genStart, lastDraw time.Time
+
+	writeSanitized := func(raw string, st style.Style) {
+		clean := style.SanitizeStreamText(raw)
+		for clean != "" {
+			if atLineStart {
+				fmt.Fprint(w, "  ")
+				atLineStart = false
+			}
+			idx := strings.IndexByte(clean, '\n')
+			if idx < 0 {
+				fmt.Fprint(w, st.Render(clean))
+				return
+			}
+			if idx > 0 {
+				fmt.Fprint(w, st.Render(clean[:idx]))
+			}
+			fmt.Fprint(w, "\n")
+			atLineStart = true
+			clean = clean[idx+1:]
+		}
+	}
+
+	go func() {
+		defer close(drained)
+		for chunk := range chunkChan {
+			if chunk.Content == "" || abandoned.Load() {
+				continue
+			}
+			if genStart.IsZero() {
+				genStart = time.Now()
+				lastDraw = genStart
+			}
+			streamChars += len(chunk.Content)
+			if streamToTerminal {
+				writeMu.Lock()
+				if !abandoned.Load() {
+					switch chunk.Type {
+					case "reasoning":
+						if showThinking && (inThinking || !attemptStreamed.Load()) {
+							inThinking = true
+							writeSanitized(chunk.Content, thinkStyle)
+						}
+					case "text":
+						if inThinking {
+							if !atLineStart {
+								fmt.Fprint(w, "\n")
+								atLineStart = true
+							}
+							inThinking = false
+						}
+						writeSanitized(chunk.Content, mutedStyle)
+						attemptStreamed.Store(true)
+					}
+				}
+				writeMu.Unlock()
+			}
+			if streamToTerminal && a.UI != nil && !abandoned.Load() {
+				if now := time.Now(); now.Sub(lastDraw) >= 100*time.Millisecond {
+					live := a.LiveSettings()
+					toks := DisplayTokensFromChars(streamChars)
+					writeMu.Lock()
+					if !abandoned.Load() {
+						a.UI.UpdateStatus(live.Model, -1, -1, toks, a.CompactionLimit(ceilingLimit), true, CalcStreamTPS(toks, genStart, now), a.CountActiveTasks(), live.ShowTokens)
+						a.UI.DrawStatusBar(rawW, theme)
+					}
+					writeMu.Unlock()
+					lastDraw = now
+				}
+			}
+		}
+		if streamToTerminal && !abandoned.Load() {
+			writeMu.Lock()
+			if !abandoned.Load() && !atLineStart {
+				fmt.Fprint(w, "\n")
+			}
+			writeMu.Unlock()
+		}
+	}()
+	msg, _, _, callErr := a.StreamChatCompletionsIsolated(run.WithoutTaskInstructions(ctx), summaryMsgs, []string{}, chunkChan)
+	close(chunkChan)
+	select {
+	case <-drained:
+	case <-time.After(2 * time.Second):
+		abandoned.Store(true)
+	}
+	if callErr == nil && (!hasUsableAssistantResponse(msg) || strings.TrimSpace(msg.Content) == "" || len(msg.ToolCalls) > 0) {
+		callErr = ErrEmptyResponse
+	}
+	return msg, callErr == nil && attemptStreamed.Load(), callErr
+}
+
+func (a *Agent) buildCompactionSummaryMessage(
+	ctx context.Context,
+	snapshot []db.Message,
+	keepIdx int,
+	toCompress []db.Message,
+	summaryPromptMsg db.Message,
+	summaryAssistantMsg *db.Message,
+	readFiles, modifiedFiles []string,
+) db.Message {
+	var fileOpsParts []string
+	if len(readFiles) > 0 {
+		fileOpsParts = append(fileOpsParts, fmt.Sprintf("- Files Read: %s", strings.Join(readFiles, ", ")))
+	}
+	if len(modifiedFiles) > 0 {
+		fileOpsParts = append(fileOpsParts, fmt.Sprintf("- Files Modified: %s", strings.Join(modifiedFiles, ", ")))
+	}
+	var fileOpsHeader string
+	if len(fileOpsParts) > 0 {
+		fileOpsHeader = "\n" + strings.Join(fileOpsParts, "\n") + "\n"
+	}
+	if todos := run.Plan(ctx, a.GetTodos); len(todos) > 0 {
+		todoParts := make([]string, 0, len(todos))
+		for _, t := range todos {
+			todoParts = append(todoParts, fmt.Sprintf("[%s] %s: %s", t.Status, t.ID, t.Task))
+		}
+		fileOpsHeader += fmt.Sprintf("- Active Plan: %s\n", strings.Join(todoParts, " | "))
+	}
+
+	usage := message.MergeUsage(message.TotalUsage(toCompress), message.TotalUsage([]db.Message{*summaryAssistantMsg}))
+	// Preserve cumulative tokens and spend from all condensed turns (including
+	// retroactive model prices, prior compaction summaries, and estimated usage
+	// when a server omitted usage), excluding subagents tracked separately.
+	condensed := a.summarizeMessagesUsage(snapshot[:keepIdx], false, true)
+	sumCall := a.summarizeMessagesUsage([]db.Message{summaryPromptMsg, *summaryAssistantMsg}, false, false)
+	usage.Input = condensed.Input + sumCall.Input
+	usage.Output = condensed.Output + sumCall.Output
+	usage.CacheRead = condensed.CacheRead + sumCall.CacheRead
+	usage.CacheWrite = condensed.CacheWrite + sumCall.CacheWrite
+	if condensed.CostKnown || sumCall.CostKnown {
+		totalCost := condensed.Cost + sumCall.Cost
+		usage.Cost = &totalCost
+	}
+	inherited := run.DelegationInstructions(ctx)
+	if len(inherited) == 0 {
+		inherited = delegationUserInstructions(snapshot)
+	}
+	return db.Message{
+		InheritedInstructions: inherited,
+		TaskState:             taskSnapshotForHistory(ctx, snapshot),
+		Usage:                 &usage,
+		Provider:              summaryAssistantMsg.Provider,
+		Model:                 summaryAssistantMsg.Model,
+		Role:                  "user",
+		ContextKind:           "summary",
+		Content:               fmt.Sprintf("[System: Below is a summary of the earlier conversation history:%s\n%s]", fileOpsHeader, summaryAssistantMsg.Content),
 	}
 }

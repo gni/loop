@@ -8,6 +8,7 @@ import (
 	"loop/pkg/config"
 	"loop/pkg/ui"
 	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/scrollback"
 	"loop/pkg/ui/style"
 )
 
@@ -18,17 +19,17 @@ type historyPageJob struct {
 }
 
 type preparedHistoryPage struct {
-	rows        *render.Scrollback
-	appearance  string
+	rows        *scrollback.Scrollback
+	appearance  appearanceKey
 	turns       []*displayTurn
 	more        bool
 	err         error
-	pending     *render.Scrollback
+	pending     *scrollback.Scrollback
 	pendingTurn *displayTurn
 }
 
 type historyPageWriter struct {
-	rows *render.Scrollback
+	rows *scrollback.Scrollback
 	stop <-chan struct{}
 }
 
@@ -97,7 +98,7 @@ func (h *ChatHistory) prefetchOlderLocked() {
 	}()
 }
 
-func (h *ChatHistory) prepareOlderPage(job *historyPageJob, source displayHistorySource, page *render.Scrollback, pending *render.Scrollback, cfg *config.Config, theme style.UITheme, appearance string, firstPage ...bool) *preparedHistoryPage {
+func (h *ChatHistory) prepareOlderPage(job *historyPageJob, source displayHistorySource, page *scrollback.Scrollback, pending *scrollback.Scrollback, cfg *config.Config, theme style.UITheme, appearance appearanceKey, firstPage ...bool) *preparedHistoryPage {
 	initial := len(firstPage) > 0 && firstPage[0]
 	// Prepared rows replace the empty page; its seed is not transcript content.
 	seed := page.PopTailRows(1)
@@ -105,15 +106,8 @@ func (h *ChatHistory) prepareOlderPage(job *historyPageJob, source displayHistor
 		_ = seed.Close()
 	}
 	p := &preparedHistoryPage{rows: page, more: true, appearance: appearance, pendingTurn: job.pendingTurn}
-	hooks := render.HistoryRenderHooks{}
-	collapse := false
-	if cfg != nil {
-		collapse = cfg.CollapseResults
-		if !cfg.MarkdownRender {
-			hooks.RenderMarkdown = render.RenderRawMarkdownContent
-		}
-	}
-	targetPageSize := render.HistoryPageSize
+	hooks, collapse := historyRenderHooks(cfg, nil, nil)
+	targetPageSize := scrollback.HistoryPageSize
 	if cfg != nil && cfg.HistoryPageSize > 0 {
 		targetPageSize = cfg.HistoryPageSize
 	}

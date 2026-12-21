@@ -38,16 +38,19 @@ func TestAskUserStreamsLiveEvenWhenCollapsedAndInteractive(t *testing.T) {
 			seq.Feed(agent.StreamChunk{Type: "tool_call", Content: `{"question":"Which cache backend`, ToolCallIndex: 0})
 
 			midStream := style.StripAnsi(buf.String())
-			if !strings.Contains(midStream, "↳ drafting question: Which cache backend") {
-				t.Fatalf("expected live streaming drafting row mid-stream for ask_user (%s), got:\n%s", name, midStream)
+			if !strings.HasPrefix(midStream, "? Question: Which cache backend") {
+				t.Fatalf("expected live streaming flush-left '? Question:' line mid-stream for ask_user (%s), got:\n%s", name, midStream)
+			}
+			if strings.Contains(midStream, "ask_user") || strings.Contains(midStream, "↳") {
+				t.Fatalf("unexpected tool header or arrow prefix in mid-stream ask_user (%s):\n%s", name, midStream)
 			}
 
 			seq.Feed(agent.StreamChunk{Type: "tool_call", Content: ` should we enable?","options":["Redis","In-memory"]}`, ToolCallIndex: 0})
 			seq.Finish()
 
 			readyPlain := style.StripAnsi(buf.String())
-			if !strings.Contains(readyPlain, "↳ asking user…") {
-				t.Fatalf("expected post-stream row to transition to asking user (%s), got:\n%s", name, readyPlain)
+			if strings.TrimSpace(readyPlain) != "? Question" {
+				t.Fatalf("expected Finish() to keep flush-left '? Question' header (%s), got:\n%q", name, readyPlain)
 			}
 
 			sr.CompleteToolCall(0, "ask_user", `{"question":"Which cache backend should we enable?","options":["Redis","In-memory"]}`, false)
@@ -55,8 +58,8 @@ func TestAskUserStreamsLiveEvenWhenCollapsedAndInteractive(t *testing.T) {
 				t.Fatalf("expected DidStreamToolBody(0)=true for completed interactive ask_user (%s)", name)
 			}
 			donePlain := style.StripAnsi(buf.String())
-			if !strings.Contains(donePlain, "↳ answered") {
-				t.Fatalf("expected completed ask_user row to transition to answered (%s), got:\n%s", name, donePlain)
+			if strings.TrimSpace(donePlain) != "? Question" {
+				t.Fatalf("expected completed interactive ask_user to keep '? Question' with no answered label (%s), got:\n%q", name, donePlain)
 			}
 		})
 	}
@@ -173,14 +176,14 @@ func TestAskUserNonInteractiveFailedAndAliased(t *testing.T) {
 		seq.Finish()
 
 		readyPlain := style.StripAnsi(buf.String())
-		if !strings.Contains(readyPlain, "↳ asking user…") {
-			t.Fatalf("expected aliased 'ask' tool to show asking user after Finish:\n%s", readyPlain)
+		if strings.Contains(readyPlain, "ask_user") || strings.Contains(readyPlain, "asking user") {
+			t.Fatalf("expected aliased 'ask' tool to omit ask_user/asking labels:\n%s", readyPlain)
 		}
 
 		sr.CompleteToolCall(0, "ask", `{"question":"Pick one"}`, false)
 		donePlain := style.StripAnsi(buf.String())
-		if !strings.Contains(donePlain, "↳ answered") {
-			t.Fatalf("expected aliased 'ask' tool to show answered after CompleteToolCall:\n%s", donePlain)
+		if strings.Contains(donePlain, "ask_user") || strings.Contains(donePlain, "answered") {
+			t.Fatalf("expected aliased 'ask' tool to omit ask_user/answered labels:\n%s", donePlain)
 		}
 		if !sr.DidStreamToolBody(0) {
 			t.Fatalf("expected DidStreamToolBody(0)=true for aliased 'ask'")

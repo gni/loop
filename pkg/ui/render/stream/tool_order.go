@@ -32,34 +32,6 @@ func (sr *StreamRenderer) RemapToolCalls(mapping map[int]int) {
 	}
 	clear(sr.liveReplayEvents[len(events):])
 	sr.liveReplayEvents = events
-	if sr.parser != nil {
-		p := sr.parser
-		p.ActiveToolIndex = remap(p.ActiveToolIndex)
-		if p.ActiveToolIndex < 0 {
-			p.ActiveToolName = ""
-		}
-		count := 0
-		for _, target := range mapping {
-			count = max(count, target+1)
-		}
-		lines := make([]int, count)
-		printed, bodies := make([]bool, count), make([]bool, count)
-		for i := range lines {
-			lines[i] = -1
-		}
-		for old, target := range mapping {
-			if old < len(p.ToolTitleLineNumbers) {
-				lines[target] = p.ToolTitleLineNumbers[old]
-			}
-			if old < len(p.ToolTitlePrinted) {
-				printed[target] = p.ToolTitlePrinted[old]
-			}
-			if old < len(p.ToolBodyStreamed) {
-				bodies[target] = p.ToolBodyStreamed[old]
-			}
-		}
-		p.ToolTitleLineNumbers, p.ToolTitlePrinted, p.ToolBodyStreamed = lines, printed, bodies
-	}
 }
 
 func remapToolMap[T any](source map[int]T, mapping map[int]int) map[int]T {

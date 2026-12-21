@@ -148,13 +148,15 @@ func RunWithProgress(ctx context.Context, cfg *config.Config, path, workspace st
 	}
 	transporthttp.ApplyProviderAuthHeaders(request.Header, profile.API, key)
 	transporthttp.ApplyProviderHeaders(request.Header, profile.Headers)
-	transport := &http.Transport{Proxy: http.ProxyFromEnvironment}
-	if base, ok := http.DefaultTransport.(*http.Transport); ok && base != nil {
-		transport = base.Clone()
+	client, err := transporthttp.NewClient(transporthttp.ClientOptions{
+		TLSConfig:  tls,
+		NoRedirect: true,
+	})
+	if err != nil {
+		add("Connection", "error", "cannot construct HTTP client", "Check the TLS configuration.")
+		return report
 	}
-	transport.TLSClientConfig = tls
-	defer transport.CloseIdleConnections()
-	client := &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	defer client.CloseIdleConnections()
 	response, err := client.Do(request)
 	if err != nil {
 		detail := "could not reach the endpoint"

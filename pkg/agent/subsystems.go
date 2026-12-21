@@ -10,6 +10,7 @@ import (
 
 	"loop/pkg/agent/tool"
 	"loop/pkg/db"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/resources"
 	"loop/pkg/ui/style"
 )
@@ -133,7 +134,7 @@ type coordinationState struct {
 	SystemEvents           chan string
 	pendingSystemEvent     string
 	pendingTaskCompletions []string
-	Todos                  []tool.TodoItem
+	Todos                  []domaintool.TodoItem
 	TodosMu                sync.RWMutex
 }
 

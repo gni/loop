@@ -193,7 +193,14 @@ func formatStatusBarLeftForBudget(state StatusBarState, theme style.UITheme, _ i
 		costSeg = div + style.NewStyle().Foreground(theme.Primary).Render(formatCompactCost(state.Currency, state.SessionCost))
 	}
 
-	var candidates []string
+	tryBuild := func(build func() string) (string, bool, string) {
+		cand := build()
+		if maxCells <= 0 || style.CellWidth(cand) <= maxCells {
+			return cand, true, cand
+		}
+		return "", false, cand
+	}
+
 	if state.ContextLimit > 0 {
 		// CompletionTokens is cumulative session usage and must not be treated
 		// as tokens resident in the model's current context window.
@@ -210,76 +217,100 @@ func formatStatusBarLeftForBudget(state StatusBarState, theme style.UITheme, _ i
 		if displayPct >= 1 {
 			displayPct = math.Round(displayPct)
 		}
-		bar10, ctxStyle := contextGaugeBar(displayPct, 10, theme)
-		bar5, _ := contextGaugeBar(displayPct, 5, theme)
+		var bar10, bar5 string
+		var ctxStyle style.Style
+		bar10Ready, bar5Ready := false, false
+		getBar10 := func() string {
+			if !bar10Ready {
+				bar10, ctxStyle = contextGaugeBar(displayPct, 10, theme)
+				bar10Ready = true
+			}
+			return bar10
+		}
+		getBar5 := func() string {
+			if !bar5Ready {
+				bar5, ctxStyle = contextGaugeBar(displayPct, 5, theme)
+				bar5Ready = true
+			}
+			return bar5
+		}
+		_, ctxStyle = contextGaugeBar(displayPct, 5, theme)
+		ctxFull10 := func() string { return getBar10() + " " + ctxStyle.Render(pctTok+" "+usedTok+"/"+limitTok) }
+		ctxFull5 := func() string { return getBar5() + " " + ctxStyle.Render(pctTok+" "+usedTok+"/"+limitTok) }
+		ctxPctRatio := func() string { return ctxStyle.Render(pctTok + " " + usedTok + "/" + limitTok) }
+		ctxRatio := func() string { return ctxStyle.Render(usedTok + "/" + limitTok) }
+		ctxPct := func() string { return ctxStyle.Render(pctTok) }
 
-		ctxFull10 := bar10 + " " + ctxStyle.Render(pctTok+" "+usedTok+"/"+limitTok)
-		ctxFull5 := bar5 + " " + ctxStyle.Render(pctTok+" "+usedTok+"/"+limitTok)
-		ctxPctRatio := ctxStyle.Render(pctTok + " " + usedTok + "/" + limitTok)
-		ctxRatio := ctxStyle.Render(usedTok + "/" + limitTok)
-		ctxPct := ctxStyle.Render(pctTok)
-
+		attempts := make([]func() string, 0, 16)
 		if hasCost && hasTps {
-			candidates = append(candidates,
-				ioLine+div+ctxFull10+costSeg+tpsSeg,
-				ioLine+div+ctxFull5+costSeg+tpsSeg,
-				ioLine+div+ctxPctRatio+costSeg+tpsSeg,
+			attempts = append(attempts,
+				func() string { return ioLine + div + ctxFull10() + costSeg + tpsSeg },
+				func() string { return ioLine + div + ctxFull5() + costSeg + tpsSeg },
+				func() string { return ioLine + div + ctxPctRatio() + costSeg + tpsSeg },
 			)
 		}
 		if hasCost {
-			candidates = append(candidates,
-				ioLine+div+ctxFull10+costSeg,
-				ioLine+div+ctxFull5+costSeg,
-				ioLine+div+ctxPctRatio+costSeg,
+			attempts = append(attempts,
+				func() string { return ioLine + div + ctxFull10() + costSeg },
+				func() string { return ioLine + div + ctxFull5() + costSeg },
+				func() string { return ioLine + div + ctxPctRatio() + costSeg },
 			)
 		}
 		if hasTps {
-			candidates = append(candidates,
-				ioLine+div+ctxFull10+tpsSeg,
-				ioLine+div+ctxFull5+tpsSeg,
-				ioLine+div+ctxPctRatio+tpsSeg,
+			attempts = append(attempts,
+				func() string { return ioLine + div + ctxFull10() + tpsSeg },
+				func() string { return ioLine + div + ctxFull5() + tpsSeg },
+				func() string { return ioLine + div + ctxPctRatio() + tpsSeg },
 			)
 		}
-		candidates = append(candidates,
-			ioLine+div+ctxFull10,
-			ioLine+div+ctxFull5,
-			ioLine+div+ctxPctRatio,
+		attempts = append(attempts,
+			func() string { return ioLine + div + ctxFull10() },
+			func() string { return ioLine + div + ctxFull5() },
+			func() string { return ioLine + div + ctxPctRatio() },
 		)
 		if hasCost {
-			candidates = append(candidates, ioLine+div+ctxPct+costSeg)
+			attempts = append(attempts, func() string { return ioLine + div + ctxPct() + costSeg })
 		}
 		if hasTps {
-			candidates = append(candidates, ioLine+div+ctxPct+tpsSeg)
+			attempts = append(attempts, func() string { return ioLine + div + ctxPct() + tpsSeg })
 		}
-		candidates = append(candidates,
-			ioLine+div+ctxRatio,
-			ioLine+div+ctxPct,
-			ioLine+" "+ctxPct,
-			ioLine,
-			" "+ctxPct,
+		attempts = append(attempts,
+			func() string { return ioLine + div + ctxRatio() },
+			func() string { return ioLine + div + ctxPct() },
+			func() string { return ioLine + " " + ctxPct() },
+			func() string { return ioLine },
+			func() string { return " " + ctxPct() },
 		)
-	} else {
-		if hasCost && hasTps {
-			candidates = append(candidates, ioLine+costSeg+tpsSeg)
+		last := ""
+		for _, build := range attempts {
+			if cand, ok, rendered := tryBuild(build); ok {
+				return cand
+			} else {
+				last = rendered
+			}
 		}
-		if hasCost {
-			candidates = append(candidates, ioLine+costSeg)
-		}
-		if hasTps {
-			candidates = append(candidates, ioLine+tpsSeg)
-		}
-		candidates = append(candidates, ioLine)
+		return last
 	}
-
-	if maxCells <= 0 {
-		return candidates[0]
+	attempts := make([]func() string, 0, 4)
+	if hasCost && hasTps {
+		attempts = append(attempts, func() string { return ioLine + costSeg + tpsSeg })
 	}
-	for _, candidate := range candidates {
-		if style.CellWidth(candidate) <= maxCells {
-			return candidate
+	if hasCost {
+		attempts = append(attempts, func() string { return ioLine + costSeg })
+	}
+	if hasTps {
+		attempts = append(attempts, func() string { return ioLine + tpsSeg })
+	}
+	attempts = append(attempts, func() string { return ioLine })
+	last := ""
+	for _, build := range attempts {
+		if cand, ok, rendered := tryBuild(build); ok {
+			return cand
+		} else {
+			last = rendered
 		}
 	}
-	return candidates[len(candidates)-1]
+	return last
 }
 
 type statusBarBadge struct {
@@ -300,7 +331,7 @@ func buildStatusBarBadges(state StatusBarState, theme style.UITheme, compact boo
 		tag := fmt.Sprintf("[☰ %d]", state.QueuedPromptsCount)
 		queueStyle := style.NewStyle().Foreground(theme.Highlight).Bold(true)
 		if hovered == HoverQueueBadge {
-			queueStyle = hoverButtonStyle(theme, theme.Highlight)
+			queueStyle = style.HoverButtonStyle(theme, theme.Highlight)
 		}
 		rendered := queueStyle.Render(tag)
 		badges = append(badges, statusBarBadge{
@@ -321,7 +352,7 @@ func buildStatusBarBadges(state StatusBarState, theme style.UITheme, compact boo
 		}
 		planStyle := style.NewStyle().Foreground(planColor).Bold(true)
 		if hovered == HoverPlanBadge {
-			planStyle = hoverButtonStyle(theme, planColor)
+			planStyle = style.HoverButtonStyle(theme, planColor)
 		}
 		rendered := planStyle.Render(tag)
 		badges = append(badges, statusBarBadge{
@@ -338,7 +369,7 @@ func buildStatusBarBadges(state StatusBarState, theme style.UITheme, compact boo
 		}
 		tasksStyle := style.NewStyle().Foreground(theme.Secondary).Bold(true)
 		if hovered == HoverTasksBadge {
-			tasksStyle = hoverButtonStyle(theme, theme.Secondary)
+			tasksStyle = style.HoverButtonStyle(theme, theme.Secondary)
 		}
 		rendered := tasksStyle.Render(tag)
 		badges = append(badges, statusBarBadge{
@@ -612,7 +643,7 @@ func FormatStatusBarSeparatorLayout(width, row int, indicator string, collapsed,
 	borderStyle := style.NewStyle().Foreground(theme.Border)
 	collapseStyle := style.NewStyle().Foreground(theme.TextMuted)
 	if hovered {
-		collapseStyle = hoverButtonStyle(theme, theme.Primary)
+		collapseStyle = style.HoverButtonStyle(theme, theme.Primary)
 	}
 
 	if indicator == "" {

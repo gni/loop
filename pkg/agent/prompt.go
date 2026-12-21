@@ -4,8 +4,10 @@ import (
 	"fmt"
 	"strings"
 
+	"loop/pkg/agent/skills"
 	"loop/pkg/agent/tool"
 	"loop/pkg/resources"
+	"slices"
 )
 
 const defaultSystemIdentity = "You are Loop, a coding agent in the user's workspace. Follow the user's objective and constraints."
@@ -140,12 +142,12 @@ func BuildSystemPrompt(cfg SystemPromptConfig) string {
 				catalog = append(catalog, skill)
 			}
 		}
-		skills := relevantSkills(catalog, "", catalogBudget)
-		for _, s := range skills {
+		selected := skills.Relevant(catalog, "", catalogBudget)
+		for _, s := range selected {
 			fmt.Fprintf(&skillLines, "- %s: %s\n", s.Name, s.Description)
 		}
 		if skillLines.Len() > 0 {
-			if len(skills) < len(catalog) {
+			if len(selected) < len(catalog) {
 				skillLines.WriteString("Use load_skill(query) for more skills.\n")
 			}
 			fmt.Fprintf(&sb, "\n<skills dir=%q>\n%s</skills>\n", skillsDir, skillLines.String())
@@ -186,6 +188,7 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, _ bool) SystemPromptC
 	contextFiles := true
 	skipObservation := false
 	sequentialTools := true
+	var profileSkillNames []string
 	a.LLMProviderMu.RLock()
 	if a.Config != nil {
 		skillsDir = tool.FirstNonEmpty(a.Config.SkillsDir, "skills")
@@ -193,12 +196,37 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, _ bool) SystemPromptC
 		contextFiles = a.Config.ContextFiles
 		skipObservation = !a.Config.FileObservationGuard
 		sequentialTools = !a.Config.ParallelToolCalls
+		if prof, ok := a.Config.ActiveAgentProfile(); ok {
+			header := fmt.Sprintf("Active agent profile: %s (task kind: %s).", tool.FirstNonEmpty(prof.Name, a.Config.Subagents.ActiveProfile), tool.FirstNonEmpty(prof.TaskKind, "code"))
+			if strings.TrimSpace(prof.SystemPrompt) != "" {
+				header += "\n" + strings.TrimSpace(prof.SystemPrompt)
+			}
+			if strings.TrimSpace(instruction) != "" {
+				instruction = strings.TrimSpace(instruction) + "\n\n" + header
+			} else {
+				instruction = header
+			}
+			profileSkillNames = slices.Clone(prof.Skills)
+		}
 	}
 	a.LLMProviderMu.RUnlock()
 
 	projectCtx := ""
 	if contextFiles {
 		projectCtx = resources.DetectProjectContext(a.WorkspaceRoot)
+	}
+
+	activeSkills := a.GetActiveSkills()
+	loadedSkills := a.preloadedSkillList()
+	if len(profileSkillNames) > 0 {
+		for _, want := range profileSkillNames {
+			for _, s := range activeSkills {
+				if strings.EqualFold(s.Name, strings.TrimSpace(want)) {
+					loadedSkills = append(loadedSkills, s)
+					break
+				}
+			}
+		}
 	}
 
 	return SystemPromptConfig{
@@ -209,8 +237,8 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, _ bool) SystemPromptC
 		GuidedMode:      a.IsGuidedMode(),
 		SkipObservation: skipObservation,
 		SequentialTools: sequentialTools,
-		Skills:          a.GetActiveSkills(),
-		LoadedSkills:    a.preloadedSkillList(),
+		Skills:          activeSkills,
+		LoadedSkills:    loadedSkills,
 		MemoryContext:   a.LoadMemoryContext(),
 		ProjectContext:  projectCtx,
 		SubagentSummary: a.subagentPromptSummary(),

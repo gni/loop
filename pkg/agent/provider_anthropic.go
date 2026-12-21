@@ -25,51 +25,104 @@ type anthropicEvent struct {
 	} `json:"error"`
 }
 
-func (anthropicProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequestInput) (string, map[string]any, error) {
-	var turns []map[string]any
+type anthropicCacheControl struct {
+	Type string `json:"type"`
+}
+
+type anthropicImageSource struct {
+	Type      string `json:"type"`
+	MediaType string `json:"media_type,omitempty"`
+	Data      string `json:"data,omitempty"`
+	URL       string `json:"url,omitempty"`
+}
+
+type anthropicContentBlock struct {
+	Type         string                 `json:"type"`
+	Text         string                 `json:"text,omitempty"`
+	Thinking     string                 `json:"thinking,omitempty"`
+	Signature    string                 `json:"signature,omitempty"`
+	Source       *anthropicImageSource  `json:"source,omitempty"`
+	ID           string                 `json:"id,omitempty"`
+	Name         string                 `json:"name,omitempty"`
+	Input        map[string]any         `json:"input,omitempty"`
+	ToolUseID    string                 `json:"tool_use_id,omitempty"`
+	Content      any                    `json:"content,omitempty"`
+	IsError      bool                   `json:"is_error,omitempty"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
+}
+
+type anthropicTurn struct {
+	Role    string                  `json:"role"`
+	Content []anthropicContentBlock `json:"content"`
+}
+
+type anthropicTool struct {
+	Name         string                 `json:"name"`
+	Description  string                 `json:"description"`
+	InputSchema  any                    `json:"input_schema"`
+	CacheControl *anthropicCacheControl `json:"cache_control,omitempty"`
+}
+
+type anthropicThinking struct {
+	Type         string `json:"type"`
+	BudgetTokens int    `json:"budget_tokens,omitempty"`
+}
+
+type anthropicRequest struct {
+	Model     string             `json:"model"`
+	Stream    bool               `json:"stream"`
+	Messages  []anthropicTurn    `json:"messages"`
+	System    any                `json:"system"`
+	MaxTokens int                `json:"max_tokens"`
+	Thinking  *anthropicThinking `json:"thinking,omitempty"`
+	Tools     []anthropicTool    `json:"tools,omitempty"`
+}
+
+func anthropicImageBlock(block message.ContentBlock) anthropicContentBlock {
+	source := &anthropicImageSource{Type: "base64", MediaType: block.MimeType, Data: block.Data}
+	if block.URL != "" {
+		source = &anthropicImageSource{Type: "url", URL: block.URL}
+	}
+	return anthropicContentBlock{Type: "image", Source: source}
+}
+
+func (anthropicProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequestInput) (string, any, error) {
+	var turns []anthropicTurn
 	for _, msg := range in.history {
 		role := msg.Role
-		var content []map[string]any
+		var content []anthropicContentBlock
 		if role == "tool" {
 			role = "user"
 			var toolContent any = msg.Content
 			if len(msg.ContentBlocks) > 0 {
-				var blocks []map[string]any
+				var blocks []anthropicContentBlock
 				if msg.Content != "" {
-					blocks = append(blocks, map[string]any{"type": "text", "text": msg.Content})
+					blocks = append(blocks, anthropicContentBlock{Type: "text", Text: msg.Content})
 				}
 				for _, block := range msg.ContentBlocks {
 					if block.Type == "image" {
-						source := map[string]any{"type": "base64", "media_type": block.MimeType, "data": block.Data}
-						if block.URL != "" {
-							source = map[string]any{"type": "url", "url": block.URL}
-						}
-						blocks = append(blocks, map[string]any{"type": "image", "source": source})
+						blocks = append(blocks, anthropicImageBlock(block))
 					}
 				}
 				if len(blocks) > 0 {
 					toolContent = blocks
 				}
 			}
-			content = append(content, map[string]any{"type": "tool_result", "tool_use_id": msg.ToolCallID, "content": toolContent, "is_error": msg.IsError})
+			content = append(content, anthropicContentBlock{Type: "tool_result", ToolUseID: msg.ToolCallID, Content: toolContent, IsError: msg.IsError})
 		} else {
 			for _, block := range msg.ContentBlocks {
 				if block.Type == "thinking" && block.Signature != "" && msg.Provider == p.Config.ActiveProvider && msg.Model == p.Config.Model {
-					content = append(content, map[string]any{"type": "thinking", "thinking": block.Text, "signature": block.Signature})
+					content = append(content, anthropicContentBlock{Type: "thinking", Thinking: block.Text, Signature: block.Signature})
 				}
 			}
 			if msg.Content != "" {
-				content = append(content, map[string]any{"type": "text", "text": msg.Content})
+				content = append(content, anthropicContentBlock{Type: "text", Text: msg.Content})
 			}
 			for _, block := range msg.ContentBlocks {
 				if block.Type == "image" {
-					source := map[string]any{"type": "base64", "media_type": block.MimeType, "data": block.Data}
-					if block.URL != "" {
-						source = map[string]any{"type": "url", "url": block.URL}
-					}
-					content = append(content, map[string]any{"type": "image", "source": source})
+					content = append(content, anthropicImageBlock(block))
 				} else if block.Type == "text" && block.Text != "" {
-					content = append(content, map[string]any{"type": "text", "text": block.Text})
+					content = append(content, anthropicContentBlock{Type: "text", Text: block.Text})
 				}
 			}
 			for _, call := range msg.ToolCalls {
@@ -77,95 +130,93 @@ func (anthropicProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequ
 				if err := json.Unmarshal([]byte(call.Function.Arguments), &arguments); err != nil || arguments == nil {
 					arguments = map[string]any{"_raw_arguments": call.Function.Arguments}
 				}
-				content = append(content, map[string]any{"type": "tool_use", "id": call.ID, "name": call.Function.Name, "input": arguments})
+				content = append(content, anthropicContentBlock{Type: "tool_use", ID: call.ID, Name: call.Function.Name, Input: arguments})
 			}
 		}
 		if len(content) == 0 {
 			continue
 		}
-		if len(turns) > 0 && turns[len(turns)-1]["role"] == role {
-			existing := turns[len(turns)-1]["content"].([]map[string]any)
+		if len(turns) > 0 && turns[len(turns)-1].Role == role {
+			existing := turns[len(turns)-1].Content
 			if role == "assistant" {
 				// Anthropic requires thinking blocks to precede non-thinking blocks
 				// within an assistant turn when consecutive assistant turns merge.
-				var thinkingBlocks, otherBlocks []map[string]any
+				var thinkingBlocks, otherBlocks []anthropicContentBlock
 				for _, blk := range existing {
-					if blk["type"] == "thinking" {
+					if blk.Type == "thinking" {
 						thinkingBlocks = append(thinkingBlocks, blk)
 					} else {
 						otherBlocks = append(otherBlocks, blk)
 					}
 				}
 				for _, blk := range content {
-					if blk["type"] == "thinking" {
+					if blk.Type == "thinking" {
 						thinkingBlocks = append(thinkingBlocks, blk)
 					} else {
 						otherBlocks = append(otherBlocks, blk)
 					}
 				}
-				turns[len(turns)-1]["content"] = append(thinkingBlocks, otherBlocks...)
+				turns[len(turns)-1].Content = append(thinkingBlocks, otherBlocks...)
 			} else {
-				turns[len(turns)-1]["content"] = append(existing, content...)
+				turns[len(turns)-1].Content = append(existing, content...)
 			}
 		} else {
-			turns = append(turns, map[string]any{"role": role, "content": content})
+			turns = append(turns, anthropicTurn{Role: role, Content: content})
 		}
 	}
-	if len(turns) > 0 && turns[0]["role"] != "user" {
-		turns = append([]map[string]any{{
-			"role":    "user",
-			"content": []map[string]any{{"type": "text", "text": "[earlier conversation context omitted]"}},
+	if len(turns) > 0 && turns[0].Role != "user" {
+		turns = append([]anthropicTurn{{
+			Role:    "user",
+			Content: []anthropicContentBlock{{Type: "text", Text: message.OmittedContextPlaceholder}},
 		}}, turns...)
 	}
 
-	definitions := make([]map[string]any, 0, len(in.tools))
+	definitions := make([]anthropicTool, 0, len(in.tools))
 	for _, definition := range in.tools {
 		fn := definition.Function
-		definitions = append(definitions, map[string]any{
-			"name":         fn.Name,
-			"description":  fn.Description,
-			"input_schema": fn.Parameters,
+		definitions = append(definitions, anthropicTool{
+			Name:        fn.Name,
+			Description: fn.Description,
+			InputSchema: fn.Parameters,
 		})
 	}
 
 	systemText := strings.Join(in.system, "\n\n")
 	var systemPayload any = systemText
 	if p.Config != nil && p.Config.PromptCacheBreakpoints {
+		ephemeral := &anthropicCacheControl{Type: message.CacheControlEphemeral}
 		if systemText != "" {
-			systemPayload = []map[string]any{{
-				"type":          "text",
-				"text":          systemText,
-				"cache_control": map[string]any{"type": message.CacheControlEphemeral},
+			systemPayload = []anthropicContentBlock{{
+				Type:         "text",
+				Text:         systemText,
+				CacheControl: ephemeral,
 			}}
 		}
 		if len(definitions) > 0 {
-			definitions[len(definitions)-1]["cache_control"] = map[string]any{"type": message.CacheControlEphemeral}
+			definitions[len(definitions)-1].CacheControl = ephemeral
 		}
 		if len(turns) > 0 {
-			if blocks, ok := turns[len(turns)-1]["content"].([]map[string]any); ok && len(blocks) > 0 {
-				for i := len(blocks) - 1; i >= 0; i-- {
-					if blocks[i]["type"] != "thinking" {
-						blocks[i]["cache_control"] = map[string]any{"type": message.CacheControlEphemeral}
-						break
-					}
+			blocks := turns[len(turns)-1].Content
+			for i := len(blocks) - 1; i >= 0; i-- {
+				if blocks[i].Type != "thinking" {
+					blocks[i].CacheControl = ephemeral
+					break
 				}
 			}
 		}
 	}
 
-	payload := map[string]any{
-		"model":      in.modelName,
-		"stream":     true,
-		"messages":   turns,
-		"system":     systemPayload,
-		"max_tokens": in.maxTokens,
+	payload := anthropicRequest{
+		Model:     in.modelName,
+		Stream:    true,
+		Messages:  turns,
+		System:    systemPayload,
+		MaxTokens: in.maxTokens,
 	}
 	if effort := normalizedReasoningEffort(p.Config); effort == "" || effort == "off" || effort == "none" {
-		modelID := strings.ToLower(in.modelName)
-		if in.hasReasoningCap || strings.Contains(modelID, "claude-3-7") || strings.Contains(modelID, "sonnet-4") || strings.Contains(modelID, "opus-4") || strings.Contains(modelID, "haiku-4") || strings.Contains(modelID, "sonnet-5") || strings.Contains(modelID, "opus-5") || strings.Contains(modelID, "haiku-5") || strings.Contains(modelID, "fable-5") || strings.Contains(modelID, "mythos") {
+		if in.hasReasoningCap && in.canDisableReasoning {
 			// Explicitly disable thinking on models that otherwise enable it by default.
-			// Models with mandatory thinking will reject this instead of silently reasoning.
-			payload["thinking"] = map[string]any{"type": "disabled"}
+			payload.Thinking = &anthropicThinking{Type: "disabled"}
 		}
 	} else if in.maxTokens > 1024 {
 		budget := p.GetLimits().ReasoningTokenBudgets[effort]
@@ -174,10 +225,10 @@ func (anthropicProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequ
 		} else {
 			budget = min(max(budget, 1024), in.maxTokens-1)
 		}
-		payload["thinking"] = map[string]any{"type": "enabled", "budget_tokens": budget}
+		payload.Thinking = &anthropicThinking{Type: "enabled", BudgetTokens: budget}
 	}
 	if len(definitions) > 0 {
-		payload["tools"] = definitions
+		payload.Tools = definitions
 	}
 
 	base := in.base

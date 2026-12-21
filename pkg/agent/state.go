@@ -12,6 +12,7 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 	"loop/pkg/ui/style"
+	"slices"
 )
 
 func (a *Agent) SetActiveSessionID(sessionID string) {
@@ -98,7 +99,7 @@ func (a *Agent) TakePendingTaskCompletions() []string {
 	if len(a.pendingTaskCompletions) == 0 {
 		return nil
 	}
-	out := append([]string(nil), a.pendingTaskCompletions...)
+	out := slices.Clone(a.pendingTaskCompletions)
 	a.pendingTaskCompletions = nil
 	return out
 }

@@ -130,6 +130,26 @@ func (r *HistoryReader) context() context.Context {
 	return context.Background()
 }
 
+func walkBranchReverse(count int, parentOf func(int) string, ids map[string]int) ([]int, error) {
+	var reverse []int
+	for i := count - 1; i >= 0; {
+		reverse = append(reverse, i)
+		parent := parentOf(i)
+		if parent == "" {
+			break
+		}
+		next, ok := ids[parent]
+		if !ok {
+			return nil, fmt.Errorf("session has an invalid entry path")
+		}
+		if len(reverse) >= count {
+			return nil, fmt.Errorf("session has a cyclic entry path")
+		}
+		i = next
+	}
+	return reverse, nil
+}
+
 func (r *HistoryReader) index() error {
 	// Bodies are deliberately absent from this shape. JSON decoding validates
 	// them without retaining their potentially very large content strings.
@@ -152,7 +172,7 @@ func (r *HistoryReader) index() error {
 	ids := make(map[string]int)
 	var prev string
 	var offset int64
-	scanner := newJSONLScanner(contextReader{r.context(), cancellableHistoryInput{io.NewSectionReader(r.file, 0, r.size), &r.cancelled}})
+	scanner := newJSONLScanner(contextReader(r.context(), cancellableHistoryInput{io.NewSectionReader(r.file, 0, r.size), &r.cancelled}))
 	scanner.Split(func(data []byte, atEOF bool) (int, []byte, error) {
 		if i := bytes.IndexByte(data, '\n'); i >= 0 {
 			return i + 1, data[:i], nil
@@ -217,21 +237,9 @@ func (r *HistoryReader) index() error {
 		return err
 	}
 	// Match LeafPath, including branch markers and legacy parent IDs.
-	var reverse []int
-	for i := len(nodes) - 1; i >= 0; {
-		reverse = append(reverse, i)
-		parent := nodes[i].Parent
-		if parent == "" {
-			break
-		}
-		var ok bool
-		i, ok = ids[parent]
-		if !ok {
-			return fmt.Errorf("session has an invalid entry path")
-		}
-		if len(reverse) > len(nodes) {
-			return fmt.Errorf("session has a cyclic entry path")
-		}
+	reverse, err := walkBranchReverse(len(nodes), func(i int) string { return nodes[i].Parent }, ids)
+	if err != nil {
+		return err
 	}
 	var spans []historySpan
 	hasMessages := false

@@ -201,31 +201,7 @@ func unwrapPrivateMaterial(passphrase string, vf *VaultFile) (*Identity, error) 
 }
 
 func writePrivateAtomic(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("create vault directory: %w", err)
-	}
-	tmp, err := os.CreateTemp(dir, ".loop-pqc-*")
-	if err != nil {
-		return fmt.Errorf("create temp vault file: %w", err)
-	}
-	defer os.Remove(tmp.Name())
-	if err := tmp.Chmod(0600); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Sync(); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	return os.Rename(tmp.Name(), path)
+	return storage.AtomicWriteFile(path, data, 0600)
 }
 
 func (v *Vault) persistLocked() error {

@@ -3,6 +3,7 @@ package agent
 import (
 	"fmt"
 	"io"
+	"slices"
 	"sync"
 	"unicode/utf8"
 )
@@ -61,7 +62,7 @@ func (a *Agent) queueTaskOutputLocked(w io.Writer, data []byte) bool {
 			data = data[1:]
 		}
 		// Do not retain the oversized backing allocation through a small tail.
-		data = append([]byte(nil), data...)
+		data = slices.Clone(data)
 		a.taskOutput.dropped = true
 	}
 	for a.taskOutput.bytes+len(data) > maxQueued && len(a.taskOutput.queue) > 0 {

@@ -33,6 +33,7 @@ const (
 type livePrefixDecision struct {
 	kind         livePrefixKind
 	headingLevel int
+	fenceChar    byte
 	fenceLen     int
 	marker       string
 	remainder    string
@@ -49,6 +50,7 @@ type LiveMarkdownRenderer struct {
 
 	inFenceHeader bool
 	fenceHeader   strings.Builder
+	fenceChar     byte
 	fenceLen      int
 	inCodeBlock   bool
 	codeLanguage  string
@@ -150,6 +152,7 @@ func (r *LiveMarkdownRenderer) writeMarkdownRune(current rune, plain *strings.Bu
 			rawPrefix := r.prefix.String()
 			r.prefix.Reset()
 			r.prefix.WriteString(rawPrefix[:len(rawPrefix)-len(decision.remainder)])
+			r.fenceChar = decision.fenceChar
 			r.fenceLen = decision.fenceLen
 			r.inFenceHeader = true
 			r.atLineStart = false
@@ -289,8 +292,9 @@ func (r *LiveMarkdownRenderer) writeCodeRune(current rune, plain *strings.Builde
 	if current == '\n' {
 		line := r.codeLine.String()
 		r.codeLine.Reset()
-		if isClosingCodeFence(line, r.fenceLen) {
+		if isClosingCodeFence(line, r.fenceChar, r.fenceLen) {
 			r.inCodeBlock = false
+			r.fenceChar = 0
 			r.fenceLen = 0
 			r.codeLanguage = ""
 			r.atLineStart = true
@@ -410,7 +414,7 @@ func (r *LiveMarkdownRenderer) Flush() {
 		r.prefix.Reset()
 		r.atLineStart = false
 		trimmed := strings.TrimSpace(prefix)
-		if _, _, isFence := parseOpeningCodeFence(prefix); isFence {
+		if _, _, _, isFence := parseOpeningCodeFence(prefix); isFence {
 			// A bare trailing code fence opens an empty code block, matching batch replay.
 		} else if trimmed == "----" {
 			r.flushPlain(&plain)
@@ -432,7 +436,7 @@ func (r *LiveMarkdownRenderer) Flush() {
 
 	if r.inCodeBlock && !r.codeOverflow && r.codeLine.Len() > 0 {
 		line := r.codeLine.String()
-		if !isClosingCodeFence(line, r.fenceLen) {
+		if !isClosingCodeFence(line, r.fenceChar, r.fenceLen) {
 			r.flushPlain(&plain)
 			r.writeHighlightedCodeLine(line, false)
 		}
@@ -496,9 +500,10 @@ func classifyLivePrefix(prefix string) livePrefixDecision {
 
 	// Handle prefixes that can terminate on newline or trailing whitespace before the generic CR/LF reject.
 	switch body[0] {
-	case '`':
+	case '`', '~':
+		ch := body[0]
 		ticks := 0
-		for ticks < len(body) && body[ticks] == '`' {
+		for ticks < len(body) && body[ticks] == ch {
 			ticks++
 		}
 		if ticks == len(body) {
@@ -510,6 +515,7 @@ func classifyLivePrefix(prefix string) livePrefixDecision {
 		if ticks >= 3 {
 			return livePrefixDecision{
 				kind:      livePrefixFence,
+				fenceChar: ch,
 				fenceLen:  ticks,
 				remainder: body[ticks:],
 			}

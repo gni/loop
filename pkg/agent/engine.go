@@ -15,6 +15,7 @@ import (
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/limits"
 	"loop/pkg/domain/message"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/style"
 )
 
@@ -193,7 +194,7 @@ func (e *TurnEngine) canRunToolInParallel(tc db.ToolCall) bool {
 	if policy.ReadOnly && policy.Parallel {
 		return true
 	}
-	norm := tool.NormalizeName(tc.Function.Name)
+	norm := domaintool.NormalizeName(tc.Function.Name)
 	if norm == "subagent" && policy.Parallel {
 		return true
 	}
@@ -208,7 +209,7 @@ func (e *TurnEngine) parallelMutationTargets(tc db.ToolCall) ([]string, bool) {
 	if e.agent == nil || e.needsInteractiveApproval(tc) {
 		return nil, false
 	}
-	name := tool.NormalizeName(tc.Function.Name)
+	name := domaintool.NormalizeName(tc.Function.Name)
 	var rawPaths []string
 	switch name {
 	case "write":
@@ -257,13 +258,13 @@ func (e *TurnEngine) parallelBatchEnd(calls []db.ToolCall, start int) int {
 	failFast := e.batchFailFastEnabled()
 	if e.canRunToolInParallel(calls[start]) {
 		batchBashDir := ""
-		if tool.NormalizeName(calls[start].Function.Name) == "bash" {
+		if domaintool.NormalizeName(calls[start].Function.Name) == "bash" {
 			batchBashDir = bashtool.ExplicitDir(calls[start].Function.Arguments)
 		}
 		end := start + 1
 		for end < len(calls) {
 			if e.canRunToolInParallel(calls[end]) {
-				if tool.NormalizeName(calls[end].Function.Name) == "bash" {
+				if domaintool.NormalizeName(calls[end].Function.Name) == "bash" {
 					nextDir := bashtool.ExplicitDir(calls[end].Function.Arguments)
 					if nextDir != "" {
 						if batchBashDir != "" && batchBashDir != nextDir {
@@ -317,6 +318,12 @@ func (e *TurnEngine) parallelBatchEnd(calls []db.ToolCall, start int) int {
 func (e *TurnEngine) ensureToolHeaderRendered(idx int, tc db.ToolCall, assistantContent string, isParallel bool, sr StreamRenderer, w io.Writer, theme style.UITheme, render EngineRenderer) {
 	if e.policy.BeforeToolCall != nil {
 		e.policy.BeforeToolCall(idx, tc)
+	}
+	if e.agent != nil && e.agent.UI != nil && e.agent.Inquirer == nil && domaintool.NormalizeName(tc.Function.Name) == "ask_user" {
+		mode := strings.ToLower(strings.TrimSpace(e.agent.LiveSettings().AskUserMode))
+		if mode != "auto_recommended" && mode != "disabled" {
+			return
+		}
 	}
 	if isParallel {
 		if sr.GetToolTitleLineNumber(idx) == -1 {

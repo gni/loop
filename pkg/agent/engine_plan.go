@@ -1,16 +1,15 @@
 package agent
 
 import (
-	"context"
 	"errors"
 	"fmt"
-	"io"
 	"strings"
 
 	"loop/pkg/agent/run"
 	"loop/pkg/agent/tool"
 	bashtool "loop/pkg/agent/tool/bash"
 	"loop/pkg/db"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/style"
 )
 
@@ -32,20 +31,14 @@ type callPlan struct {
 }
 
 func (e *TurnEngine) prepareToolCallPlan(
-	ctx context.Context,
+	tcx turnCallContext,
 	idx int,
 	tc db.ToolCall,
 	remainingCalls []db.ToolCall,
-	assistantContent string,
 	isParallel bool,
 	deferPresentation bool,
-	sink HistorySink,
-	sr StreamRenderer,
-	loader EngineLoader,
-	w io.Writer,
-	theme style.UITheme,
-	render EngineRenderer,
 ) (plan callPlan, halted bool, aborted bool) {
+	ctx, sink, sr, loader, w, theme, render, assistantContent := tcx.ctx, tcx.sink, tcx.sr, tcx.loader, tcx.w, tcx.theme, tcx.render, tcx.assistantContent
 	plan = callPlan{call: tc}
 	e.agent.emit(Event{Type: "tool_execution_start", SessionID: e.policy.SessionKey, ToolCall: &tc})
 	if ctx.Err() != nil {
@@ -57,7 +50,7 @@ func (e *TurnEngine) prepareToolCallPlan(
 		// during execution. Its completion is shown beside its own preview.
 		inlineResult := false
 		if tc.Function.Name == "write" || tc.Function.Name == "edit" {
-			if pending, ok := sr.(interface{ HasPendingWriteResult(int) bool }); ok {
+			if pending, ok := sr.(PendingWriteQuery); ok {
 				inlineResult = pending.HasPendingWriteResult(idx)
 			}
 		}
@@ -117,7 +110,7 @@ func (e *TurnEngine) prepareToolCallPlan(
 		return plan, false, false
 	}
 	if e.agent.Registry.IsDisabled(tc.Function.Name) {
-		if tool.NormalizeName(tc.Function.Name) == "ask_user" {
+		if domaintool.NormalizeName(tc.Function.Name) == "ask_user" {
 			plan.toolErr = fmt.Errorf("tool %q is disabled; ask the user directly in plain text instead", tc.Function.Name)
 		} else {
 			plan.toolErr = fmt.Errorf("tool %q is disabled", tc.Function.Name)
@@ -172,7 +165,7 @@ func (e *TurnEngine) prepareToolCallPlan(
 		plan.output = gateErr.Error()
 		plan.skipped = true
 		if errors.Is(gateErr, errGuidedPlanAborted) {
-			e.emitRejectedToolCall(idx, tc, plan.output, true, bodyStreamed, sink, sr, w, theme, render, false)
+			e.emitRejectedToolCall(tcx, idx, tc, plan.output, true, bodyStreamed, false)
 			return plan, false, true
 		}
 		return plan, false, false
@@ -191,7 +184,7 @@ func (e *TurnEngine) prepareToolCallPlan(
 			return plan, true, false
 		}
 		if shouldAbort {
-			e.emitRejectedToolCall(idx, tc, rejOutput, !approvalRendered, bodyStreamed, sink, sr, w, theme, render, false)
+			e.emitRejectedToolCall(tcx, idx, tc, rejOutput, !approvalRendered, bodyStreamed, false)
 			return plan, false, true
 		}
 		plan.toolErr = approvalErr
@@ -228,9 +221,9 @@ func (e *TurnEngine) isBatchReadOnlyCall(tc db.ToolCall) bool {
 	if e.agent != nil && e.agent.Registry != nil && e.agent.Registry.Policy(tc.Function.Name, tc.Function.Arguments).ReadOnly {
 		return true
 	}
-	return tool.NormalizeName(tc.Function.Name) == "bash" && bashtool.IsReadOnlyArguments(tc.Function.Arguments)
+	return domaintool.NormalizeName(tc.Function.Name) == "bash" && bashtool.IsReadOnlyArguments(tc.Function.Arguments)
 }
 
 func (e *TurnEngine) isBatchVerificationCall(tc db.ToolCall) bool {
-	return tool.NormalizeName(tc.Function.Name) == "bash" && bashtool.IsVerificationArguments(tc.Function.Arguments)
+	return domaintool.NormalizeName(tc.Function.Name) == "bash" && bashtool.IsVerificationArguments(tc.Function.Arguments)
 }

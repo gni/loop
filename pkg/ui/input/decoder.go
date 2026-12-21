@@ -88,9 +88,10 @@ func skipEscapeBytes(data []byte, start int) int {
 			}
 		}
 	case ']', 'P', 'X', '^', '_':
+		introducer := data[i]
 		i++
 		for i < len(data) {
-			if data[i] == '\a' {
+			if introducer == ']' && data[i] == '\a' {
 				return i + 1
 			}
 			if data[i] == '\x1b' && i+1 < len(data) && data[i+1] == '\\' {
@@ -113,6 +114,99 @@ func skipEscapeBytes(data []byte, start int) int {
 	return i
 }
 
+// ConsumeEscapeBytes returns the length of a single terminal escape sequence
+// starting at data[0] == 0x1b, and reports whether it was a bare Escape key.
+func ConsumeEscapeBytes(data []byte) (int, bool) {
+	if len(data) <= 1 {
+		return len(data), true
+	}
+	switch data[1] {
+	case '[':
+		if len(data) == 2 {
+			return 2, false
+		}
+		if data[2] == 'M' {
+			return min(len(data), 6), false
+		}
+		if data[2] == '[' {
+			return min(len(data), 4), false
+		}
+	case 'O':
+		return min(len(data), 3), false
+	}
+	return skipEscapeBytes(data, 0), false
+}
+
+// TimeoutReader reads bytes from a channel with a single reusable timer.
+type TimeoutReader struct {
+	ctx     context.Context
+	rawChan <-chan byte
+	pending *[]byte
+	timer   *time.Timer
+}
+
+// NewTimeoutReader returns a byte reader backed by rawChan and optional pushback buffer.
+func NewTimeoutReader(ctx context.Context, rawChan <-chan byte, pending *[]byte) TimeoutReader {
+	return TimeoutReader{
+		ctx:     ctx,
+		rawChan: rawChan,
+		pending: pending,
+	}
+}
+
+// Stop releases the underlying timer if one was allocated.
+func (r *TimeoutReader) Stop() {
+	if r.timer != nil {
+		r.timer.Stop()
+	}
+}
+
+// Next waits up to d for a byte, returning (byte, channelOpen, gotInTime).
+func (r *TimeoutReader) Next(d time.Duration) (byte, bool, bool) {
+	if r.pending != nil && len(*r.pending) > 0 {
+		b := (*r.pending)[0]
+		*r.pending = (*r.pending)[1:]
+		return b, true, true
+	}
+	if r.timer == nil {
+		r.timer = time.NewTimer(d)
+	} else {
+		r.timer.Reset(d)
+	}
+	var done <-chan struct{}
+	if r.ctx != nil {
+		done = r.ctx.Done()
+	}
+	select {
+	case <-done:
+		r.timer.Stop()
+		return 0, false, false
+	case b, ok := <-r.rawChan:
+		r.timer.Stop()
+		return b, ok, true
+	case <-r.timer.C:
+		return 0, false, false
+	}
+}
+
+func (r *TimeoutReader) nextBlocking() (byte, bool) {
+	if r.pending != nil && len(*r.pending) > 0 {
+		b := (*r.pending)[0]
+		*r.pending = (*r.pending)[1:]
+		return b, true
+	}
+	var done <-chan struct{}
+	if r.ctx != nil {
+		done = r.ctx.Done()
+	}
+	select {
+	case <-done:
+		return 0, false
+	case b, ok := <-r.rawChan:
+		return b, ok
+	}
+}
+
 // ReadToken reads and frames exactly one complete terminal input token from rawChan,
 // respecting ctx cancellation, UTF-8 continuation validation, complete CSI/SS3/mouse/
 // OSC/DCS/APC boundaries, bounded bracketed paste, and a single ESC disambiguation timer.
@@ -120,50 +214,8 @@ func ReadToken(ctx context.Context, rawChan <-chan byte, pending *[]byte, escTim
 	if escTimeout <= 0 {
 		escTimeout = limits.EscapeDisambiguation()
 	}
-
-	nextByte := func() (byte, bool) {
-		if pending != nil && len(*pending) > 0 {
-			b := (*pending)[0]
-			*pending = (*pending)[1:]
-			return b, true
-		}
-		if ctx != nil {
-			select {
-			case <-ctx.Done():
-				return 0, false
-			case b, ok := <-rawChan:
-				return b, ok
-			}
-		}
-		b, ok := <-rawChan
-		return b, ok
-	}
-
-	nextByteWithTimeout := func(d time.Duration) (byte, bool, bool) {
-		if pending != nil && len(*pending) > 0 {
-			b := (*pending)[0]
-			*pending = (*pending)[1:]
-			return b, true, true
-		}
-		timer := time.NewTimer(d)
-		defer timer.Stop()
-		if ctx != nil {
-			select {
-			case <-ctx.Done():
-				return 0, false, false
-			case b, ok := <-rawChan:
-				return b, ok, true
-			case <-timer.C:
-				return 0, false, false
-			}
-		}
-		select {
-		case b, ok := <-rawChan:
-			return b, ok, true
-		case <-timer.C:
-			return 0, false, false
-		}
-	}
+	tr := NewTimeoutReader(ctx, rawChan, pending)
+	defer tr.Stop()
 
 	unread := func(b byte) {
 		if pending != nil {
@@ -171,7 +223,7 @@ func ReadToken(ctx context.Context, rawChan <-chan byte, pending *[]byte, escTim
 		}
 	}
 
-	first, ok := nextByte()
+	first, ok := tr.nextBlocking()
 	if !ok {
 		return Token{}, false
 	}
@@ -188,7 +240,7 @@ func ReadToken(ctx context.Context, rawChan <-chan byte, pending *[]byte, escTim
 		buf := make([]byte, 1, want)
 		buf[0] = first
 		for len(buf) < want {
-			cont, got, inTime := nextByteWithTimeout(escTimeout)
+			cont, got, inTime := tr.Next(escTimeout)
 			if !inTime || !got {
 				break
 			}
@@ -203,16 +255,16 @@ func ReadToken(ctx context.Context, rawChan <-chan byte, pending *[]byte, escTim
 	}
 
 	// ESC sequence framing with a single disambiguation timeout.
-	second, got, inTime := nextByteWithTimeout(escTimeout)
+	second, got, inTime := tr.Next(escTimeout)
 	if !inTime || !got {
 		return Token{Kind: TokenEscape, Raw: []byte{'\x1b'}}, true
 	}
 
 	switch second {
 	case '[':
-		return readCSIToken(ctx, nextByteWithTimeout, escTimeout)
+		return readCSIToken(ctx, tr.Next, escTimeout)
 	case 'O':
-		third, got3, inTime3 := nextByteWithTimeout(escTimeout)
+		third, got3, inTime3 := tr.Next(escTimeout)
 		if !inTime3 || !got3 {
 			return Token{Kind: TokenAltKey, Raw: []byte{'\x1b', 'O'}}, true
 		}
@@ -222,7 +274,7 @@ func ReadToken(ctx context.Context, rawChan <-chan byte, pending *[]byte, escTim
 		b := third
 		if !(b >= 0x40 && b <= 0x7e) && ((b >= '0' && b <= '9') || b == ';') {
 			for len(seq) < 16 && !(b >= 0x40 && b <= 0x7e) {
-				nb, ngot, ninTime := nextByteWithTimeout(escTimeout)
+				nb, ngot, ninTime := tr.Next(escTimeout)
 				if !ninTime || !ngot {
 					break
 				}
@@ -237,7 +289,7 @@ func ReadToken(ctx context.Context, rawChan <-chan byte, pending *[]byte, escTim
 		return Token{Kind: TokenSS3, Raw: seq}, true
 	case ']', 'P', 'X', '^', '_':
 		// Consume terminal string responses (OSC/DCS/SOS/PM/APC) cleanly so payloads never leak.
-		consumeStringSequence(nextByteWithTimeout, second, escTimeout)
+		ConsumeStringSequence(tr.Next, second, escTimeout)
 		return Token{Kind: TokenIgnored}, true
 	default:
 		// Alt+<key> or Alt+<UTF-8 rune>.
@@ -245,7 +297,7 @@ func ReadToken(ctx context.Context, rawChan <-chan byte, pending *[]byte, escTim
 		if second >= 0x80 {
 			want := utf8SequenceLength(second)
 			for len(seq)-1 < want {
-				cont, g, it := nextByteWithTimeout(escTimeout)
+				cont, g, it := tr.Next(escTimeout)
 				if !it || !g {
 					break
 				}
@@ -260,15 +312,43 @@ func ReadToken(ctx context.Context, rawChan <-chan byte, pending *[]byte, escTim
 	}
 }
 
-func readCSIToken(ctx context.Context, nextTimeout func(time.Duration) (byte, bool, bool), timeout time.Duration) (Token, bool) {
+// ReadEscapeSequence frames one escape sequence beginning with esc that has
+// already been consumed, returning (sequence, hasFollowup).
+func ReadEscapeSequence(nextTimeout func(time.Duration) (byte, bool, bool), esc byte, timeout time.Duration) ([]byte, bool) {
+	if timeout <= 0 {
+		timeout = limits.EscapeDisambiguation()
+	}
+	next, got, inTime := nextTimeout(timeout)
+	if !inTime || !got {
+		return []byte{esc}, false
+	}
+	switch next {
+	case '[':
+		return readCSIBytes(nextTimeout, timeout), true
+	case 'O':
+		seq := []byte{esc, 'O'}
+		if third, got3, inTime3 := nextTimeout(timeout); inTime3 && got3 {
+			seq = append(seq, third)
+		}
+		return seq, true
+	case ']', 'P', 'X', '^', '_':
+		ConsumeStringSequence(nextTimeout, next, timeout)
+		return []byte{esc, next}, true
+	default:
+		return []byte{esc, next}, true
+	}
+}
+
+func readCSIBytes(nextTimeout func(time.Duration) (byte, bool, bool), timeout time.Duration) []byte {
 	seq := make([]byte, 2, 16)
 	seq[0] = '\x1b'
 	seq[1] = '['
 
-	// Read first parameter/introducer byte to detect X10 mouse (\x1b[M + 3 raw bytes).
+	// Read first parameter/introducer byte to detect X10 mouse (\x1b[M + 3 raw bytes)
+	// and Linux console double-bracket function keys (\x1b[[A..E).
 	b, got, inTime := nextTimeout(timeout)
 	if !inTime || !got {
-		return Token{Kind: TokenAltKey, Raw: seq}, true
+		return seq
 	}
 	seq = append(seq, b)
 	if b == 'M' {
@@ -279,7 +359,13 @@ func readCSIToken(ctx context.Context, nextTimeout func(time.Duration) (byte, bo
 			}
 			seq = append(seq, mb)
 		}
-		return Token{Kind: TokenMouse, Raw: seq}, true
+		return seq
+	}
+	if b == '[' {
+		if extra, egot, einTime := nextTimeout(timeout); einTime && egot {
+			seq = append(seq, extra)
+		}
+		return seq
 	}
 
 	// Read remaining CSI parameter/intermediate bytes until final byte 0x40..0x7E.
@@ -291,10 +377,21 @@ func readCSIToken(ctx context.Context, nextTimeout func(time.Duration) (byte, bo
 		seq = append(seq, nb)
 		b = nb
 	}
+	return seq
+}
+
+func readCSIToken(ctx context.Context, nextTimeout func(time.Duration) (byte, bool, bool), timeout time.Duration) (Token, bool) {
+	seq := readCSIBytes(nextTimeout, timeout)
+	if len(seq) == 2 {
+		return Token{Kind: TokenAltKey, Raw: seq}, true
+	}
+	if seq[2] == 'M' {
+		return Token{Kind: TokenMouse, Raw: seq}, true
+	}
 
 	// Bracketed paste framing (\x1b[200~ ... \x1b[201~) with size cap and cancellation.
 	if bytes.Equal(seq, []byte(BracketedPasteStart)) {
-		pasted, complete := readBracketedPasteBody(ctx, nextTimeout)
+		pasted, complete := ReadBracketedPaste(ctx, nextTimeout, 2*time.Second)
 		if !complete && ctx != nil && ctx.Err() != nil {
 			return Token{}, false
 		}
@@ -313,11 +410,15 @@ func readCSIToken(ctx context.Context, nextTimeout func(time.Duration) (byte, bo
 	return Token{Kind: TokenCSI, Raw: seq}, true
 }
 
-func readBracketedPasteBody(ctx context.Context, nextTimeout func(time.Duration) (byte, bool, bool)) ([]byte, bool) {
+// ReadBracketedPaste accumulates bracketed paste bytes up to MaxPasteBytes
+// until BracketedPasteEnd arrives, ctx cancels, or idleLimit elapses.
+func ReadBracketedPaste(ctx context.Context, nextTimeout func(time.Duration) (byte, bool, bool), idleLimit time.Duration) ([]byte, bool) {
+	if idleLimit <= 0 {
+		idleLimit = 2 * time.Second
+	}
 	endSeq := []byte(BracketedPasteEnd)
 	var body []byte
 	var tail []byte
-	const idleLimit = 2 * time.Second
 	for {
 		if ctx != nil && ctx.Err() != nil {
 			return body, false
@@ -352,7 +453,9 @@ func appendLimited(dst, src []byte) []byte {
 	return append(dst, src...)
 }
 
-func consumeStringSequence(nextTimeout func(time.Duration) (byte, bool, bool), introducer byte, timeout time.Duration) {
+// ConsumeStringSequence drains OSC/DCS/SOS/PM/APC terminal string payloads
+// until ST (ESC \), BEL (for OSC ']'), timeout, or the 4096-byte bound.
+func ConsumeStringSequence(nextTimeout func(time.Duration) (byte, bool, bool), introducer byte, timeout time.Duration) {
 	const maxSeqBytes = 4096
 	prevEsc := false
 	for range maxSeqBytes {

@@ -14,16 +14,6 @@ import (
 	"loop/pkg/ui/style"
 )
 
-func formatAttachmentSize(size int) string {
-	if size >= 1<<20 {
-		return fmt.Sprintf("%.1f MiB", float64(size)/(1<<20))
-	}
-	if size >= 1024 {
-		return fmt.Sprintf("%.1f KiB", float64(size)/1024.0)
-	}
-	return fmt.Sprintf("%d B", size)
-}
-
 func displayAttachmentPath(workspace, resolved string) string {
 	if workspace != "" {
 		if rel, err := filepath.Rel(workspace, resolved); err == nil && rel != "" && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator)) {
@@ -60,7 +50,7 @@ func handleAttachCommand(a *agent.Agent, rawArgs string, theme style.UITheme, w 
 			if att.Block.MimeType != "" {
 				kind = att.Block.MimeType
 			}
-			fmt.Fprintf(w, "  %d. %s (%s, %s)\n", i+1, displayAttachmentPath(a.GetWorkspaceRoot(), att.Path), kind, formatAttachmentSize(att.Size))
+			fmt.Fprintf(w, "  %d. %s (%s, %s)\n", i+1, displayAttachmentPath(a.GetWorkspaceRoot(), att.Path), kind, style.FormatBytes(att.Size))
 		}
 		return
 	}
@@ -102,10 +92,10 @@ func handleAttachCommand(a *agent.Agent, rawArgs string, theme style.UITheme, w 
 		if block.Type == "image" {
 			attachedImages = true
 			fmt.Fprintf(w, "%s %s (%s, %s); will be sent with your next prompt.\n",
-				okStyle.Render("attached image:"), displayPath, block.MimeType, formatAttachmentSize(size))
+				okStyle.Render("attached image:"), displayPath, block.MimeType, style.FormatBytes(size))
 		} else {
 			fmt.Fprintf(w, "%s %s (%s); will be sent with your next prompt.\n",
-				okStyle.Render("attached file:"), displayPath, formatAttachmentSize(size))
+				okStyle.Render("attached file:"), displayPath, style.FormatBytes(size))
 		}
 	}
 	if attachedImages {

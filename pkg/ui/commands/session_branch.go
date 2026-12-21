@@ -16,10 +16,7 @@ import (
 )
 
 func shortEntryID(id string) string {
-	if len(id) > 8 {
-		return id[:8]
-	}
-	return id
+	return style.TruncateRunes(id, 8)
 }
 
 var (
@@ -131,7 +128,7 @@ func handleBranchCommand(
 		ui.RedrawScreen(w, a, kiReader)
 	}
 
-	fmt.Fprintf(w, "switched active branch to entry %s (%d message(s) in context).\n", shortEntryID(targetID), len(*messages))
+	fmt.Fprintf(w, "switched active branch to entry %s (%d message(s) in context).\n", shortEntryID(targetID), len(projected))
 	ui.DrawStatusBar(os.Stderr, *theme)
 }
 

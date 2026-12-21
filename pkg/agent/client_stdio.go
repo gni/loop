@@ -11,34 +11,17 @@ import (
 	"time"
 
 	"loop/pkg/process"
+	"loop/pkg/storage"
 )
 
 const maxMCPStdioLineBytes = 8 << 20
 
 func readBoundedMCPStdioLine(reader *bufio.Reader) (string, bool, error) {
-	var buf []byte
-	tooLong := false
-	for {
-		chunk, err := reader.ReadSlice('\n')
-		if !tooLong {
-			if len(buf)+len(chunk) > maxMCPStdioLineBytes {
-				tooLong = true
-				buf = nil
-			} else if len(chunk) > 0 {
-				buf = append(buf, chunk...)
-			}
-		}
-		if err == bufio.ErrBufferFull {
-			continue
-		}
-		if err != nil {
-			if errors.Is(err, io.EOF) && (len(buf) > 0 || tooLong) {
-				return string(buf), tooLong, io.EOF
-			}
-			return "", tooLong, err
-		}
-		return string(buf), tooLong, nil
+	line, err := storage.ReadBoundedLine(reader, maxMCPStdioLineBytes)
+	if errors.Is(err, storage.ErrLineTooLong) {
+		return "", true, nil
 	}
+	return string(line), false, err
 }
 
 func (c *mcpClient) startStdio() error {

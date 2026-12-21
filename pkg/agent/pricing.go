@@ -2,7 +2,6 @@ package agent
 
 import (
 	"sort"
-	"strings"
 
 	"loop/pkg/config"
 	"loop/pkg/db"
@@ -153,7 +152,7 @@ func (a *Agent) summarizeMessagesUsage(messages []db.Message, includeSubagents, 
 
 	sawNonSlash := false
 	for i, m := range compacted {
-		if strings.HasPrefix(m.Content, "[user manually executed slash command:") {
+		if m.IsManualSlashCommand() {
 			continue
 		}
 		isFirstMsg := !sawNonSlash
@@ -166,11 +165,7 @@ func (a *Agent) summarizeMessagesUsage(messages []db.Message, includeSubagents, 
 			runningContextEst = systemTokens + toolTokens + msgEst
 			prevPrefixEst = 0
 			prevProvider, prevModel = "", ""
-			if m.CompactionTailMessages > 0 {
-				compactionBoundary = max(compactionBoundary, i+m.CompactionTailMessages)
-			} else {
-				compactionBoundary = len(compacted)
-			}
+			compactionBoundary = advanceCompactionBoundary(compactionBoundary, i, len(compacted), m)
 		}
 
 		inTok, outTok, crTok, cwTok := m.PromptTokens, m.CompletionTokens, m.CacheReadTokens, m.CacheWriteTokens
@@ -415,7 +410,7 @@ func estimateLivePromptCacheRead(messages []db.Message, promptEst, toolTokens in
 
 	sawNonSlash := false
 	for i, m := range compacted {
-		if strings.HasPrefix(m.Content, "[user manually executed slash command:") {
+		if m.IsManualSlashCommand() {
 			continue
 		}
 		isFirstMsg := !sawNonSlash
@@ -431,11 +426,7 @@ func estimateLivePromptCacheRead(messages []db.Message, promptEst, toolTokens in
 			measuredTurns = 0
 			sawCacheRead = false
 			lastProvider, lastModel = "", ""
-			if m.CompactionTailMessages > 0 {
-				compactionBoundary = max(compactionBoundary, i+m.CompactionTailMessages)
-			} else {
-				compactionBoundary = len(compacted)
-			}
+			compactionBoundary = advanceCompactionBoundary(compactionBoundary, i, len(compacted), m)
 			continue
 		}
 		if m.Role == "assistant" && i > compactionBoundary {

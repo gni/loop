@@ -18,16 +18,7 @@ func (d discardSizedWriter) Write(p []byte) (int, error) { return len(p), nil }
 func (d discardSizedWriter) MarkdownWidth() int          { return d.width }
 
 func (sr *StreamRenderer) rehydrateLiveThinkingLocked() {
-	rebuilt := markdown.NewLiveThinkingMarkdownRenderer(discardSizedWriter{width: markdown.RenderWidth(sr.w)}, sr.theme)
-	if len(sr.liveReplayEvents) > 0 {
-		last := sr.liveReplayEvents[len(sr.liveReplayEvents)-1]
-		if last.kind == "reasoning" {
-			rebuilt.Write(last.text)
-		}
-	}
-	rebuilt.SetWriter(sr.w)
-	sr.liveThinking = rebuilt
-	sr.reasoningEndedWithNewline = sr.liveThinking.EndedWithNewline()
+	sr.liveThinking, sr.reasoningEndedWithNewline = sr.rehydrateLiveRendererLocked("reasoning", markdown.NewLiveThinkingMarkdownRenderer)
 }
 
 func (sr *StreamRenderer) WriteReasoning(chunk string) {

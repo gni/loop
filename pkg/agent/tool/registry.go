@@ -7,6 +7,7 @@ import (
 	"sync"
 
 	domaintool "loop/pkg/domain/tool"
+	"slices"
 )
 
 type SchemaProp = domaintool.SchemaProp
@@ -64,7 +65,7 @@ func (r *ToolRegistry) Register(t ToolExecutor) {
 
 func (r *ToolRegistry) Unregister(name string) {
 	trimmed := strings.TrimSpace(name)
-	norm := NormalizeName(trimmed)
+	norm := domaintool.NormalizeName(trimmed)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, key := range []string{name, trimmed, norm} {
@@ -103,7 +104,7 @@ func (r *ToolRegistry) Disable(names ...string) {
 		if trimmed == "" {
 			continue
 		}
-		norm := NormalizeName(trimmed)
+		norm := domaintool.NormalizeName(trimmed)
 		r.disabled[norm] = true
 	}
 }
@@ -120,7 +121,7 @@ func (r *ToolRegistry) Enable(names ...string) {
 		if trimmed == "" {
 			continue
 		}
-		norm := NormalizeName(trimmed)
+		norm := domaintool.NormalizeName(trimmed)
 		delete(r.disabled, norm)
 		delete(r.disabled, trimmed)
 	}
@@ -141,7 +142,7 @@ func (r *ToolRegistry) IsDisabled(name string) bool {
 		return false
 	}
 	trimmed := strings.TrimSpace(name)
-	return r.disabled[trimmed] || r.disabled[NormalizeName(trimmed)]
+	return r.disabled[trimmed] || r.disabled[domaintool.NormalizeName(trimmed)]
 }
 
 // GetDisabledTools returns a sorted list of unique disabled tool names.
@@ -151,13 +152,13 @@ func (r *ToolRegistry) GetDisabledTools() []string {
 	var list []string
 	seen := make(map[string]bool)
 	for name := range r.disabled {
-		norm := NormalizeName(name)
+		norm := domaintool.NormalizeName(name)
 		if !seen[norm] {
 			seen[norm] = true
 			list = append(list, norm)
 		}
 	}
-	sort.Strings(list)
+	slices.Sort(list)
 	return list
 }
 
@@ -167,9 +168,9 @@ func IsAllowedTool(name string, allowlist []string) bool {
 	if allowlist == nil {
 		return true
 	}
-	normalized := NormalizeName(name)
+	normalized := domaintool.NormalizeName(name)
 	for _, allowed := range allowlist {
-		if allowed == name || NormalizeName(allowed) == normalized {
+		if allowed == name || domaintool.NormalizeName(allowed) == normalized {
 			return true
 		}
 	}
@@ -183,7 +184,7 @@ func (r *ToolRegistry) Lookup(name string) (ToolExecutor, bool) {
 	if executor, exists := r.tools[name]; exists {
 		return executor, true
 	}
-	norm := NormalizeName(name)
+	norm := domaintool.NormalizeName(name)
 	if executor, exists := r.tools[norm]; exists {
 		return executor, true
 	}
@@ -217,7 +218,7 @@ func (r *ToolRegistry) filteredExecutors(allowlist []string, includeHidden bool)
 
 	all := make([]ToolExecutor, 0, len(r.tools))
 	for name, executor := range r.tools {
-		norm := NormalizeName(name)
+		norm := domaintool.NormalizeName(name)
 		if r.disabled[name] || r.disabled[norm] || (!includeHidden && (r.hidden[name] || r.hidden[norm])) || !IsAllowedTool(name, allowlist) {
 			continue
 		}
@@ -254,13 +255,13 @@ func (r *ToolRegistry) Hide(name string) {
 	if r.hidden == nil {
 		r.hidden = make(map[string]bool)
 	}
-	r.hidden[NormalizeName(name)] = true
-	delete(r.exposed, NormalizeName(name))
+	r.hidden[domaintool.NormalizeName(name)] = true
+	delete(r.exposed, domaintool.NormalizeName(name))
 }
 
 // Expose reports whether discovery added a tool to the exposed set.
 func (r *ToolRegistry) Expose(name string) bool {
-	name = NormalizeName(name)
+	name = domaintool.NormalizeName(name)
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.exposed[name] {
@@ -278,7 +279,7 @@ func (r *ToolRegistry) Expose(name string) bool {
 func (r *ToolRegistry) IsExposed(name string) bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
-	return r.exposed[NormalizeName(name)]
+	return r.exposed[domaintool.NormalizeName(name)]
 }
 
 // IsHidden reports whether a tool was explicitly hidden pending search_tools discovery.
@@ -289,7 +290,7 @@ func (r *ToolRegistry) IsHidden(name string) bool {
 		return false
 	}
 	trimmed := strings.TrimSpace(name)
-	return r.hidden[trimmed] || r.hidden[NormalizeName(trimmed)]
+	return r.hidden[trimmed] || r.hidden[domaintool.NormalizeName(trimmed)]
 }
 
 func (r *ToolRegistry) ReplacePrefix(prefix string, executors map[string]ToolExecutor) {

@@ -16,23 +16,49 @@ var grepSourceLine = regexp.MustCompile(`^(.+?):([0-9]+)([:-]) (.*)$`)
 var bashGrepSourceLine = regexp.MustCompile(`^([^:\s][^:]*):([0-9]+)([:-])(.*)$`)
 
 func HighlightGrepBody(body string, theme style.UITheme) string {
+	return highlightGrepBody(body, theme, false)
+}
+
+func highlightGrepBody(body string, theme style.UITheme, bashStyle bool) string {
 	if style.IsSyntaxDisabled(theme.ChromaStyle) || style.ChromaFormatterName() == "" || len(body) > maxHighlightBytes {
 		return body
 	}
 	var result strings.Builder
+	result.Grow(len(body))
 	var previousPath, prefix, language string
 	previousLine := 0
+	var pathStyle, metaStyle, textStyle style.Style
+	if bashStyle {
+		pathStyle = style.NewStyle().Foreground(theme.Secondary)
+		metaStyle = style.NewStyle().Foreground(theme.TextMuted)
+	} else {
+		textStyle = style.NewStyle().Foreground(theme.Text)
+	}
 	for _, raw := range strings.SplitAfter(body, "\n") {
-		line := strings.TrimSuffix(raw, "\n")
-		match := grepSourceLine.FindStringSubmatchIndex(line)
-		if match == nil {
-			result.WriteString(raw)
-			previousPath, prefix = "", ""
+		if raw == "" {
 			continue
 		}
-		path := line[match[2]:match[3]]
-		number, err := strconv.Atoi(line[match[4]:match[5]])
-		if err != nil || number < 1 {
+		line := strings.TrimSuffix(raw, "\n")
+		cr := ""
+		if bashStyle {
+			if before, ok := strings.CutSuffix(line, "\r"); ok {
+				line = before
+				cr = "\r"
+			}
+		}
+		nl := raw[len(line)+len(cr):]
+		var path string
+		var number, codeStart int
+		var ok bool
+		if bashStyle {
+			path, number, codeStart, ok = parseBashGrepLine(line)
+		} else if match := grepSourceLine.FindStringSubmatchIndex(line); match != nil {
+			path = line[match[2]:match[3]]
+			if n, err := strconv.Atoi(line[match[4]:match[5]]); err == nil && n >= 1 {
+				number, codeStart, ok = n, match[8], true
+			}
+		}
+		if !ok {
 			result.WriteString(raw)
 			previousPath, prefix = "", ""
 			continue
@@ -43,12 +69,21 @@ func HighlightGrepBody(body string, theme style.UITheme) string {
 		if path != previousPath || number != previousLine+1 {
 			prefix = ""
 		}
-		code := line[match[8]:match[9]]
-		colored := highlightSyntaxFragment(prefix, code, language, theme.ChromaStyle)
-		if colored != code {
-			result.WriteString(style.NewStyle().Foreground(theme.Text).Render(line[:match[8]]))
-			result.WriteString(colored)
-			result.WriteString(raw[len(line):])
+		code := line[codeStart:]
+		coloredCode := highlightSyntaxFragment(prefix, code, language, theme.ChromaStyle)
+		if bashStyle {
+			coloredLine := pathStyle.Render(path) + metaStyle.Render(line[len(path):codeStart]) + coloredCode
+			if style.StripAnsi(coloredLine) == line {
+				result.WriteString(coloredLine)
+				result.WriteString(cr)
+				result.WriteString(nl)
+			} else {
+				result.WriteString(raw)
+			}
+		} else if coloredCode != code {
+			result.WriteString(textStyle.Render(line[:codeStart]))
+			result.WriteString(coloredCode)
+			result.WriteString(nl)
 		} else {
 			result.WriteString(raw)
 		}
@@ -102,50 +137,5 @@ func parseBashGrepLine(line string) (path string, lineNo int, codeStart int, ok 
 // HighlightBashGrepBody highlights grep/rg/git-grep output from bash commands,
 // styling file:line: prefixes separately from syntax-highlighted code content.
 func HighlightBashGrepBody(body string, theme style.UITheme) string {
-	if style.IsSyntaxDisabled(theme.ChromaStyle) || style.ChromaFormatterName() == "" || len(body) > maxHighlightBytes {
-		return body
-	}
-	var result strings.Builder
-	result.Grow(len(body))
-	var previousPath, prefix, language string
-	previousLine := 0
-	pathStyle := style.NewStyle().Foreground(theme.Secondary)
-	metaStyle := style.NewStyle().Foreground(theme.TextMuted)
-	for _, raw := range strings.SplitAfter(body, "\n") {
-		if raw == "" {
-			continue
-		}
-		line := strings.TrimSuffix(raw, "\n")
-		cr := ""
-		if before, ok := strings.CutSuffix(line, "\r"); ok {
-			line = before
-			cr = "\r"
-		}
-		nl := raw[len(line)+len(cr):]
-		path, number, codeStart, ok := parseBashGrepLine(line)
-		if !ok {
-			result.WriteString(raw)
-			previousPath, prefix = "", ""
-			continue
-		}
-		if path != previousPath {
-			language = ResolveSyntaxLanguage(path, "")
-		}
-		if path != previousPath || number != previousLine+1 {
-			prefix = ""
-		}
-		code := line[codeStart:]
-		coloredCode := highlightSyntaxFragment(prefix, code, language, theme.ChromaStyle)
-		coloredLine := pathStyle.Render(path) + metaStyle.Render(line[len(path):codeStart]) + coloredCode
-		if style.StripAnsi(coloredLine) == line {
-			result.WriteString(coloredLine)
-			result.WriteString(cr)
-			result.WriteString(nl)
-		} else {
-			result.WriteString(raw)
-		}
-		prefix = syntaxContextTail(prefix + code + "\n")
-		previousPath, previousLine = path, number
-	}
-	return result.String()
+	return highlightGrepBody(body, theme, true)
 }

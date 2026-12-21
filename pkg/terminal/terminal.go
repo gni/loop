@@ -301,7 +301,7 @@ func sanitizeWindowTitle(title string) string {
 			}
 			continue
 		}
-		if r < 0x20 || r == 0x7f || unicode.IsControl(r) {
+		if r < 0x20 || r == 0x7f || unicode.IsControl(r) || unicode.In(r, unicode.Cf) {
 			continue
 		}
 		if runes >= maxTitleRunes {

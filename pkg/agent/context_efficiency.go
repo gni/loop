@@ -7,17 +7,17 @@ import (
 	"regexp"
 	"strings"
 
-	"loop/pkg/agent/tool"
 	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/db"
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/message"
+	domaintool "loop/pkg/domain/tool"
 )
 
 var (
-	editDiffRow       = regexp.MustCompile(`(?m)^\x1b\[(?:31|32)m[0-9]+ +[+-] `)
-	editDiffDeleteRow = regexp.MustCompile(`^\x1b\[31m[0-9]+ +- `)
-	editDiffInsertRow = regexp.MustCompile(`^\x1b\[32m[0-9]+ +\+ `)
+	editDiffRow       = regexp.MustCompile(`(?m)^(?:\x1b\[(?:31|32)m)?[0-9]+ +[+-] `)
+	editDiffDeleteRow = regexp.MustCompile(`^(?:\x1b\[31m)?[0-9]+ +- `)
+	editDiffInsertRow = regexp.MustCompile(`^(?:\x1b\[32m)?[0-9]+ +\+ `)
 )
 
 func parseEditDiffLineChanges(diffBody string) *evidence.LineChanges {
@@ -32,13 +32,7 @@ func parseEditDiffLineChanges(diffBody string) *evidence.LineChanges {
 	var delCount, insCount int
 	sawChange := false
 	flush := func() {
-		if delCount == 0 && insCount == 0 {
-			return
-		}
-		modified := min(delCount, insCount)
-		stats.Modified += modified
-		stats.Added += insCount - modified
-		stats.Deleted += delCount - modified
+		stats.AddHunk(delCount, insCount)
 		delCount, insCount = 0, 0
 	}
 	for line := range strings.SplitSeq(diffBody, "\n") {
@@ -99,9 +93,9 @@ func compactRuntimeMessages(messages []db.Message) []db.Message {
 		if matched {
 			call = match.Call
 		}
-		name := tool.NormalizeName(msg.Name)
+		name := domaintool.NormalizeName(msg.Name)
 		if name == "" {
-			name = tool.NormalizeName(call.Function.Name)
+			name = domaintool.NormalizeName(call.Function.Name)
 		}
 		if !msg.IsError {
 			switch name {

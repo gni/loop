@@ -57,18 +57,20 @@ func parseForegroundCommand(arguments string) (string, bool) {
 // IsReadOnlyCommand conservatively allows only a single simple inspection
 // command with no pipelines, redirections, subshells, or variable expansion.
 func IsReadOnlyCommand(command string) bool {
-	words, ok := splitSimpleCommand(command)
+	words, ok := SplitSimpleCommand(command)
 	return ok && isReadOnlyWords(words)
 }
 
 // IsVerificationCommand conservatively allows a single read-only command or
 // standard non-mutating verification command (test, vet, typecheck, lint).
 func IsVerificationCommand(command string) bool {
-	words, ok := splitSimpleCommand(command)
+	words, ok := SplitSimpleCommand(command)
 	return ok && (isReadOnlyWords(words) || isVerificationWords(words))
 }
 
-func splitSimpleCommand(raw string) ([]string, bool) {
+// SplitSimpleCommand tokenizes a single foreground shell command, rejecting
+// pipelines, redirections, subshells, variable expansions, and env prefixes.
+func SplitSimpleCommand(raw string) ([]string, bool) {
 	s := strings.TrimSpace(raw)
 	if s == "" || strings.ContainsAny(s, "\r\n") {
 		return nil, false

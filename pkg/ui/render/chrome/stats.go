@@ -8,16 +8,6 @@ import (
 	"loop/pkg/ui/style"
 )
 
-func hoverButtonStyle(theme style.UITheme, accent color.Color) style.Style {
-	if accent == nil {
-		accent = theme.Primary
-	}
-	if theme.Background != nil {
-		return style.NewStyle().Foreground(theme.Background).Background(accent).Bold(true)
-	}
-	return style.NewStyle().Foreground(accent).Bold(true).Underline(true)
-}
-
 func formatPromptSeparatorLine(showThinking bool, reasoningEffort string, showAutoBadge, autoApprove bool, theme style.UITheme, width int, gitBranch ...string) string {
 	line, _ := formatPromptSeparatorLayout(showThinking, reasoningEffort, showAutoBadge, autoApprove, false, false, "", HoverNone, false, 0, theme, width, gitBranch...)
 	return line
@@ -50,80 +40,89 @@ func formatPromptSeparatorLayout(showThinking bool, reasoningEffort string, show
 		padLeft  int
 		padRight int
 	}
-	var rightParts []rightPart
-	if showCommandsBtn {
-		raw := "/"
-		padL, padR := 1, 1
-		st := style.NewStyle().Foreground(theme.TextMuted)
-		if commandsOpen {
-			st = style.NewStyle().Foreground(theme.Primary).Bold(true)
-		}
-		if hovered == HoverCommandsButton {
-			st = hoverButtonStyle(theme, theme.Primary)
-			if expandTooltips {
-				raw = " / commands "
+	type badgeSpec struct {
+		target      HoverTarget
+		raw         string
+		hoverRaw    string
+		baseStyle   style.Style
+		hoverAccent color.Color
+		styled      string
+		padLeft     int
+		padRight    int
+	}
+	buildBadge := func(b badgeSpec) rightPart {
+		if hovered == b.target {
+			raw := b.raw
+			padL, padR := b.padLeft, b.padRight
+			if expandTooltips && b.hoverRaw != "" {
+				raw = b.hoverRaw
 				padL, padR = 0, 1
 			}
+			return rightPart{
+				target:   b.target,
+				raw:      raw,
+				styled:   style.HoverButtonStyle(theme, b.hoverAccent).Render(raw),
+				padLeft:  padL,
+				padRight: padR,
+			}
 		}
-		rightParts = append(rightParts, rightPart{
-			target:   HoverCommandsButton,
-			raw:      raw,
-			styled:   st.Render(raw),
-			padLeft:  padL,
-			padRight: padR,
-		})
+		styled := b.styled
+		if styled == "" {
+			styled = b.baseStyle.Render(b.raw)
+		}
+		return rightPart{
+			target:   b.target,
+			raw:      b.raw,
+			styled:   styled,
+			padLeft:  b.padLeft,
+			padRight: b.padRight,
+		}
+	}
 
+	var specs []badgeSpec
+	if showCommandsBtn {
+		cmdStyle := style.NewStyle().Foreground(theme.TextMuted)
+		if commandsOpen {
+			cmdStyle = style.NewStyle().Foreground(theme.Primary).Bold(true)
+		}
 		themeLabel := style.TruncateCells(strings.TrimSpace(activeThemeName), 20)
 		if themeLabel == "" {
 			themeLabel = "studio"
 		}
-		themeRaw := "◐"
-		themePadL, themePadR := 1, 1
-		themeSt := style.NewStyle().Foreground(theme.Primary)
-		if hovered == HoverThemeButton {
-			themeSt = hoverButtonStyle(theme, theme.Primary)
-			if expandTooltips {
-				themeRaw = " ◐ theme: " + themeLabel + " "
-				themePadL, themePadR = 0, 1
-			}
-		}
-		rightParts = append(rightParts, rightPart{
-			target:   HoverThemeButton,
-			raw:      themeRaw,
-			styled:   themeSt.Render(themeRaw),
-			padLeft:  themePadL,
-			padRight: themePadR,
-		})
+		specs = append(specs,
+			badgeSpec{
+				target:      HoverCommandsButton,
+				raw:         "/",
+				hoverRaw:    " / commands ",
+				baseStyle:   cmdStyle,
+				hoverAccent: theme.Primary,
+				padLeft:     1,
+				padRight:    1,
+			},
+			badgeSpec{
+				target:      HoverThemeButton,
+				raw:         "◐",
+				hoverRaw:    " ◐ theme: " + themeLabel + " ",
+				baseStyle:   style.NewStyle().Foreground(theme.Primary),
+				hoverAccent: theme.Primary,
+				padLeft:     1,
+				padRight:    1,
+			},
+		)
 	}
 	if showAutoBadge {
-		raw := "↯"
-		padL, padR := 1, 1
-		var st style.Style
+		autoStyle, autoHover, autoLabel := autoOffStyle, theme.TextMuted, " ↯ auto: off "
 		if autoApprove {
-			st = autoOnStyle
-			if hovered == HoverAutoBadge {
-				st = hoverButtonStyle(theme, theme.Secondary)
-				if expandTooltips {
-					raw = " ↯ auto: on "
-					padL, padR = 0, 1
-				}
-			}
-		} else {
-			st = autoOffStyle
-			if hovered == HoverAutoBadge {
-				st = hoverButtonStyle(theme, theme.TextMuted)
-				if expandTooltips {
-					raw = " ↯ auto: off "
-					padL, padR = 0, 1
-				}
-			}
+			autoStyle, autoHover, autoLabel = autoOnStyle, theme.Secondary, " ↯ auto: on "
 		}
-		rightParts = append(rightParts, rightPart{
-			target:   HoverAutoBadge,
-			raw:      raw,
-			styled:   st.Render(raw),
-			padLeft:  padL,
-			padRight: padR,
+		specs = append(specs, badgeSpec{
+			target:      HoverAutoBadge,
+			raw:         "↯",
+			hoverRaw:    autoLabel,
+			baseStyle:   autoStyle,
+			hoverAccent: autoHover,
+			padLeft:     1,
+			padRight:    1,
 		})
 	}
 	if showBadge {
@@ -143,32 +142,28 @@ func formatPromptSeparatorLayout(showThinking bool, reasoningEffort string, show
 			label = "max"
 		}
 
-		active := label != "off"
 		iconStyle := borderStyle
 		labelStyle := style.NewStyle().Foreground(theme.TextMuted)
-		if active {
+		if label != "off" {
 			if showThinking {
 				iconStyle = style.NewStyle().Foreground(theme.Primary)
 				labelStyle = style.NewStyle().Foreground(theme.Primary)
 			} else {
 				iconStyle = style.NewStyle().Foreground(theme.TextMuted)
-				labelStyle = style.NewStyle().Foreground(theme.TextMuted)
 			}
 		}
-		raw := "∴ " + label
-		styled := iconStyle.Render("∴") + " " + labelStyle.Render(label)
-		if hovered == HoverReasoningBadge {
-			if expandTooltips {
-				raw = " ∴ reasoning: " + label + " "
-			}
-			styled = hoverButtonStyle(theme, theme.Primary).Render(raw)
-		}
-
-		rightParts = append(rightParts, rightPart{
-			target: HoverReasoningBadge,
-			raw:    raw,
-			styled: styled,
+		specs = append(specs, badgeSpec{
+			target:      HoverReasoningBadge,
+			raw:         "∴ " + label,
+			hoverRaw:    " ∴ reasoning: " + label + " ",
+			hoverAccent: theme.Primary,
+			styled:      iconStyle.Render("∴") + " " + labelStyle.Render(label),
 		})
+	}
+
+	rightParts := make([]rightPart, 0, len(specs))
+	for _, spec := range specs {
+		rightParts = append(rightParts, buildBadge(spec))
 	}
 
 	var statusStyled string

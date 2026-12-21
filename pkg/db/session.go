@@ -144,11 +144,11 @@ func (s *JSONLStore) setLatestSessionIDUnlocked(sessionID string) error {
 	now := time.Now()
 	if os.Chtimes(path, now, now) == nil {
 		if info, statErr := os.Stat(path); statErr == nil {
-			if c, ok := s.core.cache[sessionID]; ok && c.size == info.Size() && os.SameFile(before, info) {
+			if c, ok := s.core.cache[sessionID]; ok && c.stamp.Size == info.Size() && os.SameFile(before, info) {
 				c.cachedFile = cacheFile(info)
 				s.core.cache[sessionID] = c
 			}
-			if sum, ok := s.core.summaryCache[sessionID]; ok && sum.size == info.Size() && os.SameFile(before, info) {
+			if sum, ok := s.core.summaryCache[sessionID]; ok && sum.stamp.Size == info.Size() && os.SameFile(before, info) {
 				sum.cachedFile = cacheFile(info)
 				s.core.summaryCache[sessionID] = sum
 			}
@@ -323,7 +323,7 @@ func readEntriesContext(ctx context.Context, filePath string) ([]session.Record,
 	}
 	defer f.Close()
 	var entries []session.Record
-	scanner := newJSONLScanner(contextReader{ctx, f})
+	scanner := newJSONLScanner(contextReader(ctx, f))
 	line := 0
 	for scanner.Scan() {
 		if err := ctx.Err(); err != nil {
@@ -368,10 +368,6 @@ func ClearSessionContext(ctx context.Context, sessionID string) error {
 
 func SetLatestSessionIDContext(ctx context.Context, sessionID string) error {
 	return withStore(func(s *JSONLStore) error { return s.SetLatestSessionIDContext(ctx, sessionID) })
-}
-
-func GetSessions() ([]SessionInfo, error) {
-	return GetSessionsContext(context.Background())
 }
 
 func GetSessionsContext(ctx context.Context) ([]SessionInfo, error) {

@@ -7,6 +7,22 @@ import (
 	"strings"
 )
 
+const (
+	ManualSlashCommandPrefix  = "[user manually executed slash command:"
+	OmittedContextPlaceholder = "[earlier conversation context omitted]"
+	OriginalTaskPrefix        = "[Original task; later user instructions take precedence]\n"
+)
+
+// IsManualSlashCommand reports whether the message records a user-run slash command.
+func (m Message) IsManualSlashCommand() bool {
+	return strings.HasPrefix(strings.TrimSpace(m.Content), ManualSlashCommandPrefix)
+}
+
+// TrimOriginalTaskPrefix removes the pinned original-task header if present.
+func TrimOriginalTaskPrefix(content string) string {
+	return strings.TrimPrefix(content, OriginalTaskPrefix)
+}
+
 type ContentBlock struct {
 	Type       string `json:"type"`
 	Text       string `json:"text,omitempty"`
@@ -69,6 +85,6 @@ func (m Message) ChatContent() any {
 // Attachments and tool calls count even when there is no plain text.
 func (m Message) HasConversationContent() bool {
 	return m.Role != "" && !m.IsInternalContext() &&
-		!strings.HasPrefix(m.Content, "[user manually executed slash command:") &&
+		!m.IsManualSlashCommand() &&
 		(strings.TrimSpace(m.Content) != "" || len(m.ContentBlocks) > 0 || len(m.ToolCalls) > 0)
 }

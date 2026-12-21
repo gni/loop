@@ -63,6 +63,15 @@ var providerAddCmd = &cobra.Command{
 	},
 }
 
+func resetActiveProviderDefaults(cfg *config.Config) {
+	defaults := config.DefaultConfig()
+	cfg.ActiveProvider = ""
+	cfg.Endpoint = defaults.Endpoint
+	cfg.APIKey = defaults.APIKey
+	cfg.Model = defaults.Model
+	cfg.Timeout = defaults.Timeout
+}
+
 var providerSelectCmd = &cobra.Command{
 	Use:   "select <name>",
 	Short: "Select active endpoint provider",
@@ -86,12 +95,7 @@ var providerSelectCmd = &cobra.Command{
 			}
 		}
 		if name == "none" || name == "default" {
-			defaults := config.DefaultConfig()
-			cfg.ActiveProvider = ""
-			cfg.Endpoint = defaults.Endpoint
-			cfg.APIKey = defaults.APIKey
-			cfg.Model = defaults.Model
-			cfg.Timeout = defaults.Timeout
+			resetActiveProviderDefaults(cfg)
 			if err := config.SaveConfigContext(cmd.Context(), configPath, cfg); err != nil {
 				return err
 			}
@@ -154,26 +158,12 @@ var providerRemoveCmd = &cobra.Command{
 
 		delete(cfg.Providers, name)
 		if cfg.ActiveProvider == name {
-			if name != "default" {
-				if _, ok := cfg.Providers["default"]; ok {
-					if err := cfg.ActivateProvider("default"); err != nil {
-						return err
-					}
-				} else {
-					defaults := config.DefaultConfig()
-					cfg.ActiveProvider = ""
-					cfg.Endpoint = defaults.Endpoint
-					cfg.APIKey = defaults.APIKey
-					cfg.Model = defaults.Model
-					cfg.Timeout = defaults.Timeout
+			if _, ok := cfg.Providers["default"]; ok && name != "default" {
+				if err := cfg.ActivateProvider("default"); err != nil {
+					return err
 				}
 			} else {
-				defaults := config.DefaultConfig()
-				cfg.ActiveProvider = ""
-				cfg.Endpoint = defaults.Endpoint
-				cfg.APIKey = defaults.APIKey
-				cfg.Model = defaults.Model
-				cfg.Timeout = defaults.Timeout
+				resetActiveProviderDefaults(cfg)
 			}
 		}
 		if err := config.SaveConfigContext(cmd.Context(), configPath, cfg); err != nil {

@@ -22,6 +22,15 @@ import (
 	"loop/pkg/transport/sse"
 )
 
+type mcpTransportKind uint8
+
+const (
+	mcpTransportUnset mcpTransportKind = iota
+	mcpTransportStdio
+	mcpTransportSSE
+	mcpTransportHTTP
+)
+
 type mcpClient struct {
 	ctx               context.Context
 	closeOnce         sync.Once
@@ -31,9 +40,7 @@ type mcpClient struct {
 	resolveCredential func(context.Context) (string, error)
 	name              string
 	config            config.MCPServerConfig
-	isSSE             bool
-	isStdio           bool
-	isHTTP            bool
+	transport         mcpTransportKind
 	sessionID         string
 	protocolVersion   string
 	capabilities      *mcpCapabilities
@@ -86,7 +93,7 @@ func (c *mcpClient) postJSON(ctx context.Context, payload []byte) (*http.Respons
 			req.Header.Set("Authorization", "Bearer "+key)
 		}
 	}
-	if c.isHTTP {
+	if c.transport == mcpTransportHTTP {
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		c.requestMu.Lock()
 		if c.sessionID != "" {
@@ -159,14 +166,14 @@ func (c *mcpClient) start() error {
 		c.ctx, c.cancel = context.WithCancel(c.context())
 	}
 	if strings.EqualFold(c.config.Type, "stdio") || (c.config.URL == "" && c.config.Command != "") {
-		c.isStdio = true
+		c.transport = mcpTransportStdio
 		return c.startStdio()
 	}
 	if c.config.URL == "" {
 		return fmt.Errorf("MCP server '%s' is missing 'url' or 'command' config", c.name)
 	}
 	if strings.EqualFold(c.config.Type, "sse") {
-		c.isSSE = true
+		c.transport = mcpTransportSSE
 		return c.startSSE()
 	}
 	return c.startHTTP()
@@ -497,7 +504,7 @@ func (c *mcpClient) requestWithTimeout(parent context.Context, method string, pa
 	}
 	mcpLog("[MCP Tx] method=%s bytes=%d [payload omitted]\n", method, len(data))
 
-	if c.isStdio {
+	if c.transport == mcpTransportStdio {
 		if err := c.sendStdio(string(data)); err != nil {
 			c.clearPendingRequest(id)
 			return "", err
@@ -527,7 +534,7 @@ func (c *mcpClient) requestWithTimeout(parent context.Context, method string, pa
 		return "", fmt.Errorf("HTTP error %d", resp.StatusCode)
 	}
 
-	if c.isHTTP {
+	if c.transport == mcpTransportHTTP {
 		return c.readHTTPResponse(ctx, resp, id, ch)
 	}
 	return c.awaitRPCResponse(ctx, id, ch, "MCP connection closed while waiting for '%s'", "request timeout or cancellation", method)
@@ -569,7 +576,7 @@ func (c *mcpClient) handshake() error {
 	})
 	mcpLog("[MCP Tx Notification] bytes=%d [payload omitted]\n", len(data))
 
-	if c.isStdio {
+	if c.transport == mcpTransportStdio {
 		if err := c.sendStdio(string(data)); err != nil {
 			return fmt.Errorf("failed to send MCP initialized notification: %w", err)
 		}

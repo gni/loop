@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"strings"
 
-	"loop/pkg/agent/tool"
 	"loop/pkg/db"
+	domaintool "loop/pkg/domain/tool"
 )
 
 func IsInstruction(msg db.Message) bool {
@@ -13,7 +13,7 @@ func IsInstruction(msg db.Message) bool {
 		return false
 	}
 	return msg.ContextKind == "skill" && (msg.Role == "user" || msg.Role == "system") ||
-		msg.Role == "tool" && tool.NormalizeName(msg.Name) == "load_skill"
+		msg.Role == "tool" && domaintool.NormalizeName(msg.Name) == "load_skill"
 }
 
 // Keep only the latest loaded version of each skill, in load order.

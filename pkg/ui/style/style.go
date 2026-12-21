@@ -39,6 +39,12 @@ var (
 	cachedColorProfile colorProfile
 )
 
+// ResetColorProfileForTest resets cached terminal color-profile detection.
+func ResetColorProfileForTest() {
+	colorProfileOnce = sync.Once{}
+	cachedColorProfile = profileNone
+}
+
 func detectColorProfile() colorProfile {
 	colorProfileOnce.Do(func() {
 		if _, ok := os.LookupEnv("NO_COLOR"); ok {
@@ -61,6 +67,15 @@ func detectColorProfile() colorProfile {
 			cachedColorProfile = profileTrueColor
 			return
 		}
+		if strings.Contains(termEnv, "256color") {
+			cachedColorProfile = profile256
+			return
+		}
+		if strings.Contains(termEnv, "16color") || strings.Contains(termEnv, "8color") ||
+			termEnv == "vt100" || termEnv == "ansi" || termEnv == "linux" {
+			cachedColorProfile = profileANSI16
+			return
+		}
 		if os.Getenv("WT_SESSION") != "" || os.Getenv("TERM_PROGRAM") != "" ||
 			os.Getenv("KITTY_WINDOW_ID") != "" || os.Getenv("WEZTERM_EXECUTABLE") != "" ||
 			os.Getenv("GHOSTTY_RESOURCES_DIR") != "" || os.Getenv("KONSOLE_VERSION") != "" ||
@@ -69,19 +84,11 @@ func detectColorProfile() colorProfile {
 			cachedColorProfile = profileTrueColor
 			return
 		}
-		if strings.Contains(termEnv, "256color") {
-			cachedColorProfile = profile256
+		if termEnv == "" {
+			cachedColorProfile = profileNone
 			return
 		}
-		if strings.Contains(termEnv, "xterm") {
-			cachedColorProfile = profileTrueColor
-			return
-		}
-		if termEnv == "vt100" || termEnv == "ansi" || termEnv == "linux" {
-			cachedColorProfile = profileANSI16
-			return
-		}
-		cachedColorProfile = profileTrueColor
+		cachedColorProfile = profileANSI16
 	})
 	return cachedColorProfile
 }
@@ -272,6 +279,17 @@ type Style struct {
 
 func NewStyle() Style {
 	return Style{}
+}
+
+// HoverButtonStyle returns the highlighted style for hovered clickable badges and buttons.
+func HoverButtonStyle(theme UITheme, accent color.Color) Style {
+	if accent == nil {
+		accent = theme.Primary
+	}
+	if theme.Background != nil {
+		return NewStyle().Foreground(theme.Background).Background(accent).Bold(true)
+	}
+	return NewStyle().Foreground(accent).Bold(true).Underline(true)
 }
 
 func ActivityDivider(theme UITheme) string {

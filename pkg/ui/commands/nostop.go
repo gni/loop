@@ -15,7 +15,10 @@ import (
 )
 
 func handleNostopCommand(a *agent.Agent, parts []string, theme *style.UITheme, w io.Writer, reader *interceptor.KeyInterceptorReader) {
-	if a == nil || a.Config == nil {
+	if a == nil {
+		return
+	}
+	if cfg, err := a.Configuration(); err != nil || cfg == nil {
 		return
 	}
 	usage := "usage: /nostop [eco|balanced|continuous <seconds> | off | status] (alias: /loop)"

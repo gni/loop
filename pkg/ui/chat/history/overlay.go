@@ -5,7 +5,9 @@ import (
 	"strings"
 
 	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/scrollback"
 	"loop/pkg/ui/style"
+	"slices"
 )
 
 func (h *ChatHistory) decorateChatLocked(rows []string) []string {
@@ -20,7 +22,7 @@ func (h *ChatHistory) decorateChatLocked(rows []string) []string {
 	return rows
 }
 
-func (h *ChatHistory) activeQuestionIndexLocked(anchors []render.QuestionAnchor) int {
+func (h *ChatHistory) activeQuestionIndexLocked(anchors []scrollback.QuestionAnchor) int {
 	idx := -1
 	for i, a := range anchors {
 		if a.PromptRow < h.top {
@@ -75,7 +77,7 @@ func (h *ChatHistory) decorateStickyQuestionLocked(rows []string) []string {
 	prefixWidth := style.CellWidth(prefixRaw)
 
 	if available <= badgeWidth+prefixWidth+4 {
-		out := append([]string(nil), rows...)
+		out := slices.Clone(rows)
 		out[0] = textStyle.Render(style.TruncateCells(prefixRaw+cleanQ, available))
 		return out
 	}
@@ -92,7 +94,7 @@ func (h *ChatHistory) decorateStickyQuestionLocked(rows []string) []string {
 		" " + borderStyle.Render(strings.Repeat("─", dashCount)) +
 		textStyle.Render(badgeRaw)
 
-	out := append([]string(nil), rows...)
+	out := slices.Clone(rows)
 	out[0] = stickyLine
 	return out
 }

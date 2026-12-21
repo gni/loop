@@ -52,64 +52,9 @@ func (sr *StreamRenderer) StartToolCall(toolName string, toolCallIndex int) {
 		fmt.Fprint(sr.w, "\n")
 	}
 	sr.hasWrittenText = false
-
-	if sr.parser != nil {
-		if sr.parser.ActiveToolName != "" && sr.parser.ActiveToolIndex == toolCallIndex {
-			sr.parser.ActiveToolName = toolName
-			return
-		}
-		if sr.parser.ActiveToolName != "" {
-			previousWrite := sr.parser.ActiveToolName == "write" && sr.parser.TitlePrinted
-			sr.flushActiveToolLocked()
-			if previousWrite && toolName == "write" {
-				// The previous preview has ended its line; leave one empty row
-				// before starting another file's live content.
-				fmt.Fprint(sr.w, "\n")
-			}
-		}
-		sr.parser.ActiveToolIndex = toolCallIndex
-		sr.parser.EnsureTrackingIndex()
-		sr.parser.ToolTitleLineNumbers[toolCallIndex] = -1
-		sr.parser.ToolTitlePrinted[toolCallIndex] = false
-		sr.parser.ToolBodyStreamed[toolCallIndex] = false
-		sr.parser.ActiveToolName = toolName
-		sr.parser.TitlePrinted = false
-		sr.parser.Path = ""
-		sr.parser.PathPrinted = false
-		sr.parser.IsContent = false
-		sr.parser.IsPath = false
-		sr.parser.OutputBuf.Reset()
-		sr.parser.LineBuffer.Reset()
-		sr.parser.InString = false
-		sr.parser.InEscape = false
-		sr.parser.resetEscapeState()
-		sr.parser.CurrentKey = ""
-		sr.parser.InValue = false
-		sr.parser.Buf.Reset()
-		sr.parser.GuessedLang = ""
-		sr.parser.BodyEndsWithNewline = false
-		sr.parser.NeedsLeadingNewline = false
-
-		// Show a provisional write title as soon as the tool name arrives.
-		// Waiting for its path or first content chunk can leave users staring
-		// at an idle terminal while the model is actively generating.
-		if sr.parser.StreamWrites && sr.parser.CanPrintTitle() {
-			sr.parser.PrintStreamTitle(sr.w, sr.theme)
-		}
-	}
 }
 
-func (sr *StreamRenderer) WriteToolCall(content string) {
-	if len(content) > 0 {
-		sr.runBeforeWrite()
-	}
-	sr.mu.Lock()
-	defer sr.mu.Unlock()
-
-	if sr.parser != nil {
-		sr.parser.Feed(content, sr.w, sr.theme)
-	}
-}
+func (sr *StreamRenderer) WriteToolCall(string) {}
 
 func (sr *StreamRenderer) GetToolTitleLineNumber(index int) int {
 	sr.mu.Lock()
@@ -119,30 +64,16 @@ func (sr *StreamRenderer) GetToolTitleLineNumber(index int) int {
 		if view.titleLine >= 0 || !sr.trackedRowsInvalidated || sr.liveVisibleCall == index {
 			return max(0, view.titleLine)
 		}
-		return -1
 	}
-	if sr.parser == nil || index < 0 || index >= len(sr.parser.ToolTitleLineNumbers) {
-		return -1
-	}
-	// Line counts can be unavailable for direct terminal writers. Remember
-	// that a title was printed even after Flush() switches the active index.
-	if sr.parser.ToolTitlePrinted[index] && sr.parser.ToolTitleLineNumbers[index] < 0 {
-		return 0
-	}
-	if sr.parser.TitlePrinted && sr.parser.ActiveToolIndex == index && sr.parser.ToolTitleLineNumbers[index] < 0 {
-		return 0
-	}
-	return sr.parser.ToolTitleLineNumbers[index]
+	return -1
 }
 
 func (sr *StreamRenderer) DidStreamToolBody(index int) bool {
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
 
-	if view := sr.liveCallViews[index]; view != nil && ((view.name == "write" || view.name == "edit" || view.name == "todo") && (view.bytes > 0 || view.compactLine != -1 || view.diffRendered) || (domaintool.NormalizeName(view.name) == "ask_user" && sr.interactiveQuestions && view.headerShown && view.completed && !view.failed)) {
-		return true
-	}
-	return sr.parser != nil && index >= 0 && index < len(sr.parser.ToolBodyStreamed) && sr.parser.ToolBodyStreamed[index]
+	view := sr.liveCallViews[index]
+	return view != nil && ((view.name == "write" || view.name == "edit" || view.name == "todo") && (view.bytes > 0 || view.compactLine != -1 || view.diffRendered) || (domaintool.NormalizeName(view.name) == "ask_user" && sr.interactiveQuestions && view.headerShown && view.completed && !view.failed))
 }
 
 func (sr *StreamRenderer) CompleteToolCall(index int, toolName string, toolArgs string, isError bool) {
@@ -167,7 +98,6 @@ func (sr *StreamRenderer) CompleteToolCall(index int, toolName string, toolArgs 
 		normTool := domaintool.NormalizeName(toolName)
 		if normTool == "ask_user" {
 			// The question card / Q&A body owns the complete question text.
-			// Update the heading icon status and compact status row cleanly.
 			view.path = safeLiveLabel(target)
 			status := render.ToolStatusSuccess
 			if isError {
@@ -176,14 +106,19 @@ func (sr *StreamRenderer) CompleteToolCall(index int, toolName string, toolArgs 
 			if view.titleLine >= 0 {
 				_ = ReplaceTrackedStreamLine(sr.w, view.titleLine, render.FormatToolTitleForWidth(render.RenderToolSymbol(normTool, status, sr.theme), normTool, "", sr.theme, width))
 			}
-			if view.compactLine >= 0 && sr.interactiveQuestions {
-				note := "↳ answered"
-				if isError {
-					note = "↳ failed"
-				}
-				_ = ReplaceTrackedStreamLine(sr.w, view.compactLine, style.NewStyle().Foreground(sr.theme.TextMuted).Render(note))
+			if view.compactLine >= 0 && sr.interactiveQuestions && isError {
+				_ = ReplaceTrackedStreamLine(sr.w, view.compactLine, style.NewStyle().Foreground(sr.theme.Error).Render("  × failed"))
 			}
 			return
+		}
+		if normTool == "subagent" && view.compactLine >= 0 {
+			note := "↳ completed"
+			noteStyle := style.NewStyle().Foreground(sr.theme.TextMuted)
+			if isError {
+				note = "↳ failed"
+				noteStyle = style.NewStyle().Foreground(sr.theme.Error)
+			}
+			_ = ReplaceTrackedStreamLine(sr.w, view.compactLine, noteStyle.Render(note))
 		}
 		status := render.ToolStatusSuccess
 		if isError {
@@ -194,9 +129,9 @@ func (sr *StreamRenderer) CompleteToolCall(index int, toolName string, toolArgs 
 			view.path = safeTarget
 		}
 		if view.titleLine >= 0 {
-			if toolName == "bash" {
+			if normTool == "bash" {
 				if safeTarget != "" {
-					formatted := render.FormatBashCommandLineWithOptions(render.RenderToolSymbol(toolName, status, sr.theme), target, sr.theme, sr.bashSyntaxColor, sr.liveCollapse)
+					formatted := render.FormatBashCommandLineWithOptions(render.RenderToolSymbol(normTool, status, sr.theme), target, sr.theme, sr.bashSyntaxColor, sr.liveCollapse)
 					if !strings.Contains(formatted, "\n") {
 						if ReplaceTrackedStreamLine(sr.w, view.titleLine, formatted) {
 							view.lastRenderedPath = safeTarget
@@ -207,31 +142,7 @@ func (sr *StreamRenderer) CompleteToolCall(index int, toolName string, toolArgs 
 				view.lastRenderedPath = safeTarget
 			}
 		}
-		return
 	}
-	if sr.parser == nil || index < 0 || index >= len(sr.parser.ToolTitleLineNumbers) {
-		return
-	}
-	if sr.parser.ToolTitleLineNumbers[index] < 0 {
-		return
-	}
-	target := render.ExtractToolTarget(toolName, toolArgs)
-	if target == "" && sr.parser.Path != "" {
-		target = sr.parser.Path
-	}
-	status := render.ToolStatusSuccess
-	if isError {
-		status = render.ToolStatusError
-	}
-	symbol := render.RenderToolSymbol(toolName, status, sr.theme)
-	if toolName == "bash" || render.IsCommandLikeTool(toolName) {
-		if strings.TrimSpace(target) == "" {
-			return
-		}
-		ReplaceTrackedStreamLine(sr.w, sr.parser.ToolTitleLineNumbers[index], render.FormatBashCommandLineWithOptions(symbol, target, sr.theme, sr.bashSyntaxColor, sr.liveCollapse))
-		return
-	}
-	ReplaceTrackedStreamLine(sr.w, sr.parser.ToolTitleLineNumbers[index], render.FormatToolTitleForWidth(symbol, toolName, target, sr.theme, width))
 }
 
 // HasPendingWriteResult reports whether a streamed write or edit has an inline completion row.

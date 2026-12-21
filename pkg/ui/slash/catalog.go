@@ -182,8 +182,9 @@ func builtinSubcommands(cmd string) []Item {
 		}
 	case "/agent":
 		return []Item{
-			{Name: "/agent", Description: "open interactive subagent configurator"},
-			{Name: "/agent list", Description: "show orchestration settings, profiles, and recent runs"},
+			{Name: "/agent", Description: "open interactive agent & subagent configurator"},
+			{Name: "/agent list", Description: "show active agent, orchestration settings, profiles, and recent runs"},
+			{Name: "/agent switch", Args: "[name|default]", Description: "pick or switch the active main agent profile", HasSubs: true},
 			{Name: "/agent mode", Args: "[sequential|parallel]", Description: "pick or switch sequential (Ansible) vs parallel mode", HasSubs: true},
 			{Name: "/agent mode sequential", Description: "Ansible turn-by-turn mode (one subagent at a time)"},
 			{Name: "/agent mode parallel", Description: "parallel batch mode (multiple visible concurrent subagents)"},

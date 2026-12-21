@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -16,6 +15,7 @@ import (
 	"loop/pkg/domain/evidence"
 	"loop/pkg/domain/ignore"
 	"loop/pkg/storage"
+	"slices"
 )
 
 type ProjectMetadata struct {
@@ -135,6 +135,9 @@ func DetectProjectContext(workspaceRoot string) string {
 		}
 	}
 	projectContextMu.Lock()
+	if len(projectContextCache) >= 128 {
+		clear(projectContextCache)
+	}
 	projectContextCache[cleanRoot] = cachedProjectContext{checkedAt: time.Now(), context: result}
 	projectContextMu.Unlock()
 
@@ -172,8 +175,8 @@ func inspectProject(root string) ProjectMetadata {
 		}
 	}
 
-	sort.Strings(dirs)
-	sort.Strings(configs)
+	slices.Sort(dirs)
+	slices.Sort(configs)
 	if len(dirs) > 10 {
 		dirs = dirs[:10]
 	}

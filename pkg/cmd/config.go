@@ -8,6 +8,7 @@ import (
 
 	"loop/pkg/config"
 	"loop/pkg/ui"
+	isettings "loop/pkg/ui/interactive/settings"
 	"loop/pkg/ui/render"
 )
 
@@ -32,7 +33,7 @@ var configEditCmd = &cobra.Command{
 		}
 		theme := ui.GetConfiguredTheme(cfg)
 
-		newConfig, err := ui.RunInteractiveConfig(cfg, theme, os.Stdin, os.Stdout)
+		newConfig, err := isettings.RunInteractiveConfig(cfg, theme, os.Stdin, os.Stdout)
 		if err != nil {
 			return fmt.Errorf("edit configuration: %w", err)
 		}

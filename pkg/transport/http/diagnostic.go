@@ -27,7 +27,7 @@ func RedactURL(raw string) string {
 // RedactDiagnostic removes terminal controls and common credential fields.
 func RedactDiagnostic(text string) string {
 	text = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) && r != '\n' && r != '\t' {
+		if (unicode.IsControl(r) && r != '\n' && r != '\t') || unicode.In(r, unicode.Cf) {
 			return -1
 		}
 		return r

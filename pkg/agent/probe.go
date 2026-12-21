@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"time"
 
@@ -31,17 +32,30 @@ type probedServerInfo struct {
 	complete          bool
 }
 
+var (
+	effortMapBlockRe    = regexp.MustCompile(`(?s)\beffort_map\s*=\s*\{([^}]*)\}`)
+	effortComparisonRe  = regexp.MustCompile(`\breasoning_effort\s*(?:==|!=)\s*["'](none|minimal|low|medium|high|xhigh|max)["']`)
+	effortInListRe      = regexp.MustCompile(`(?s)\breasoning_effort\s+in\s*[\[(]([^\])]+)[\])]`)
+	effortKeyLiteralRe  = regexp.MustCompile(`["'](none|minimal|low|medium|high|xhigh|max)["']\s*:`)
+	effortItemLiteralRe = regexp.MustCompile(`["'](none|minimal|low|medium|high|xhigh|max)["']`)
+)
+
 func parseTemplateReasoningEfforts(chatTemplate string) map[string]bool {
 	if chatTemplate == "" || !strings.Contains(chatTemplate, "reasoning_effort") {
 		return nil
 	}
-	// Detect effort level keys declared inside Jinja effort maps or comparisons
-	// (e.g. Strata's effort_map = {"none": 0.0, "minimal": 0.1, ..., "max": 0.99}).
-	candidates := []string{"none", "minimal", "low", "medium", "high", "xhigh", "max"}
 	found := make(map[string]bool)
-	for _, key := range candidates {
-		if strings.Contains(chatTemplate, `"`+key+`"`) || strings.Contains(chatTemplate, `'`+key+`'`) {
-			found[key] = true
+	for _, block := range effortMapBlockRe.FindAllStringSubmatch(chatTemplate, -1) {
+		for _, m := range effortKeyLiteralRe.FindAllStringSubmatch(block[1], -1) {
+			found[m[1]] = true
+		}
+	}
+	for _, m := range effortComparisonRe.FindAllStringSubmatch(chatTemplate, -1) {
+		found[m[1]] = true
+	}
+	for _, block := range effortInListRe.FindAllStringSubmatch(chatTemplate, -1) {
+		for _, m := range effortItemLiteralRe.FindAllStringSubmatch(block[1], -1) {
+			found[m[1]] = true
 		}
 	}
 	if len(found) == 0 {
@@ -117,6 +131,7 @@ func (p *OpenAICompatibleProvider) probeServerCapabilitiesHTTP(ctx context.Conte
 			SupportsReasoning json.RawMessage `json:"supports_reasoning"`
 			SupportsThinking  json.RawMessage `json:"supports_thinking"`
 			Thinking          json.RawMessage `json:"thinking"`
+			ReasoningEfforts  []string        `json:"reasoning_efforts"`
 			ChatTemplate      string          `json:"chat_template"`
 			Modalities        struct {
 				Vision *bool `json:"vision"`
@@ -164,7 +179,17 @@ func (p *OpenAICompatibleProvider) probeServerCapabilitiesHTTP(ctx context.Conte
 			if strings.Contains(props.ChatTemplate, "enable_thinking") || strings.Contains(props.ChatTemplate, "reasoning_effort") || strings.Contains(props.ChatTemplate, "<think>") {
 				info.thinkingSupported = true
 			}
-			info.templateEfforts = parseTemplateReasoningEfforts(props.ChatTemplate)
+			if len(props.ReasoningEfforts) > 0 {
+				info.templateEfforts = make(map[string]bool, len(props.ReasoningEfforts))
+				for _, e := range props.ReasoningEfforts {
+					if key := strings.ToLower(strings.TrimSpace(e)); key != "" {
+						info.templateEfforts[key] = true
+					}
+				}
+				info.thinkingSupported = true
+			} else {
+				info.templateEfforts = parseTemplateReasoningEfforts(props.ChatTemplate)
+			}
 			if props.Modalities.Vision != nil {
 				info.visionKnown = true
 				info.visionSupported = *props.Modalities.Vision
@@ -239,12 +264,7 @@ func (p *OpenAICompatibleProvider) readServerMetadataStatus(ctx context.Context,
 	if api == "chat-completions" {
 		transporthttp.ApplyProviderAuthHeaders(req.Header, api, p.requestKey(ctx))
 	}
-	client := p.HTTPClient
-	if client == nil {
-		client = http.DefaultClient
-	}
-	requestClient := *client
-	requestClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	requestClient := transporthttp.WithoutRedirects(p.HTTPClient)
 	resp, err := requestClient.Do(req)
 	if err != nil {
 		return false, 0

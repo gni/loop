@@ -238,7 +238,7 @@ func validateArgumentNumbers(value any) error {
 }
 
 func normalizeToolArguments(name, arguments string, value any) (any, error) {
-	name = NormalizeName(name)
+	name = domaintool.NormalizeName(name)
 	if name == "todo" {
 		return normalizeTodoArguments(value), nil
 	}

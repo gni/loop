@@ -1,6 +1,7 @@
 package skills
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"io/fs"
@@ -33,6 +34,23 @@ func ResolveDir(dir string) string {
 
 func LoadFromDirs(dirs ...string) ([]Skill, error) {
 	return LoadFromDirsWithWarnings(os.Stderr, dirs...)
+}
+
+// LoadFromDirsCaptured loads skills without writing raw warnings to os.Stderr,
+// which would corrupt an active terminal prompt row.
+func LoadFromDirsCaptured(dirs ...string) ([]Skill, []string, error) {
+	var buf bytes.Buffer
+	loaded, err := LoadFromDirsWithWarnings(&buf, dirs...)
+	if err != nil {
+		return nil, nil, err
+	}
+	var warnings []string
+	for line := range strings.SplitSeq(buf.String(), "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			warnings = append(warnings, trimmed)
+		}
+	}
+	return loaded, warnings, nil
 }
 
 // Invalid individual skills are optional resources: warn and keep scanning.

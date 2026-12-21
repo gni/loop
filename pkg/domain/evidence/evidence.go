@@ -29,6 +29,17 @@ type LineChanges struct {
 	Deleted  int `json:"deleted"`
 }
 
+// AddHunk folds a contiguous delete/insert block into modified/added/deleted counts.
+func (l *LineChanges) AddHunk(deleted, added int) {
+	if deleted == 0 && added == 0 {
+		return
+	}
+	modified := min(deleted, added)
+	l.Modified += modified
+	l.Added += added - modified
+	l.Deleted += deleted - modified
+}
+
 // Record contains facts reported by the executor. Nil Changed and ExitCode
 // mean unobserved, rather than unchanged or a successful command.
 type Record struct {

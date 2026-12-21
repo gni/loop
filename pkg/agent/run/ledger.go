@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
-	"sort"
+	"slices"
 	"strings"
 
 	"loop/pkg/domain/evidence"
@@ -155,11 +155,7 @@ func observeLedger(state *taskState, entry task.Observation) {
 
 func ledgerBrief(state *task.State) string {
 	var b strings.Builder
-	paths := make([]string, 0, len(state.Revisions))
-	for path := range state.Revisions {
-		paths = append(paths, path)
-	}
-	sort.Strings(paths)
+	paths := slices.Sorted(maps.Keys(state.Revisions))
 	for _, path := range paths[:min(6, len(paths))] {
 		revision := state.Revisions[path]
 		if len(revision) > 12 {

@@ -3,6 +3,7 @@ package file
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -74,7 +75,7 @@ func parseEditValue(value any, inheritedPath string, depth int) (string, []Repla
 	}
 	var nested any
 	nestedFound := false
-	for _, key := range append(append([]string(nil), editListKeys...), wrapperKeys...) {
+	for _, key := range slices.Concat(editListKeys, wrapperKeys) {
 		if v, exists := m[key]; exists {
 			if nestedFound {
 				return "", nil, fmt.Errorf("use a single edit list or wrapper")

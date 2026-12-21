@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/agent/tool"
+	bashtool "loop/pkg/agent/tool/bash"
 	"loop/pkg/db"
 	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/style"
@@ -29,95 +29,46 @@ type ScopedApprovalPresenter interface {
 	AskForScopedApproval(w io.Writer, theme style.UITheme, scopeLabel string, allowSession bool) ApprovalScope
 }
 
-var subcommandScopedBinaries = map[string]map[string]bool{
-	"git": {
-		"push": true, "reset": true, "clean": true, "rebase": true,
-		"filter-branch": true, "filter-repo": true, "gc": true, "prune": true,
-		"remote": true, "config": true, "submodule": true, "bisect": true,
-	},
-	"go": {
-		"install": true, "run": true,
-	},
-	"cargo": {
-		"publish": true, "install": true, "yank": true, "owner": true, "login": true,
-	},
-	"npm": {
-		"publish": true, "unpublish": true, "login": true, "adduser": true, "token": true, "exec": true,
-	},
-	"pnpm": {
-		"publish": true, "dlx": true, "exec": true,
-	},
-	"yarn": {
-		"publish": true, "dlx": true, "exec": true,
-	},
-	"bun": {
-		"publish": true, "x": true, "run": true,
-	},
-	"docker": {
-		"rm": true, "rmi": true, "system": true, "volume": true, "run": true, "exec": true, "push": true,
-	},
-	"kubectl": {
-		"delete": true, "apply": true, "patch": true, "edit": true, "exec": true, "replace": true, "drain": true, "cordon": true,
-	},
-	"helm": {
-		"install": true, "upgrade": true, "uninstall": true, "delete": true, "rollback": true,
-	},
-	"gh": {
-		"auth": true, "repo": true, "release": true, "secret": true, "variable": true, "api": true,
-	},
-	"make":   {},
-	"dotnet": {"publish": true, "nuget": true, "run": true},
-	"mvn":    {"deploy": true},
-	"gradle": {"publish": true},
-	"uv":     {"publish": true, "run": true, "tool": true},
-	"pip":    {"uninstall": true},
-	"pip3":   {"uninstall": true},
-	"mix":    {"hex.publish": true},
+var readOnlyScopedGitSubcommands = map[string]bool{
+	"status":    true,
+	"diff":      true,
+	"log":       true,
+	"show":      true,
+	"rev-parse": true,
+	"ls-files":  true,
+	"describe":  true,
+	"blame":     true,
+	"shortlog":  true,
 }
 
-var singleWordScopedBinaries = map[string]bool{
-	"gofmt":         true,
-	"goimports":     true,
-	"golangci-lint": true,
-	"staticcheck":   true,
-	"rustfmt":       true,
-	"eslint":        true,
-	"prettier":      true,
-	"tsc":           true,
-	"biome":         true,
-	"vitest":        true,
-	"jest":          true,
-	"pytest":        true,
-	"ruff":          true,
-	"mypy":          true,
-	"flake8":        true,
-	"black":         true,
-	"isort":         true,
-	"rspec":         true,
-	"rubocop":       true,
-	"phpunit":       true,
-	"ls":            true,
-	"cat":           true,
-	"head":          true,
-	"tail":          true,
-	"rg":            true,
-	"grep":          true,
-	"tree":          true,
-	"wc":            true,
-	"diff":          true,
-	"stat":          true,
-	"file":          true,
-	"uname":         true,
-	"which":         true,
-	"pwd":           true,
-	"echo":          true,
-	"date":          true,
-	"true":          true,
-	"false":         true,
+var readOnlyScopedBinaries = map[string]bool{
+	"ls":       true,
+	"cat":      true,
+	"head":     true,
+	"tail":     true,
+	"rg":       true,
+	"grep":     true,
+	"tree":     true,
+	"wc":       true,
+	"diff":     true,
+	"stat":     true,
+	"file":     true,
+	"uname":    true,
+	"which":    true,
+	"pwd":      true,
+	"echo":     true,
+	"date":     true,
+	"true":     true,
+	"false":    true,
+	"du":       true,
+	"df":       true,
+	"realpath": true,
+	"dirname":  true,
+	"basename": true,
 }
 
 func approvalScopeForCall(call db.ToolCall) (key string, label string) {
-	name := tool.NormalizeName(call.Function.Name)
+	name := domaintool.NormalizeName(call.Function.Name)
 	if name == "" {
 		return "", ""
 	}
@@ -137,60 +88,61 @@ func bashCommandApprovalScope(arguments string) (string, string) {
 		return "", ""
 	}
 	command := strings.TrimSpace(domaintool.FirstNonEmpty(args.Command, args.Cmd, args.Arguments))
-	if command == "" {
+	tokens, ok := bashtool.SplitSimpleCommand(command)
+	if !ok || len(tokens) == 0 {
 		return "", ""
 	}
-	if hasUnsafeShellOperator(command) {
+	bin := strings.TrimSuffix(strings.ToLower(filepath.Base(tokens[0])), ".exe")
+	if bin == "" || strings.HasPrefix(bin, "-") {
 		return "", ""
 	}
-	tokens, err := domaintool.SplitCommandArgs(command)
-	if err != nil || len(tokens) == 0 {
-		return "", ""
-	}
-	bin := strings.ToLower(filepath.Base(tokens[0]))
-	if bin == "" || strings.Contains(bin, "=") || strings.HasPrefix(bin, "-") {
-		return "", ""
-	}
-	bin = strings.TrimSuffix(bin, ".exe")
 
-	if blockedSubs, isSubcmdCLI := subcommandScopedBinaries[bin]; isSubcmdCLI {
+	if bin == "git" {
 		if len(tokens) < 2 {
-			if bin == "make" {
-				return "bash:make", "'make' commands"
-			}
 			return "", ""
 		}
 		sub := strings.ToLower(strings.TrimSpace(tokens[1]))
-		if sub == "" || strings.HasPrefix(sub, "-") || strings.ContainsAny(sub, "/\\=") || blockedSubs[sub] {
+		if !readOnlyScopedGitSubcommands[sub] || hasUnsafeScopedFlag("git", tokens[2:]) {
 			return "", ""
 		}
-		if bin == "git" && hasDestructiveGitFlag(tokens[2:]) {
-			return "", ""
-		}
-		prefix := bin + " " + sub
+		prefix := "git " + sub
 		return "bash:" + prefix, fmt.Sprintf("'%s' commands", prefix)
 	}
-	if singleWordScopedBinaries[bin] {
+	if readOnlyScopedBinaries[bin] && !hasUnsafeScopedFlag(bin, tokens[1:]) {
 		return "bash:" + bin, fmt.Sprintf("'%s' commands", bin)
 	}
 	return "", ""
 }
 
-func hasUnsafeShellOperator(command string) bool {
-	if strings.ContainsAny(command, ";|&`><\r\n") {
-		return true
-	}
-	if strings.Contains(command, "$(") || strings.Contains(command, "${") {
-		return true
-	}
-	return false
-}
-
-func hasDestructiveGitFlag(args []string) bool {
+func hasUnsafeScopedFlag(bin string, args []string) bool {
 	for _, arg := range args {
-		switch arg {
-		case "-D", "--force", "-f", "--hard", "--delete", "--mirror":
+		if arg == "--" {
+			break
+		}
+		if arg == "--output" || strings.HasPrefix(arg, "--output=") {
 			return true
+		}
+		switch bin {
+		case "git":
+			switch arg {
+			case "-D", "--force", "-f", "--hard", "--delete", "--mirror",
+				"--ext-diff", "--textconv", "--open-files-in-pager", "-O",
+				"--exec", "--upload-pack":
+				return true
+			}
+			for _, prefix := range []string{"-O", "--open-files-in-pager=", "--exec=", "--upload-pack="} {
+				if strings.HasPrefix(arg, prefix) {
+					return true
+				}
+			}
+		case "rg", "grep":
+			if arg == "--pre" || strings.HasPrefix(arg, "--pre=") || arg == "--pre-glob" || strings.HasPrefix(arg, "--pre-glob=") {
+				return true
+			}
+		case "tree":
+			if arg == "-o" || strings.HasPrefix(arg, "-o") {
+				return true
+			}
 		}
 	}
 	return false

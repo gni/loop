@@ -394,57 +394,9 @@ func langForCommandInterpreter(cmd, delimiter string) string {
 }
 
 func langForHeredocTag(tag string) string {
-	switch strings.ToLower(strings.TrimSpace(tag)) {
-	case "py", "py3", "python", "python3":
-		return "python"
-	case "js", "mjs", "cjs", "javascript", "node":
-		return "javascript"
-	case "ts", "tsx", "typescript":
-		return "typescript"
-	case "json", "jsonc":
-		return "json"
-	case "yaml", "yml":
-		return "yaml"
-	case "toml":
-		return "toml"
-	case "sql":
-		return "sql"
-	case "sh", "bash", "zsh", "shell":
-		return "bash"
-	case "go", "golang":
-		return "go"
-	case "rs", "rust":
-		return "rust"
-	case "rb", "ruby":
-		return "ruby"
-	case "pl", "perl":
-		return "perl"
-	case "php":
-		return "php"
-	case "lua":
-		return "lua"
-	case "html", "htm":
-		return "html"
-	case "css", "scss":
-		return "css"
-	case "xml", "svg":
-		return "xml"
-	case "md", "markdown":
-		return "markdown"
-	case "diff", "patch":
-		return "diff"
-	case "c", "h":
-		return "c"
-	case "cpp", "cxx", "cc":
-		return "cpp"
-	case "java":
-		return "java"
-	case "dockerfile":
-		return "docker"
-	case "makefile", "make":
-		return "makefile"
-	case "ini", "cfg", "conf":
-		return "ini"
+	key := normalizeSyntaxAlias(tag)
+	if heredocCanonicalLangs[key] {
+		return key
 	}
 	return ""
 }

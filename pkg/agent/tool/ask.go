@@ -86,33 +86,36 @@ func parseAskUserOptions(raw json.RawMessage) ([]AskUserOption, error) {
 	return parsed, nil
 }
 
+type askUserArgs struct {
+	Question    string          `json:"question"`
+	Options     json.RawMessage `json:"options"`
+	Recommended string          `json:"recommended"`
+}
+
+func (t *AskUserTool) funcTool() domaintool.FuncTool[askUserArgs] {
+	return domaintool.FuncTool[askUserArgs]{
+		Def:      t.Definition(),
+		Fallback: func(in *askUserArgs, s string) { in.Question = s },
+		Run: func(ctx AgentContext, raw askUserArgs) (string, error) {
+			if strings.TrimSpace(raw.Question) == "" {
+				return "", fmt.Errorf("question cannot be empty")
+			}
+			parsedOptions, err := parseAskUserOptions(raw.Options)
+			if err != nil {
+				return "", err
+			}
+			parsedOptions, resolvedRecommended := ResolveAskUserRecommendation(parsedOptions, raw.Recommended)
+			if t.CustomHandler != nil {
+				return t.CustomHandler(raw.Question, parsedOptions, resolvedRecommended)
+			}
+			if uq, ok := ctx.(UserInquirer); ok {
+				return uq.AskUser(raw.Question, parsedOptions, resolvedRecommended)
+			}
+			return "", fmt.Errorf("no user input handler is available")
+		},
+	}
+}
+
 func (t *AskUserTool) Execute(ctx AgentContext, arguments string) (string, error) {
-	var raw struct {
-		Question    string          `json:"question"`
-		Options     json.RawMessage `json:"options"`
-		Recommended string          `json:"recommended"`
-	}
-
-	if err := ParseToolArguments(arguments, &raw, func(s string) { raw.Question = s }); err != nil {
-		return "", err
-	}
-
-	if strings.TrimSpace(raw.Question) == "" {
-		return "", fmt.Errorf("question cannot be empty")
-	}
-
-	parsedOptions, err := parseAskUserOptions(raw.Options)
-	if err != nil {
-		return "", err
-	}
-	parsedOptions, resolvedRecommended := ResolveAskUserRecommendation(parsedOptions, raw.Recommended)
-
-	if t.CustomHandler != nil {
-		return t.CustomHandler(raw.Question, parsedOptions, resolvedRecommended)
-	}
-
-	if uq, ok := ctx.(UserInquirer); ok {
-		return uq.AskUser(raw.Question, parsedOptions, resolvedRecommended)
-	}
-	return "", fmt.Errorf("no user input handler is available")
+	return t.funcTool().Execute(ctx, arguments)
 }

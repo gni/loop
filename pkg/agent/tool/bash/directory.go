@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -19,36 +20,35 @@ const (
 )
 
 type shellStateCapture struct {
+	dir     string
 	cwdPath string
 	envPath string
 }
 
-// Keep shell state out of stdout, including redirected and truncated output.
+// Keep shell state out of stdout and isolate capture files in a private 0700
+// directory while filtering ephemeral and secret variables before writing.
 func captureShellState(command string) (string, *shellStateCapture, error) {
-	cwdFile, err := os.CreateTemp("", "loop-cwd-*")
+	dir, err := os.MkdirTemp("", "loop-shell-*")
 	if err != nil {
-		return "", nil, fmt.Errorf("create shell directory capture: %w", err)
+		return "", nil, fmt.Errorf("create shell state dir: %w", err)
 	}
-	cwdPath := cwdFile.Name()
-	if err := cwdFile.Close(); err != nil {
-		_ = os.Remove(cwdPath)
-		return "", nil, err
+	if err := os.Chmod(dir, 0700); err != nil {
+		_ = os.RemoveAll(dir)
+		return "", nil, fmt.Errorf("secure shell state dir: %w", err)
 	}
-
-	envFile, err := os.CreateTemp("", "loop-env-*")
-	if err != nil {
-		_ = os.Remove(cwdPath)
-		return "", nil, fmt.Errorf("create shell environment capture: %w", err)
+	capture := &shellStateCapture{
+		dir:     dir,
+		cwdPath: filepath.Join(dir, "cwd"),
+		envPath: filepath.Join(dir, "env"),
 	}
-	envPath := envFile.Name()
-	if err := envFile.Close(); err != nil {
-		_ = os.Remove(cwdPath)
-		_ = os.Remove(envPath)
-		return "", nil, err
-	}
-
-	capture := &shellStateCapture{cwdPath: cwdPath, envPath: envPath}
-	trap := "builtin pwd -P >| " + ShellQuote(capture.cwdPath) + " || :; env -0 >| " + ShellQuote(capture.envPath) + " 2>/dev/null || :"
+	// Filter sensitive and loader-hijack variables inside bash so they are never written to disk.
+	const skipPattern = "BASH_*|LOOP_*|LD_*|DYLD_*|ENV|PROMPT_COMMAND|IFS|CDPATH|SHELLOPTS|GIT_SSH_COMMAND|GIT_EXEC_PATH|GIT_CONFIG_GLOBAL|GIT_CONFIG_SYSTEM|NODE_OPTIONS|PYTHONPATH|PYTHONSTARTUP|GOFLAGS|GOMODFLAGS|CARGO_ENCODED_RUSTFLAGS|RUSTFLAGS|PERL5OPT|RUBYOPT|OPENAI_*|ANTHROPIC_*|GEMINI_*|*_API_KEY|*_SECRET|*_PASSPHRASE|*_TOKEN"
+	trap := "builtin pwd -P >| " + ShellQuote(capture.cwdPath) + " || :; " +
+		": >| " + ShellQuote(capture.envPath) + "; " +
+		"while IFS= read -r -d '' _loop_kv; do " +
+		"case \"${_loop_kv%%=*}\" in " + skipPattern + ") ;; " +
+		"*) builtin printf '%s\\0' \"$_loop_kv\" >> " + ShellQuote(capture.envPath) + " ;; " +
+		"esac; done < <(command env -0 2>/dev/null || :)"
 	return "trap " + ShellQuote(trap) + " EXIT\n" + command, capture, nil
 }
 
@@ -72,7 +72,7 @@ func (c *shellStateCapture) ReadEnv(ctx context.Context) (map[string]string, boo
 			continue
 		}
 		k, v, ok := strings.Cut(string(entry), "=")
-		if !ok || !isValidEnvName(k) {
+		if !ok || !isValidEnvName(k) || isEphemeralShellVar(k) {
 			continue
 		}
 		parsed[k] = v
@@ -84,8 +84,7 @@ func (c *shellStateCapture) Close() {
 	if c == nil {
 		return
 	}
-	_ = os.Remove(c.cwdPath)
-	_ = os.Remove(c.envPath)
+	_ = os.RemoveAll(c.dir)
 }
 
 func isValidEnvName(name string) bool {
@@ -105,16 +104,31 @@ func isValidEnvName(name string) bool {
 }
 
 func isEphemeralShellVar(name string) bool {
-	switch name {
+	upper := strings.ToUpper(name)
+	switch upper {
 	case "PWD", "OLDPWD", "SHLVL", "_", "RANDOM", "SECONDS", "LINENO",
 		"HISTCMD", "OPTIND", "OPTARG", "PIPESTATUS", "FUNCNAME", "GROUPS",
 		"EPOCHSECONDS", "EPOCHREALTIME", "SRANDOM",
 		"LC_ALL", "LANG", "PYTHONUNBUFFERED",
 		"GIT_TERMINAL_PROMPT", "GCM_INTERACTIVE", "DEBIAN_FRONTEND",
-		"LD_PRELOAD", "LD_LIBRARY_PATH":
+		"LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES", "DYLD_LIBRARY_PATH",
+		"BASH_ENV", "ENV", "PROMPT_COMMAND", "IFS", "CDPATH", "SHELLOPTS", "BASHOPTS",
+		"GIT_SSH_COMMAND", "GIT_EXEC_PATH", "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM",
+		"NODE_OPTIONS", "PYTHONPATH", "PYTHONSTARTUP",
+		"GOFLAGS", "GOMODFLAGS", "CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS", "PERL5OPT", "RUBYOPT":
 		return true
 	}
-	return strings.HasPrefix(name, "BASH_") || strings.HasPrefix(name, "LOOP_")
+	for _, prefix := range []string{"BASH_", "LOOP_", "LD_", "DYLD_", "OPENAI_", "ANTHROPIC_", "GEMINI_"} {
+		if strings.HasPrefix(upper, prefix) {
+			return true
+		}
+	}
+	for _, suffix := range []string{"_API_KEY", "_SECRET", "_PASSPHRASE", "_TOKEN"} {
+		if strings.HasSuffix(upper, suffix) {
+			return true
+		}
+	}
+	return false
 }
 
 func envSliceToMap(env []string) map[string]string {

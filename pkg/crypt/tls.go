@@ -110,6 +110,9 @@ func recordTLSObservation(cs tls.ConnectionState) {
 		ObservedAt:    time.Now().UTC(),
 	}
 	tlsObsMu.Lock()
+	if _, exists := tlsObs[host]; !exists && len(tlsObs) >= 256 {
+		clear(tlsObs)
+	}
 	tlsObs[host] = obs
 	tlsObsMu.Unlock()
 }

@@ -10,9 +10,10 @@ import (
 	"time"
 
 	"loop/pkg/agent/run"
-	"loop/pkg/agent/tool"
+	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/ui/style"
 )
 
@@ -70,6 +71,70 @@ func (a *Agent) renderTurnError(w io.Writer, ncw io.Writer, sink HistorySink, er
 		fmt.Fprintf(w, "\n%s %v\n", errStyle.Render("Error during generation:"), err)
 	}
 	sink.Append(db.Message{Role: "error", Content: err.Error()})
+}
+
+func (a *Agent) setupTurnToolStream(sr StreamRenderer, loader *turnLoader, batch *ToolBatch) *toolStreamSequencer {
+	toolStream := newToolStreamSequencer(sr, true)
+	toolStream.SetBatch(batch)
+	// Previews follow model order in both execution modes. Execution
+	// results remain paired with their call even when workers finish
+	// out of order. The execution policy is unchanged.
+	toolStream.DeferFollowingCalls()
+	// ExecuteToolCallAt repaints earlier calls in place whenever the
+	// interactive viewport supports active-turn repaints, regardless of
+	// whether execution runs in parallel, sequential, guided, or eco mode.
+	if a.OnRepaintActiveTurn != nil && !a.LiveSettings().NativeScroll {
+		toolStream.AllowParallelReadOnlyPreviews()
+	}
+	if presenter, ok := sr.(interface{ SetSequentialToolResults(bool) }); ok {
+		presenter.SetSequentialToolResults(true)
+	}
+	// Streaming previews never execute tools. Only the finalized assistant
+	// message accepted by the runner can authorize execution.
+	presenter, ok := sr.(interface {
+		ShowLiveToolContent(int, string, string, string)
+		EndLiveToolContent()
+	})
+	if !ok {
+		// Keep the original stream mode if the renderer has no live view.
+		toolStream = newToolStreamSequencer(sr, true)
+		toolStream.SetBatch(batch)
+		return toolStream
+	}
+	toolStream.PreviewOnly()
+	toolStream.SetLiveContentCallback(func(index int, name, path, delta string) {
+		// Ctrl+O may change this setting while the provider is streaming.
+		// Apply it before every chunk, including the first of a new file.
+		live := a.LiveSettings()
+		if view, ok := sr.(LiveCollapsePresenter); ok {
+			view.SetLiveCollapse(live.CollapseResults)
+		}
+		if (name == "write" || name == "edit") && !live.StreamWrites {
+			delta = ""
+		}
+		presenter.ShowLiveToolContent(index, name, path, delta)
+	})
+	toolStream.SetEditDiffPreview(func(name, arguments string) string {
+		return PreviewToolDiff(a, name, arguments)
+	})
+	toolStream.SetOnReady(func(_ int, _, _ string) {
+		presenter.EndLiveToolContent()
+	})
+	if loader != nil {
+		toolStream.SetProgressCallback(func(index int, name, _ string, _ int) {
+			fields := strings.Fields(name)
+			if len(fields) == 0 {
+				return
+			}
+			toolName := domaintool.NormalizeName(fields[0])
+			label := "streaming " + toolName
+			if index > 0 {
+				label = fmt.Sprintf("streaming %s (%d calls)", toolName, index+1)
+			}
+			loader.SetStatusLabel(label)
+		})
+	}
+	return toolStream
 }
 
 func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Message, prompt string, allowlist []string, theme style.UITheme, isNonInteractive bool, sessionID string) (result RunResult, runErr error) {
@@ -171,7 +236,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 		}
 	}()
 	if !hasInput {
-		return
+		return result, runErr
 	}
 
 	startTime := a.beginTurnStartTime()
@@ -309,181 +374,25 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			return err
 		},
 		Infer: func(ctx context.Context, iter int) (*db.Message, error) {
-			if loader != nil {
-				loader.ShowDots()
-			}
-			a.MessagesMu.RLock()
-			requestMessages := message.CloneAll(*messages)
-			a.MessagesMu.RUnlock()
-			a.DebugLogLLMRequest(ctx, sessionID, iter, runConfig.Model, runConfig.Endpoint, requestMessages, allowlist)
-
-			chunkChan := make(chan StreamChunk, 200)
-			type streamResult struct {
-				msg *db.Message
-				err error
-			}
-			resChan := make(chan streamResult, 1)
-
-			timer.Time("llm", "start")
-			go func() {
-				msg, err := a.StreamChatCompletions(ctx, requestMessages, allowlist, chunkChan)
-				close(chunkChan)
-				resChan <- streamResult{msg: msg, err: err}
-			}()
-
-			streamBuf := new(bytes.Buffer)
-			a.CurrentStreamMu.Lock()
-			a.CurrentStreamBuffer = streamBuf
-			a.CurrentStreamMu.Unlock()
-
-			streamCapture := &lockedStreamBuffer{mu: &a.CurrentStreamMu, buf: streamBuf}
-			teeWriter := &CustomTeeWriter{screen: writerToUse, buffer: streamCapture}
-			ncw = &NewlineCounterWriter{Writer: teeWriter}
-			a.SetCurrentWriter(ncw)
-			sr = a.NewTurnStreamRenderer(ncw, liveTheme(), "loop", prompt)
-			if replay, ok := sr.(interface {
-				ReplayActiveTurn(io.Writer, bool, style.UITheme)
-			}); ok {
-				a.CurrentStreamMu.Lock()
-				a.CurrentStreamReplay = replay.ReplayActiveTurn
-				// Semantic replay already owns the source. Retaining terminal
-				// bytes duplicates it and keeps later command output resident too.
-				streamCapture.buf = nil
-				a.CurrentStreamBuffer = nil
-				a.CurrentStreamMu.Unlock()
-			}
-
-			priorCompletionTokens := a.GetSessionTotalCompletionTokens(requestMessages)
-			priorCost, priorCostKnown := a.CalculateSessionCost(requestMessages)
-			activeProvider := ""
-			if cfg := a.configForRun(ctx); cfg != nil {
-				activeProvider = cfg.ActiveProvider
-			}
-			estLiveCacheRead := a.estimateLivePromptCacheRead(requestMessages, allowlist, globalPromptTokensEst, activeProvider, a.LiveSettings().Model)
-
-			updateStreamStatus := func(generating bool, liveTokens int, tps float64) {
-				if a.UI != nil && !isNonInteractive {
-					live := a.LiveSettings()
-					if updater, ok := a.UI.(SessionCostUpdater); ok {
-						liveCost, liveKnown := priorCost, priorCostKnown
-						if pricing := a.PricingForModel(activeProvider, live.Model); pricing != nil {
-							liveKnown = true
-							if globalPromptTokensEst > 0 || liveTokens > 0 {
-								cacheRead := 0
-								if pricing.CacheRead != nil {
-									cacheRead = estLiveCacheRead
-								}
-								if delta := pricing.Cost(globalPromptTokensEst, liveTokens, cacheRead, 0); delta != nil {
-									liveCost += *delta
-								}
-							}
-						}
-						updater.UpdateSessionCost(liveCost, liveKnown)
-					}
-					a.UI.UpdateStatus(live.Model, globalPromptTokensEst, priorCompletionTokens+liveTokens, liveTokens, a.CompactionLimit(effectiveLimit), generating, tps, a.CountActiveTasks(), live.ShowTokens, true)
-					a.UI.DrawStatusBar(rawW, liveTheme())
-				}
-			}
-
-			updateStreamStatus(true, 0, 0)
-
-			// Stream each tool call in index order while keeping interleaved
-			// argument fragments from different files separate.
-			toolStream = newToolStreamSequencer(sr, true)
-			batch = NewToolBatch(func(update ToolLifecycleEvent) {
-				if presenter, ok := sr.(interface{ ObserveToolLifecycle(ToolLifecycleEvent) }); ok {
-					presenter.ObserveToolLifecycle(update)
-				}
-				a.emit(Event{Type: "tool_lifecycle", SessionID: sessionID, Data: update})
+			var inferState turnInferResult
+			inferState, err := a.runTurnInfer(ctx, iter, turnInferParams{
+				messages:              messages,
+				sessionID:             sessionID,
+				prompt:                prompt,
+				runConfig:             runConfig,
+				allowlist:             allowlist,
+				loader:                loader,
+				timer:                 timer,
+				writerToUse:           writerToUse,
+				rawW:                  rawW,
+				isNonInteractive:      isNonInteractive,
+				globalPromptTokensEst: globalPromptTokensEst,
+				effectiveLimit:        effectiveLimit,
+				liveTheme:             liveTheme,
 			})
-			toolStream.SetBatch(batch)
-			// Previews follow model order in both execution modes. Execution
-			// results remain paired with their call even when workers finish
-			// out of order. The execution policy is unchanged.
-			toolStream.DeferFollowingCalls()
-			// ExecuteToolCallAt repaints earlier calls in place whenever the
-			// interactive viewport supports active-turn repaints, regardless of
-			// whether execution runs in parallel, sequential, guided, or eco mode.
-			if a.OnRepaintActiveTurn != nil && !a.LiveSettings().NativeScroll {
-				toolStream.AllowParallelReadOnlyPreviews()
-			}
-			if presenter, ok := sr.(interface{ SetSequentialToolResults(bool) }); ok {
-				presenter.SetSequentialToolResults(true)
-			}
-			// Streaming previews never execute tools. Only the finalized assistant
-			// message accepted by the runner can authorize execution.
-			if presenter, ok := sr.(interface {
-				ShowLiveToolContent(int, string, string, string)
-				EndLiveToolContent()
-			}); ok {
-				toolStream.PreviewOnly()
-				toolStream.SetLiveContentCallback(func(index int, name, path, delta string) {
-					// Ctrl+O may change this setting while the provider is streaming.
-					// Apply it before every chunk, including the first of a new file.
-					live := a.LiveSettings()
-					if view, ok := sr.(LiveCollapsePresenter); ok {
-						view.SetLiveCollapse(live.CollapseResults)
-					}
-					if (name == "write" || name == "edit") && !live.StreamWrites {
-						delta = ""
-					}
-					presenter.ShowLiveToolContent(index, name, path, delta)
-				})
-				toolStream.SetEditDiffPreview(func(name, arguments string) string {
-					return PreviewToolDiff(a, name, arguments)
-				})
-				toolStream.SetOnReady(func(_ int, _, _ string) {
-					presenter.EndLiveToolContent()
-				})
-				if loader != nil {
-					toolStream.SetProgressCallback(func(index int, name, _ string, _ int) {
-						fields := strings.Fields(name)
-						if len(fields) == 0 {
-							return
-						}
-						toolName := tool.NormalizeName(fields[0])
-						label := "streaming " + toolName
-						if index > 0 {
-							label = fmt.Sprintf("streaming %s (%d calls)", toolName, index+1)
-						}
-						loader.SetStatusLabel(label)
-					})
-				}
-			} else {
-				// Keep the original stream mode if the renderer has no live view.
-				toolStream = newToolStreamSequencer(sr, true)
-				toolStream.SetBatch(batch)
-			}
-			liveTokens, liveGenStart := a.consumeTurnChunks(ctx, chunkChan, sessionID, loader, sr, toolStream, func(tokens int, tps float64) {
-				updateStreamStatus(true, tokens, tps)
-			})
-			lastStreamTokens = liveTokens
-			timer.Time("llm", "end")
-
-			// Detach streaming progress before Finish/Replay so neither finalization
-			// nor deferred execution replays can resurrect a stale "streaming <tool>" label.
-			toolStream.SetProgressCallback(nil)
-			toolStream.Finish()
-			if presenter, ok := sr.(interface{ EndLiveToolContent() }); ok {
-				presenter.EndLiveToolContent()
-			}
-			sr.Flush()
-			if loader != nil {
-				loader.ShowDots()
-			}
-			// Handle a toggle received with the last provider chunk before
-			// the live stream snapshot is released.
-			a.refreshStreamPresentation(sr)
-			updateStreamStatus(false, liveTokens, CalcStreamTPS(liveTokens, liveGenStart, time.Now()))
-
-			a.CurrentStreamMu.Lock()
-			streamCapture.buf = nil
-			a.CurrentStreamBuffer = nil
-			a.CurrentStreamReplay = nil
-			a.CurrentStreamMu.Unlock()
-
-			res := <-resChan
-			return res.msg, res.err
+			ncw, sr, batch, toolStream = inferState.ncw, inferState.sr, inferState.batch, inferState.toolStream
+			lastStreamTokens = inferState.lastStreamTokens
+			return inferState.msg, err
 		},
 		Record: func(ctx context.Context, iter int, assistantMsg *db.Message) error {
 			toolStream.Reconcile(assistantMsg.ToolCalls)
@@ -491,42 +400,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			assistantMsg.ReasoningDuration = sr.GetReasoningDuration()
 			a.DebugLogLLMResponse(sessionID, iter, assistantMsg, a.LastGenerationDuration())
 			sink.Append(*assistantMsg)
-
-			// Compaction is performed immediately before the next inference, when
-			// another model call is actually necessary. A final answer must not
-			// trigger a separate summarization request.
-			a.MessagesMu.RLock()
-			postRecordSnapshot := append([]db.Message(nil), (*messages)...)
-			a.MessagesMu.RUnlock()
-			globalPromptTokens, _, postPromptEstimated := a.GetGlobalTokenUsage(postRecordSnapshot, allowlist)
-			postEffectiveLimit := a.GetEffectiveContextLimit(globalPromptTokens)
-			globalCompletionTokens := a.GetSessionTotalCompletionTokens(postRecordSnapshot)
-			postCurrentCompletion := 0
-			if !postPromptEstimated {
-				postCurrentCompletion = assistantMsg.CompletionTokens
-			}
-
-			var finalTps float64
-			if dur := a.LastGenerationDuration(); dur > 0 {
-				turnTokens := assistantMsg.CompletionTokens
-				if turnTokens <= 0 {
-					turnTokens = lastStreamTokens
-				}
-				finalTps = float64(turnTokens) / dur.Seconds()
-			}
-
-			syncPostTurnStatus = func() {
-				if a.UI != nil && !isNonInteractive {
-					live := a.LiveSettings()
-					if updater, ok := a.UI.(SessionCostUpdater); ok {
-						postCost, postKnown := a.CalculateSessionCost(postRecordSnapshot)
-						updater.UpdateSessionCost(postCost, postKnown)
-					}
-					a.UI.UpdateStatus(live.Model, globalPromptTokens, globalCompletionTokens, postCurrentCompletion, a.CompactionLimit(postEffectiveLimit), false, finalTps, a.CountActiveTasks(), live.ShowTokens, postPromptEstimated)
-					a.UI.DrawStatusBar(rawW, liveTheme())
-				}
-			}
-
+			syncPostTurnStatus = a.postTurnStatusSync(messages, allowlist, assistantMsg, lastStreamTokens, rawW, isNonInteractive, liveTheme)
 			return a.persistenceError()
 		},
 		Complete: func(ctx context.Context, iter int, assistantMsg *db.Message) error {
@@ -633,5 +507,189 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 			a.renderTurnError(writerToUse, errorWriter, sink, err, ctx.Err(), isNonInteractive, theme)
 		}
 	}
-	return
+	return result, runErr
+}
+
+type turnInferParams struct {
+	messages              *[]db.Message
+	sessionID             string
+	prompt                string
+	runConfig             *config.Config
+	allowlist             []string
+	loader                *turnLoader
+	timer                 *TimingRecorder
+	writerToUse           io.Writer
+	rawW                  io.Writer
+	isNonInteractive      bool
+	globalPromptTokensEst int
+	effectiveLimit        int
+	liveTheme             func() style.UITheme
+}
+
+type turnInferResult struct {
+	ncw              *NewlineCounterWriter
+	sr               StreamRenderer
+	batch            *ToolBatch
+	toolStream       *toolStreamSequencer
+	lastStreamTokens int
+	msg              *db.Message
+}
+
+func (a *Agent) runTurnInfer(ctx context.Context, iter int, p turnInferParams) (turnInferResult, error) {
+	var out turnInferResult
+	if p.loader != nil {
+		p.loader.ShowDots()
+	}
+	a.MessagesMu.RLock()
+	requestMessages := message.CloneAll(*p.messages)
+	a.MessagesMu.RUnlock()
+	a.DebugLogLLMRequest(ctx, p.sessionID, iter, p.runConfig.Model, p.runConfig.Endpoint, requestMessages, p.allowlist)
+
+	chunkChan := make(chan StreamChunk, 200)
+	type streamResult struct {
+		msg *db.Message
+		err error
+	}
+	resChan := make(chan streamResult, 1)
+
+	p.timer.Time("llm", "start")
+	go func() {
+		msg, err := a.StreamChatCompletions(ctx, requestMessages, p.allowlist, chunkChan)
+		close(chunkChan)
+		resChan <- streamResult{msg: msg, err: err}
+	}()
+
+	streamBuf := new(bytes.Buffer)
+	a.CurrentStreamMu.Lock()
+	a.CurrentStreamBuffer = streamBuf
+	a.CurrentStreamMu.Unlock()
+
+	streamCapture := &lockedStreamBuffer{mu: &a.CurrentStreamMu, buf: streamBuf}
+	teeWriter := &CustomTeeWriter{screen: p.writerToUse, buffer: streamCapture}
+	out.ncw = &NewlineCounterWriter{Writer: teeWriter}
+	a.SetCurrentWriter(out.ncw)
+	out.sr = a.NewTurnStreamRenderer(out.ncw, p.liveTheme(), "loop", p.prompt)
+	if replay, ok := out.sr.(interface {
+		ReplayActiveTurn(io.Writer, bool, style.UITheme)
+	}); ok {
+		a.CurrentStreamMu.Lock()
+		a.CurrentStreamReplay = replay.ReplayActiveTurn
+		// Semantic replay already owns the source. Retaining terminal
+		// bytes duplicates it and keeps later command output resident too.
+		streamCapture.buf = nil
+		a.CurrentStreamBuffer = nil
+		a.CurrentStreamMu.Unlock()
+	}
+
+	priorCompletionTokens := a.GetSessionTotalCompletionTokens(requestMessages)
+	priorCost, priorCostKnown := a.CalculateSessionCost(requestMessages)
+	activeProvider := ""
+	if cfg := a.configForRun(ctx); cfg != nil {
+		activeProvider = cfg.ActiveProvider
+	}
+	estLiveCacheRead := a.estimateLivePromptCacheRead(requestMessages, p.allowlist, p.globalPromptTokensEst, activeProvider, a.LiveSettings().Model)
+
+	updateStreamStatus := func(generating bool, liveTokens int, tps float64) {
+		if a.UI != nil && !p.isNonInteractive {
+			live := a.LiveSettings()
+			if updater, ok := a.UI.(SessionCostUpdater); ok {
+				liveCost, liveKnown := priorCost, priorCostKnown
+				if pricing := a.PricingForModel(activeProvider, live.Model); pricing != nil {
+					liveKnown = true
+					if p.globalPromptTokensEst > 0 || liveTokens > 0 {
+						cacheRead := 0
+						if pricing.CacheRead != nil {
+							cacheRead = estLiveCacheRead
+						}
+						if delta := pricing.Cost(p.globalPromptTokensEst, liveTokens, cacheRead, 0); delta != nil {
+							liveCost += *delta
+						}
+					}
+				}
+				updater.UpdateSessionCost(liveCost, liveKnown)
+			}
+			a.UI.UpdateStatus(live.Model, p.globalPromptTokensEst, priorCompletionTokens+liveTokens, liveTokens, a.CompactionLimit(p.effectiveLimit), generating, tps, a.CountActiveTasks(), live.ShowTokens, true)
+			a.UI.DrawStatusBar(p.rawW, p.liveTheme())
+		}
+	}
+
+	updateStreamStatus(true, 0, 0)
+
+	// Stream each tool call in index order while keeping interleaved
+	// argument fragments from different files separate.
+	out.batch = NewToolBatch(func(update ToolLifecycleEvent) {
+		if presenter, ok := out.sr.(interface{ ObserveToolLifecycle(ToolLifecycleEvent) }); ok {
+			presenter.ObserveToolLifecycle(update)
+		}
+		a.emit(Event{Type: "tool_lifecycle", SessionID: p.sessionID, Data: update})
+	})
+	out.toolStream = a.setupTurnToolStream(out.sr, p.loader, out.batch)
+	liveTokens, liveGenStart := a.consumeTurnChunks(ctx, chunkChan, p.sessionID, p.loader, out.sr, out.toolStream, func(tokens int, tps float64) {
+		updateStreamStatus(true, tokens, tps)
+	})
+	out.lastStreamTokens = liveTokens
+	p.timer.Time("llm", "end")
+
+	// Detach streaming progress before Finish/Replay so neither finalization
+	// nor deferred execution replays can resurrect a stale "streaming <tool>" label.
+	out.toolStream.SetProgressCallback(nil)
+	out.toolStream.Finish()
+	if presenter, ok := out.sr.(interface{ EndLiveToolContent() }); ok {
+		presenter.EndLiveToolContent()
+	}
+	out.sr.Flush()
+	if p.loader != nil {
+		p.loader.ShowDots()
+	}
+	// Handle a toggle received with the last provider chunk before
+	// the live stream snapshot is released.
+	a.refreshStreamPresentation(out.sr)
+	updateStreamStatus(false, liveTokens, CalcStreamTPS(liveTokens, liveGenStart, time.Now()))
+
+	a.CurrentStreamMu.Lock()
+	streamCapture.buf = nil
+	a.CurrentStreamBuffer = nil
+	a.CurrentStreamReplay = nil
+	a.CurrentStreamMu.Unlock()
+
+	res := <-resChan
+	out.msg = res.msg
+	return out, res.err
+}
+
+func (a *Agent) postTurnStatusSync(messages *[]db.Message, allowlist []string, assistantMsg *db.Message, lastStreamTokens int, rawW io.Writer, isNonInteractive bool, liveTheme func() style.UITheme) func() {
+	// Compaction is performed immediately before the next inference, when
+	// another model call is actually necessary. A final answer must not
+	// trigger a separate summarization request.
+	a.MessagesMu.RLock()
+	postRecordSnapshot := append([]db.Message(nil), (*messages)...)
+	a.MessagesMu.RUnlock()
+	globalPromptTokens, _, postPromptEstimated := a.GetGlobalTokenUsage(postRecordSnapshot, allowlist)
+	postEffectiveLimit := a.GetEffectiveContextLimit(globalPromptTokens)
+	globalCompletionTokens := a.GetSessionTotalCompletionTokens(postRecordSnapshot)
+	postCurrentCompletion := 0
+	if !postPromptEstimated {
+		postCurrentCompletion = assistantMsg.CompletionTokens
+	}
+
+	var finalTps float64
+	if dur := a.LastGenerationDuration(); dur > 0 {
+		turnTokens := assistantMsg.CompletionTokens
+		if turnTokens <= 0 {
+			turnTokens = lastStreamTokens
+		}
+		finalTps = float64(turnTokens) / dur.Seconds()
+	}
+
+	return func() {
+		if a.UI != nil && !isNonInteractive {
+			live := a.LiveSettings()
+			if updater, ok := a.UI.(SessionCostUpdater); ok {
+				postCost, postKnown := a.CalculateSessionCost(postRecordSnapshot)
+				updater.UpdateSessionCost(postCost, postKnown)
+			}
+			a.UI.UpdateStatus(live.Model, globalPromptTokens, globalCompletionTokens, postCurrentCompletion, a.CompactionLimit(postEffectiveLimit), false, finalTps, a.CountActiveTasks(), live.ShowTokens, postPromptEstimated)
+			a.UI.DrawStatusBar(rawW, liveTheme())
+		}
+	}
 }

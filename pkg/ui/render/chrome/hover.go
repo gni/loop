@@ -25,8 +25,10 @@ type Hitbox struct {
 }
 
 // HitTest returns the HoverTarget whose hitbox contains 1-based terminal coordinates (x, y).
+// Scans in reverse draw order so overlays recorded last take precedence.
 func HitTest(boxes []Hitbox, x, y int) HoverTarget {
-	for _, box := range boxes {
+	for i := len(boxes) - 1; i >= 0; i-- {
+		box := boxes[i]
 		if box.Row == y && x >= box.StartCol && x <= box.EndCol {
 			return box.Target
 		}

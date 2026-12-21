@@ -2,11 +2,11 @@ package config
 
 import (
 	"fmt"
-	"sort"
 	"strconv"
 	"strings"
 
 	"loop/pkg/crypt"
+	"slices"
 )
 
 // CryptConfig groups post-quantum encryption, hybrid signing, and TLS PQC settings.
@@ -82,7 +82,7 @@ func CryptSettingKeys() []string {
 	for i, s := range cryptSpecEntries {
 		keys[i] = s.Key
 	}
-	sort.Strings(keys)
+	slices.Sort(keys)
 	return keys
 }
 

@@ -22,6 +22,7 @@ import (
 	"loop/pkg/runtime"
 	"loop/pkg/terminal"
 	"loop/pkg/ui"
+	"loop/pkg/ui/interactive"
 	"loop/pkg/ui/repl"
 )
 
@@ -186,7 +187,7 @@ func confirmInstructionFiles(in io.Reader, out io.Writer, cfg *config.Config, fi
 			names[i] = fmt.Sprintf("%s (%d B)", f.Path, f.Size)
 		}
 		theme := ui.GetConfiguredTheme(cfg)
-		ans, err := ui.AskUserQuestion(out, theme, "Load instruction files into context: "+strings.Join(names, ", ")+"?", []string{"Load", "Skip"}, "Skip")
+		ans, err := interactive.AskUserQuestion(out, theme, "Load instruction files into context: "+strings.Join(names, ", ")+"?", []string{"Load", "Skip"}, "Skip")
 		return err == nil && strings.EqualFold(strings.TrimSpace(ans), "Load")
 	}
 	fmt.Fprintln(out, "Found instruction file(s):")

@@ -69,8 +69,7 @@ func RunInteractiveModelPricing(
 					EditValue:   func() string { return config.NormalizeCurrency(cloned.Currency) },
 					Description: "Currency symbol or code (Space cycles $/€/£/¥; Enter lets you type any custom code like CHF)",
 					OnToggle: func() {
-						idx := slices.Index(currencyPresets, config.NormalizeCurrency(cloned.Currency))
-						cloned.Currency = currencyPresets[(idx+1)%len(currencyPresets)]
+						cloned.Currency = CycleOption(currencyPresets, config.NormalizeCurrency(cloned.Currency))
 					},
 					OnEdit: func(newVal string) error {
 						cloned.Currency = config.NormalizeCurrency(newVal)
@@ -88,6 +87,59 @@ func RunInteractiveModelPricing(
 				},
 			}
 
+			requiredPriceItem := func(modelID, idPrefix, label, desc string, get func(model.Pricing) float64, set func(*model.Pricing, float64)) *SettingItem {
+				return &SettingItem{
+					ID:          idPrefix + modelID,
+					Name:        "  " + label + " (" + curSym + "/1M)",
+					Value:       func() string { return formatPriceField(cloned.Currency, get(cloned.ModelPricing[modelID])) },
+					EditValue:   func() string { return strconv.FormatFloat(get(cloned.ModelPricing[modelID]), 'f', -1, 64) },
+					Description: desc,
+					OnEdit: func(newVal string) error {
+						v, err := config.ParsePriceValue(newVal)
+						if err != nil {
+							return err
+						}
+						p := cloned.ModelPricing[modelID]
+						set(&p, v)
+						cloned.ModelPricing[modelID] = p
+						return nil
+					},
+				}
+			}
+			optionalPriceItem := func(modelID, idPrefix, label, desc string, get func(model.Pricing) *float64, set func(*model.Pricing, *float64)) *SettingItem {
+				return &SettingItem{
+					ID:   idPrefix + modelID,
+					Name: "  " + label + " (" + curSym + "/1M)",
+					Value: func() string {
+						if ptr := get(cloned.ModelPricing[modelID]); ptr != nil {
+							return formatPriceField(cloned.Currency, *ptr)
+						}
+						return "(same as input)"
+					},
+					EditValue: func() string {
+						if ptr := get(cloned.ModelPricing[modelID]); ptr != nil {
+							return strconv.FormatFloat(*ptr, 'f', -1, 64)
+						}
+						return ""
+					},
+					Description: desc,
+					OnEdit: func(newVal string) error {
+						p := cloned.ModelPricing[modelID]
+						if strings.TrimSpace(newVal) == "" {
+							set(&p, nil)
+						} else {
+							v, err := config.ParsePriceValue(newVal)
+							if err != nil {
+								return err
+							}
+							set(&p, &v)
+						}
+						cloned.ModelPricing[modelID] = p
+						return nil
+					},
+				}
+			}
+
 			for _, key := range slices.Sorted(maps.Keys(cloned.ModelPricing)) {
 				modelID := key
 				items = append(items,
@@ -99,106 +151,14 @@ func RunInteractiveModelPricing(
 						},
 						Description: fmt.Sprintf("Pricing for '%s' (%s per 1M tokens). Edit fields below or delete.", modelID, curSym),
 					},
-					&SettingItem{
-						ID:   "price_in_" + modelID,
-						Name: "  input (" + curSym + "/1M)",
-						Value: func() string {
-							return formatPriceField(cloned.Currency, cloned.ModelPricing[modelID].Input)
-						},
-						EditValue:   func() string { return strconv.FormatFloat(cloned.ModelPricing[modelID].Input, 'f', -1, 64) },
-						Description: fmt.Sprintf("Input prompt price in %s per 1M tokens", curSym),
-						OnEdit: func(newVal string) error {
-							v, err := config.ParsePriceValue(newVal)
-							if err != nil {
-								return err
-							}
-							p := cloned.ModelPricing[modelID]
-							p.Input = v
-							cloned.ModelPricing[modelID] = p
-							return nil
-						},
-					},
-					&SettingItem{
-						ID:   "price_out_" + modelID,
-						Name: "  output (" + curSym + "/1M)",
-						Value: func() string {
-							return formatPriceField(cloned.Currency, cloned.ModelPricing[modelID].Output)
-						},
-						EditValue:   func() string { return strconv.FormatFloat(cloned.ModelPricing[modelID].Output, 'f', -1, 64) },
-						Description: fmt.Sprintf("Output completion price in %s per 1M tokens", curSym),
-						OnEdit: func(newVal string) error {
-							v, err := config.ParsePriceValue(newVal)
-							if err != nil {
-								return err
-							}
-							p := cloned.ModelPricing[modelID]
-							p.Output = v
-							cloned.ModelPricing[modelID] = p
-							return nil
-						},
-					},
-					&SettingItem{
-						ID:   "price_cr_" + modelID,
-						Name: "  cache read (" + curSym + "/1M)",
-						Value: func() string {
-							if cr := cloned.ModelPricing[modelID].CacheRead; cr != nil {
-								return formatPriceField(cloned.Currency, *cr)
-							}
-							return "(same as input)"
-						},
-						EditValue: func() string {
-							if cr := cloned.ModelPricing[modelID].CacheRead; cr != nil {
-								return strconv.FormatFloat(*cr, 'f', -1, 64)
-							}
-							return ""
-						},
-						Description: fmt.Sprintf("Optional cached-input read price in %s per 1M tokens (leave empty to use input price)", curSym),
-						OnEdit: func(newVal string) error {
-							p := cloned.ModelPricing[modelID]
-							if strings.TrimSpace(newVal) == "" {
-								p.CacheRead = nil
-							} else {
-								v, err := config.ParsePriceValue(newVal)
-								if err != nil {
-									return err
-								}
-								p.CacheRead = &v
-							}
-							cloned.ModelPricing[modelID] = p
-							return nil
-						},
-					},
-					&SettingItem{
-						ID:   "price_cw_" + modelID,
-						Name: "  cache write (" + curSym + "/1M)",
-						Value: func() string {
-							if cw := cloned.ModelPricing[modelID].CacheWrite; cw != nil {
-								return formatPriceField(cloned.Currency, *cw)
-							}
-							return "(same as input)"
-						},
-						EditValue: func() string {
-							if cw := cloned.ModelPricing[modelID].CacheWrite; cw != nil {
-								return strconv.FormatFloat(*cw, 'f', -1, 64)
-							}
-							return ""
-						},
-						Description: fmt.Sprintf("Optional cache-creation write price in %s per 1M tokens (leave empty to use input price)", curSym),
-						OnEdit: func(newVal string) error {
-							p := cloned.ModelPricing[modelID]
-							if strings.TrimSpace(newVal) == "" {
-								p.CacheWrite = nil
-							} else {
-								v, err := config.ParsePriceValue(newVal)
-								if err != nil {
-									return err
-								}
-								p.CacheWrite = &v
-							}
-							cloned.ModelPricing[modelID] = p
-							return nil
-						},
-					},
+					requiredPriceItem(modelID, "price_in_", "input", fmt.Sprintf("Input prompt price in %s per 1M tokens", curSym),
+						func(p model.Pricing) float64 { return p.Input }, func(p *model.Pricing, v float64) { p.Input = v }),
+					requiredPriceItem(modelID, "price_out_", "output", fmt.Sprintf("Output completion price in %s per 1M tokens", curSym),
+						func(p model.Pricing) float64 { return p.Output }, func(p *model.Pricing, v float64) { p.Output = v }),
+					optionalPriceItem(modelID, "price_cr_", "cache read", fmt.Sprintf("Optional cached-input read price in %s per 1M tokens (leave empty to use input price)", curSym),
+						func(p model.Pricing) *float64 { return p.CacheRead }, func(p *model.Pricing, v *float64) { p.CacheRead = v }),
+					optionalPriceItem(modelID, "price_cw_", "cache write", fmt.Sprintf("Optional cache-creation write price in %s per 1M tokens (leave empty to use input price)", curSym),
+						func(p model.Pricing) *float64 { return p.CacheWrite }, func(p *model.Pricing, v *float64) { p.CacheWrite = v }),
 					&SettingItem{
 						ID:          "price_del_" + modelID,
 						Name:        "  delete price",
@@ -337,13 +297,16 @@ func editModelPricingFields(
 	}
 
 	sym := config.NormalizeCurrency(cloned.Currency)
-	inRaw, err := ReadMenuField(sr, signals, w, theme, "Set price ("+modelID+") / Input", fmt.Sprintf("Input price in %s per 1M tokens (e.g. 2.50, 0 for free/local; leave empty to clear price).", sym), fmt.Sprintf("Input (%s/1M)", sym), inDefault, func(v string) error {
-		if strings.TrimSpace(v) == "" {
-			return nil
-		}
-		_, err := config.ParsePriceValue(v)
-		return err
-	})
+	readPrice := func(title, desc, label, def string, optional bool) (string, error) {
+		return ReadMenuField(sr, signals, w, theme, title, desc, label, def, func(v string) error {
+			if optional && strings.TrimSpace(v) == "" {
+				return nil
+			}
+			_, err := config.ParsePriceValue(v)
+			return err
+		})
+	}
+	inRaw, err := readPrice("Set price ("+modelID+") / Input", fmt.Sprintf("Input price in %s per 1M tokens (e.g. 2.50, 0 for free/local; leave empty to clear price).", sym), fmt.Sprintf("Input (%s/1M)", sym), inDefault, true)
 	if err != nil {
 		return err
 	}
@@ -353,32 +316,17 @@ func editModelPricingFields(
 	}
 	inPrice, _ := config.ParsePriceValue(inRaw)
 
-	outRaw, err := ReadMenuField(sr, signals, w, theme, "Set price ("+modelID+") / Output", fmt.Sprintf("Output price in %s per 1M tokens (e.g. 10.00, 0 for free/local).", sym), fmt.Sprintf("Output (%s/1M)", sym), outDefault, func(v string) error {
-		_, err := config.ParsePriceValue(v)
-		return err
-	})
+	outRaw, err := readPrice("Set price ("+modelID+") / Output", fmt.Sprintf("Output price in %s per 1M tokens (e.g. 10.00, 0 for free/local).", sym), fmt.Sprintf("Output (%s/1M)", sym), outDefault, false)
 	if err != nil {
 		return err
 	}
 	outPrice, _ := config.ParsePriceValue(outRaw)
 
-	crRaw, err := ReadMenuField(sr, signals, w, theme, "Set price ("+modelID+") / Cache read", fmt.Sprintf("Optional cached input price in %s per 1M tokens (Enter = same as input).", sym), fmt.Sprintf("Cache read (%s/1M)", sym), crDefault, func(v string) error {
-		if strings.TrimSpace(v) == "" {
-			return nil
-		}
-		_, err := config.ParsePriceValue(v)
-		return err
-	})
+	crRaw, err := readPrice("Set price ("+modelID+") / Cache read", fmt.Sprintf("Optional cached input price in %s per 1M tokens (Enter = same as input).", sym), fmt.Sprintf("Cache read (%s/1M)", sym), crDefault, true)
 	if err != nil {
 		return err
 	}
-	cwRaw, err := ReadMenuField(sr, signals, w, theme, "Set price ("+modelID+") / Cache write", fmt.Sprintf("Optional cache write price in %s per 1M tokens (Enter = same as input).", sym), fmt.Sprintf("Cache write (%s/1M)", sym), cwDefault, func(v string) error {
-		if strings.TrimSpace(v) == "" {
-			return nil
-		}
-		_, err := config.ParsePriceValue(v)
-		return err
-	})
+	cwRaw, err := readPrice("Set price ("+modelID+") / Cache write", fmt.Sprintf("Optional cache write price in %s per 1M tokens (Enter = same as input).", sym), fmt.Sprintf("Cache write (%s/1M)", sym), cwDefault, true)
 	if err != nil {
 		return err
 	}

@@ -12,7 +12,7 @@ import (
 	"loop/pkg/terminal"
 	"loop/pkg/ui"
 	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/scrollback"
 	"loop/pkg/ui/style"
 )
 
@@ -36,10 +36,10 @@ func New(a *agent.Agent, reader *interceptor.KeyInterceptorReader, writer *ui.Pr
 	nativeScroll := a != nil && a.LiveSettings().NativeScroll
 	h := &ChatHistory{a: a, reader: reader, writer: writer, captureOnly: true,
 		lastCollapseResults: a != nil && a.LiveSettings().CollapseResults,
-		buffer:              render.NewScrollback(width, style.ConsoleScrollBottom(height, pasteOffset))}
+		buffer:              scrollback.NewScrollback(width, style.ConsoleScrollBottom(height, pasteOffset))}
 	var err error
 	if !nativeScroll {
-		paged, pageErr := render.NewPagedScrollback(width, h.buffer.Height)
+		paged, pageErr := scrollback.NewPagedScrollback(width, h.buffer.Height)
 		if pageErr == nil {
 			if pageSize := configuredHistoryPageSize(a); pageSize > 0 {
 				paged.SetPageSize(pageSize)
@@ -55,20 +55,22 @@ func New(a *agent.Agent, reader *interceptor.KeyInterceptorReader, writer *ui.Pr
 		err = errors.Join(err, pageErr, turnErr)
 	}
 	h.sessionID = id
-	h.previousSink = a.EventSink
-	a.EventSink = func(event agent.Event) error {
-		if event.Type == "message_end" && event.Message != nil {
-			ui.TerminalMu.Lock()
-			if !h.closed.Load() && h.active != nil && (event.SessionID == "" || event.SessionID == h.sessionID) && event.Message.Role != "system" {
-				h.active.messages = append(h.active.messages, message.Clone(*event.Message))
+	a.WrapEventSink(func(prev func(agent.Event) error) func(agent.Event) error {
+		h.previousSink = prev
+		return func(event agent.Event) error {
+			if !h.closed.Load() && event.Type == "message_end" && event.Message != nil {
+				ui.TerminalMu.Lock()
+				if !h.closed.Load() && h.active != nil && (event.SessionID == "" || event.SessionID == h.sessionID) && event.Message.Role != "system" {
+					h.active.messages = append(h.active.messages, message.Clone(*event.Message))
+				}
+				ui.TerminalMu.Unlock()
 			}
-			ui.TerminalMu.Unlock()
+			if prev != nil {
+				return prev(event)
+			}
+			return nil
 		}
-		if h.previousSink != nil {
-			return h.previousSink(event)
-		}
-		return nil
-	}
+	})
 	h.appearance = h.appearanceKey()
 	ui.TerminalMu.Lock()
 	writer.SetInnerLocked(&historyOutput{destination: writer.InnerLocked(), history: h})
@@ -96,12 +98,12 @@ func (h *ChatHistory) ResetSession(id string, initial []db.Message) error {
 	nativeScroll := h.isNativeScroll()
 	var (
 		source   displayHistorySource
-		buffer   *render.Scrollback
+		buffer   *scrollback.Scrollback
 		turnFile *os.File
 		err      error
 	)
 	if nativeScroll {
-		buffer = render.NewScrollback(width, style.ConsoleScrollBottom(height, ui.GetUI().GetPasteLinesOffset()))
+		buffer = scrollback.NewScrollback(width, style.ConsoleScrollBottom(height, ui.GetUI().GetPasteLinesOffset()))
 	} else {
 		source, err = h.openHistory(id, initial)
 		if err != nil {
@@ -111,7 +113,7 @@ func (h *ChatHistory) ResetSession(id string, initial []db.Message) error {
 			return err
 		}
 		var pageErr error
-		buffer, pageErr = render.NewPagedScrollback(width, style.ConsoleScrollBottom(height, ui.GetUI().GetPasteLinesOffset()))
+		buffer, pageErr = scrollback.NewPagedScrollback(width, style.ConsoleScrollBottom(height, ui.GetUI().GetPasteLinesOffset()))
 		if pageErr != nil {
 			if source != nil {
 				_ = source.Close()
@@ -153,14 +155,7 @@ func (h *ChatHistory) ResetSession(id string, initial []db.Message) error {
 	h.searchPending = false
 	h.searchScan = nil
 	h.searchRow = -1
-	h.slashForced = false
-	h.slashDismissedQuery = ""
-	h.slashItems = nil
-	h.slashQuery = ""
-	h.slashTitle = ""
-	h.slashSelected = 0
-	h.slashScroll = 0
-	h.setSlashMenuOpenLocked(false)
+	h.resetSlashMenuLocked("", "")
 	h.setQueueMenuOpenLocked(false)
 	h.drawn, h.drawnHint = nil, ""
 	h.buffer = buffer
@@ -219,6 +214,9 @@ func (h *ChatHistory) Close() {
 	if !h.closed.CompareAndSwap(false, true) {
 		return
 	}
+	// The sink wrapper becomes a pass-through once h.closed is true, so avoid
+	// overwriting a newer sink installed after New (safe for out-of-order Close)
+	// and never call SwapEventSink while holding ui.TerminalMu.
 	ui.TerminalMu.Lock()
 	defer ui.TerminalMu.Unlock()
 	if h.stopMouse != nil {
@@ -226,9 +224,6 @@ func (h *ChatHistory) Close() {
 		h.stopMouse = nil
 	}
 	h.closePagesLocked()
-	if h.a != nil {
-		h.a.EventSink = h.previousSink
-	}
 	if h.writer != nil {
 		h.writer.SetNativeOutputHooksLocked(nil, nil)
 		if output, ok := h.writer.InnerLocked().(*historyOutput); ok && output.history == h {

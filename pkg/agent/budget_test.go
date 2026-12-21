@@ -6,6 +6,7 @@ import (
 
 	"loop/pkg/agent/run"
 	"loop/pkg/agent/tool"
+	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 )
@@ -48,7 +49,7 @@ func TestBudgetAcceptsSameLengthTrim(t *testing.T) {
 		{Role: "assistant", Content: "Prior response"},
 		{Role: "user", Content: "Latest request"},
 	}
-	tools := []tool.Tool{tool.NewReadTool().Definition()}
+	tools := []tool.Tool{filetool.NewReadTool().Definition()}
 	got, budget, err := p.budgetRequestContextWithFallback(ctx, history, tools, nil)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +72,7 @@ func TestBudgetUsesMeasuredPrefixOnce(t *testing.T) {
 		{Role: "assistant", Content: "Reply", PromptTokens: 1200},
 		{Role: "user", Content: "Follow-up"},
 	}
-	tools := []tool.Tool{tool.NewReadTool().Definition()}
+	tools := []tool.Tool{filetool.NewReadTool().Definition()}
 	if _, _, err := p.budgetRequestContextWithFallback(t.Context(), history, tools, nil); err != nil {
 		t.Fatal(err)
 	}

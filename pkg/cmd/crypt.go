@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"bufio"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -19,27 +21,14 @@ import (
 const maxPassphraseLineBytes = 4096
 
 func readStdinLineUnbuffered() (string, error) {
-	var buf []byte
-	var b [1]byte
-	for {
-		n, err := os.Stdin.Read(b[:])
-		if n > 0 {
-			if b[0] == '\n' {
-				break
-			}
-			if len(buf) >= maxPassphraseLineBytes {
-				return "", fmt.Errorf("passphrase input exceeds %d bytes", maxPassphraseLineBytes)
-			}
-			buf = append(buf, b[0])
-		}
-		if err != nil {
-			if err == io.EOF {
-				break
-			}
-			return "", err
-		}
+	line, err := storage.ReadBoundedLine(bufio.NewReaderSize(os.Stdin, maxPassphraseLineBytes+1), maxPassphraseLineBytes)
+	if errors.Is(err, storage.ErrLineTooLong) {
+		return "", fmt.Errorf("passphrase input exceeds %d bytes", maxPassphraseLineBytes)
 	}
-	return strings.TrimRight(string(buf), "\r"), nil
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", err
+	}
+	return strings.TrimRight(string(line), "\r\n"), nil
 }
 
 func readHiddenSecret(prompt string, out io.Writer) (string, error) {

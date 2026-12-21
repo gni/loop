@@ -50,6 +50,7 @@ type SessionCostUpdater interface {
 }
 type LiveThemePresenter interface{ SetTheme(style.UITheme) }
 type PendingWritePresenter interface{ MarkPendingWriteResults(string) }
+type PendingWriteQuery interface{ HasPendingWriteResult(int) bool }
 type WriteResultPresenter interface{ TryCompleteWriteResult(int, string) bool }
 type EditPreviewPresenter interface {
 	ShowLiveEditDiff(index int, path, diff string)
@@ -87,6 +88,8 @@ func (a *Agent) NewTurnStreamRenderer(w io.Writer, theme style.UITheme, agentNam
 	var sr StreamRenderer
 	if a != nil && a.UI != nil {
 		sr = a.UI.NewStreamRenderer(w, theme, a.ShouldShowThinking(), live.StreamWrites, agentName)
+	} else if a != nil && a.subagentStream != nil {
+		sr = a.subagentStream
 	} else {
 		sr = &FallbackStreamRenderer{w: w}
 	}
@@ -94,8 +97,9 @@ func (a *Agent) NewTurnStreamRenderer(w io.Writer, theme style.UITheme, agentNam
 		presenter.SetLiveCollapse(live.CollapseResults)
 	}
 	if presenter, ok := sr.(interface{ SetInteractiveQuestions(bool) }); ok {
+		mode := strings.ToLower(strings.TrimSpace(live.AskUserMode))
 		presenter.SetInteractiveQuestions(a != nil && a.UI != nil && a.Inquirer == nil &&
-			strings.ToLower(strings.TrimSpace(live.AskUserMode)) != "auto_recommended")
+			mode != "auto_recommended" && mode != "disabled")
 	}
 	return sr
 }

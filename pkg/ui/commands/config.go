@@ -5,13 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"reflect"
 	"strings"
 
 	"loop/pkg/agent"
 	"loop/pkg/config"
 	"loop/pkg/db"
-	"loop/pkg/domain/limits"
 	"loop/pkg/terminal"
 	"loop/pkg/ui"
 	"loop/pkg/ui/interactive"
@@ -60,11 +58,11 @@ func handleConfigCommand(
 	}
 	modal := len(parts) <= 1 || categoryModal
 	if modal {
-		input, output, cleanup := interactive.GetInteractiveIO(sessionInputReader(kiReader))
-		defer cleanup()
-		ui.ShutdownStatusBar(os.Stderr)
-		next, err = isettings.RunInteractiveConfigCategory(cur, *theme, input, output, initialCat)
-		ui.InitStatusBar(os.Stderr)
+		err = runCommandModal(kiReader, func(input io.Reader, output io.Writer) error {
+			var runErr error
+			next, runErr = isettings.RunInteractiveConfigCategory(cur, *theme, input, output, initialCat)
+			return runErr
+		})
 		if err != nil {
 			if errors.Is(err, interactive.ErrSelectionCancelled) {
 				ui.ShowTransientHint(w, a, kiReader, *theme, "Settings changes discarded (Esc saves)")
@@ -75,7 +73,7 @@ func handleConfigCommand(
 			}
 			return
 		}
-		if next == nil || reflect.DeepEqual(cur, next) {
+		if next == nil || interactive.ConfigsEqual(cur, next) {
 			ui.RestoreAfterModal(w, a, kiReader)
 			return
 		}
@@ -109,7 +107,6 @@ func handleConfigCommand(
 	if cfgErr != nil || appliedCfg == nil {
 		appliedCfg = next
 	}
-	limits.Set(appliedCfg.Limits)
 	ui.SetCollapseStatus(a.LiveSettings().CollapseResults)
 	if history := ui.GetUI().GetChatHistory(); history != nil {
 		history.SetPageSize(appliedCfg.HistoryPageSize)

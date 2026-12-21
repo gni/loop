@@ -8,48 +8,19 @@ import (
 	"loop/pkg/agent"
 	"loop/pkg/terminal"
 	"loop/pkg/ui"
+	"loop/pkg/ui/input"
 	"loop/pkg/ui/interceptor"
-	"loop/pkg/ui/render"
+	"loop/pkg/ui/render/chrome"
 	"loop/pkg/ui/style"
 )
 
-func parseSGRMouse(key []byte) (button, x, y int, release, ok bool) {
-	if len(key) < 9 || key[0] != 0x1b || key[1] != '[' || key[2] != '<' {
-		return 0, 0, 0, false, false
-	}
-	last := key[len(key)-1]
-	if last != 'M' && last != 'm' {
-		return 0, 0, 0, false, false
-	}
-	release = last == 'm'
-	vals := [3]int{}
-	idx := 0
-	hasDigit := false
-	for i := 3; i < len(key)-1; i++ {
-		c := key[i]
-		if c >= '0' && c <= '9' {
-			vals[idx] = vals[idx]*10 + int(c-'0')
-			hasDigit = true
-		} else if c == ';' && hasDigit && idx < 2 {
-			idx++
-			hasDigit = false
-		} else {
-			return 0, 0, 0, false, false
-		}
-	}
-	if idx != 2 || !hasDigit {
-		return 0, 0, 0, false, false
-	}
-	return vals[0], vals[1], vals[2], release, true
+func isPromptHoverTarget(t chrome.HoverTarget) bool {
+	return t == chrome.HoverCommandsButton || t == chrome.HoverThemeButton || t == chrome.HoverAutoBadge || t == chrome.HoverReasoningBadge || t == chrome.HoverGitBranch
 }
 
-func isPromptHoverTarget(t render.HoverTarget) bool {
-	return t == render.HoverCommandsButton || t == render.HoverThemeButton || t == render.HoverAutoBadge || t == render.HoverReasoningBadge || t == render.HoverGitBranch
-}
-
-func isClickableChromeTarget(t render.HoverTarget) bool {
+func isClickableChromeTarget(t chrome.HoverTarget) bool {
 	switch t {
-	case render.HoverCommandsButton, render.HoverThemeButton, render.HoverAutoBadge, render.HoverReasoningBadge, render.HoverCollapseBadge, render.HoverQueueBadge, render.HoverPlanBadge, render.HoverTasksBadge:
+	case chrome.HoverCommandsButton, chrome.HoverThemeButton, chrome.HoverAutoBadge, chrome.HoverReasoningBadge, chrome.HoverCollapseBadge, chrome.HoverQueueBadge, chrome.HoverPlanBadge, chrome.HoverTasksBadge:
 		return true
 	default:
 		return false
@@ -71,10 +42,10 @@ func (h *ChatHistory) setHoverPointer(clickable bool) {
 	h.setHoverPointerShape("")
 }
 
-func (h *ChatHistory) promptAreaMetrics() (render.PromptLayoutMetrics, bool) {
+func (h *ChatHistory) promptAreaMetrics() (chrome.PromptLayoutMetrics, bool) {
 	width, height := ui.GetTerminalSize()
 	if width <= 0 || height < 4 {
-		return render.PromptLayoutMetrics{}, false
+		return chrome.PromptLayoutMetrics{}, false
 	}
 	state := ui.GetUI()
 	state.StateMu.Lock()
@@ -96,7 +67,7 @@ func (h *ChatHistory) promptAreaMetrics() (render.PromptLayoutMetrics, bool) {
 	}
 	_, fullPrefix := style.FormatPromptWithQueue(style.UITheme{}, prefix, qLen)
 	prefixCells := style.CellWidth(fullPrefix)
-	return render.PromptLayoutMetrics{
+	return chrome.PromptLayoutMetrics{
 		TopRow:        expectedTop,
 		BottomRow:     expectedBottom,
 		StartRowIndex: 0,
@@ -155,7 +126,7 @@ func (h *ChatHistory) handlePromptClick(x, y int) (bool, []byte) {
 		if draft == "" {
 			return true, nil
 		}
-		targetPos, hit := render.PromptRuneIndexAt(draft, curPos, metrics, x, y)
+		targetPos, hit := chrome.PromptRuneIndexAt(draft, curPos, metrics, x, y)
 		if !hit {
 			return false, nil
 		}
@@ -171,7 +142,7 @@ func (h *ChatHistory) handlePromptClick(x, y int) (bool, []byte) {
 	if draft == "" {
 		return true, nil
 	}
-	targetPos, hit := render.PromptRuneIndexAt(draft, curPos, metrics, x, y)
+	targetPos, hit := chrome.PromptRuneIndexAt(draft, curPos, metrics, x, y)
 	if !hit {
 		return false, nil
 	}
@@ -186,17 +157,17 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 	}
 	if overlayInside {
 		state := ui.GetUI()
-		if changed, prev := state.SetHoverTarget(render.HoverNone); changed && h.a != nil && h.reader != nil && h.reader.W != nil {
+		if changed, prev := state.SetHoverTarget(chrome.HoverNone); changed && h.a != nil && h.reader != nil && h.reader.W != nil {
 			live := h.a.LiveSettings()
 			theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 			ui.TerminalMu.Lock()
 			if isPromptHoverTarget(prev) {
 				ui.DrawStaticPromptSeparatorLocked(h.reader.W, live.ShowThinking, live.ReasoningEffort, theme)
 			}
-			if prev == render.HoverCollapseBadge || prev == render.HoverQueueBadge || prev == render.HoverPlanBadge || prev == render.HoverTasksBadge {
+			if prev == chrome.HoverCollapseBadge || prev == chrome.HoverQueueBadge || prev == chrome.HoverPlanBadge || prev == chrome.HoverTasksBadge {
 				ui.DrawStatusBarLocked(h.reader.W, theme)
 			}
-			if prev == render.HoverQueueBadge {
+			if prev == chrome.HoverQueueBadge {
 				ui.DrawConsoleStaticControlsLocked(h.reader.W, h.a, h.reader, true)
 			}
 			ui.TerminalMu.Unlock()
@@ -208,15 +179,15 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 	next := state.HitTestChrome(x, y)
 	tooltips := h.a == nil || h.a.LiveSettings().HoverTooltips
 	if !tooltips && !isClickableChromeTarget(next) {
-		next = render.HoverNone
+		next = chrome.HoverNone
 	}
 	shape := ""
 	switch {
 	case isClickableChromeTarget(next):
 		shape = "pointer"
-	case next == render.HoverNone && h.isHoverOverCollapsible(x, y):
+	case next == chrome.HoverNone && h.isHoverOverCollapsible(x, y):
 		shape = "pointer"
-	case next == render.HoverNone && (h.isHoverOverPromptArea(x, y) || h.isHoverOverSearchBar(x, y)):
+	case next == chrome.HoverNone && (h.isHoverOverPromptArea(x, y) || h.isHoverOverSearchBar(x, y)):
 		shape = "text"
 	}
 	h.setHoverPointerShape(shape)
@@ -234,13 +205,13 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 	if isPromptHoverTarget(prev) || isPromptHoverTarget(next) {
 		ui.DrawStaticPromptSeparatorLocked(h.reader.W, live.ShowThinking, live.ReasoningEffort, theme)
 	}
-	if prev == render.HoverCollapseBadge || next == render.HoverCollapseBadge ||
-		prev == render.HoverQueueBadge || next == render.HoverQueueBadge ||
-		prev == render.HoverPlanBadge || next == render.HoverPlanBadge ||
-		prev == render.HoverTasksBadge || next == render.HoverTasksBadge {
+	if prev == chrome.HoverCollapseBadge || next == chrome.HoverCollapseBadge ||
+		prev == chrome.HoverQueueBadge || next == chrome.HoverQueueBadge ||
+		prev == chrome.HoverPlanBadge || next == chrome.HoverPlanBadge ||
+		prev == chrome.HoverTasksBadge || next == chrome.HoverTasksBadge {
 		ui.DrawStatusBarLocked(h.reader.W, theme)
 	}
-	if prev == render.HoverQueueBadge || next == render.HoverQueueBadge {
+	if prev == chrome.HoverQueueBadge || next == chrome.HoverQueueBadge {
 		ui.DrawConsoleStaticControlsLocked(h.reader.W, h.a, h.reader, true)
 	}
 }
@@ -262,17 +233,17 @@ func (h *ChatHistory) reportConfigSaveError(err error) {
 	}
 }
 
-func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte) {
+func (h *ChatHistory) handleChromeClick(target chrome.HoverTarget) (bool, []byte) {
 	if h.a == nil || h.reader == nil {
 		return false, nil
 	}
 	switch target {
-	case render.HoverCommandsButton:
+	case chrome.HoverCommandsButton:
 		return true, h.toggleCommandsButton()
-	case render.HoverThemeButton:
+	case chrome.HoverThemeButton:
 		h.reader.HandleCtrlY()
 		return true, nil
-	case render.HoverAutoBadge:
+	case chrome.HoverAutoBadge:
 		if err := h.a.UpdateLiveSettings(func(next *agent.LiveSettings) {
 			next.AutoApprove = !next.AutoApprove
 		}); err != nil {
@@ -288,7 +259,7 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 			h.reportConfigSaveError(saveErr)
 		}
 		return true, nil
-	case render.HoverReasoningBadge:
+	case chrome.HoverReasoningBadge:
 		order := []string{"off", "low", "medium", "high", "max"}
 		if err := h.a.UpdateLiveSettings(func(next *agent.LiveSettings) {
 			cur := strings.ToLower(strings.TrimSpace(next.ReasoningEffort))
@@ -316,7 +287,7 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 			h.reportConfigSaveError(saveErr)
 		}
 		return true, nil
-	case render.HoverCollapseBadge:
+	case chrome.HoverCollapseBadge:
 		if h.reader.ActiveTurn.Load() {
 			h.reader.PendingCollapseToggles.Add(1)
 			return true, nil
@@ -344,7 +315,7 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 			h.reportConfigSaveError(saveErr)
 		}
 		return true, nil
-	case render.HoverQueueBadge:
+	case chrome.HoverQueueBadge:
 		if h.reader.QueueLen() == 0 {
 			return true, nil
 		}
@@ -360,7 +331,7 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 			h.reader.OnOpenQueueModal()
 		}
 		return true, nil
-	case render.HoverPlanBadge:
+	case chrome.HoverPlanBadge:
 		if len(h.a.GetTodos()) == 0 {
 			return true, nil
 		}
@@ -369,7 +340,7 @@ func (h *ChatHistory) handleChromeClick(target render.HoverTarget) (bool, []byte
 			return true, nil
 		}
 		return true, nil
-	case render.HoverTasksBadge:
+	case chrome.HoverTasksBadge:
 		if len(h.a.ListTasks()) == 0 {
 			return true, nil
 		}
@@ -433,11 +404,12 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 	}
 	// Fast-path SGR/X10 mouse motion, chrome clicks, and slash menu interactions.
 	if mouse {
-		if btn, mx, my, release, ok := parseSGRMouse(key); ok {
-			if release {
+		if ev, ok := input.ParseMouse(key); ok {
+			if ev.Release {
 				return nil
 			}
-			if btn&64 == 0 && btn&32 != 0 {
+			btn, mx, my := ev.Button, ev.X, ev.Y
+			if ev.IsMotion() {
 				if !approval {
 					h.handleHoverMotion(mx, my)
 				} else {
@@ -448,7 +420,7 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 			if !approval {
 				switch btn & 0xc3 {
 				case 0:
-					if hit := ui.GetUI().HitTestChrome(mx, my); hit != render.HoverNone {
+					if hit := ui.GetUI().HitTestChrome(mx, my); hit != chrome.HoverNone {
 						if handled, emit := h.handleChromeClick(hit); handled {
 							return emit
 						}
@@ -492,7 +464,7 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 			if !approval {
 				switch rawBtn & 0xc3 {
 				case 0:
-					if hit := ui.GetUI().HitTestChrome(mx, my); hit != render.HoverNone {
+					if hit := ui.GetUI().HitTestChrome(mx, my); hit != chrome.HoverNone {
 						if handled, emit := h.handleChromeClick(hit); handled {
 							return emit
 						}
@@ -604,52 +576,21 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 		}
 	default:
 		navigation = mouse
-		if button, x, y, release, ok := parseSGRMouse(key); ok {
-			if !release {
-				if button&64 == 0 && button&32 == 0 && button&0xc3 == 0 {
-					if h.browsing && y == h.buffer.Height+style.ActivityGapLines+1 {
-						action = "latest"
-					} else if y == 1 && h.stickyQuestionVisibleLocked() {
-						if x >= max(1, h.buffer.Width-4) {
-							action = "next_question"
-						} else {
-							action = "prev_question"
-						}
-					} else if !approval && h.handleCollapsibleClickLocked(x, y) {
-						return nil
-					}
-				}
-				switch button & 0xc3 {
-				case 64:
-					delta = -3
-				case 65:
-					delta = 3
-				}
-			}
-		} else if len(key) == 6 && strings.HasPrefix(action, "\x1b[M") && key[3] >= 32 {
-			rawBtn := int(key[3]) - 32
-			btn := rawBtn & 0xc3
-			clickX := int(key[4]) - 32
-			clickY := int(key[5]) - 32
-			if btn == 0 && rawBtn&32 == 0 {
-				if h.browsing && clickY == h.buffer.Height+style.ActivityGapLines+1 {
+		if ev, ok := input.ParseMouse(key); ok && !ev.Release {
+			if ev.IsLeftClick() {
+				if h.browsing && ev.Y == h.buffer.Height+style.ActivityGapLines+1 {
 					action = "latest"
-				} else if clickY == 1 && h.stickyQuestionVisibleLocked() {
-					if clickX >= max(1, h.buffer.Width-4) {
+				} else if ev.Y == 1 && h.stickyQuestionVisibleLocked() {
+					if ev.X >= max(1, h.buffer.Width-4) {
 						action = "next_question"
 					} else {
 						action = "prev_question"
 					}
-				} else if !approval && h.handleCollapsibleClickLocked(clickX, clickY) {
+				} else if !approval && h.handleCollapsibleClickLocked(ev.X, ev.Y) {
 					return nil
 				}
 			}
-			switch btn {
-			case 64:
-				delta = -3
-			case 65:
-				delta = 3
-			}
+			delta = ev.WheelDelta() * 3
 		}
 	}
 	if mouse && delta == 0 && action != "latest" && action != "prev_question" && action != "next_question" {

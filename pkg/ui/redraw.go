@@ -14,15 +14,16 @@ import (
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
 	"loop/pkg/terminal"
+	"loop/pkg/ui/interceptor"
 	"loop/pkg/ui/render"
 	"loop/pkg/ui/style"
 )
 
-func RedrawScreen(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader) {
+func RedrawScreen(w io.Writer, a *agent.Agent, kiReader *interceptor.KeyInterceptorReader) {
 	RedrawScreenWithNotice(w, a, kiReader, "")
 }
 
-func RefreshConsoleAfterTurn(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader) {
+func RefreshConsoleAfterTurn(w io.Writer, a *agent.Agent, kiReader *interceptor.KeyInterceptorReader) {
 	TerminalMu.Lock()
 	defer TerminalMu.Unlock()
 	if getUI().IsInModal() {
@@ -31,7 +32,7 @@ func RefreshConsoleAfterTurn(w io.Writer, a *agent.Agent, kiReader *keyIntercept
 	DrawConsoleStaticControlsLocked(w, a, kiReader, true)
 }
 
-func RefreshConsoleAfterPromptCancellation(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader) {
+func RefreshConsoleAfterPromptCancellation(w io.Writer, a *agent.Agent, kiReader *interceptor.KeyInterceptorReader) {
 	RefreshConsoleAfterTurn(w, a, kiReader)
 }
 
@@ -49,11 +50,14 @@ var modalHadTTY = func() bool {
 	return term.IsTerminal(int(tty.Fd()))
 }
 
-func RestoreAfterModal(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader) {
+func RestoreAfterModal(w io.Writer, a *agent.Agent, kiReader *interceptor.KeyInterceptorReader) {
 	if a == nil {
 		return
 	}
-	if a.Config == nil || !modalHadTTY() {
+	a.LLMProviderMu.RLock()
+	hasConfig := a.Config != nil
+	a.LLMProviderMu.RUnlock()
+	if !hasConfig || !modalHadTTY() {
 		RedrawScreen(w, a, kiReader)
 		return
 	}
@@ -78,7 +82,7 @@ func RestoreAfterModal(w io.Writer, a *agent.Agent, kiReader *keyInterceptorRead
 
 // ShowTransientHint displays a short-lived muted hint at the prompt (keeping
 // the chat transcript clean) when interactive, falling back to a styled line.
-func ShowTransientHint(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader, theme style.UITheme, notice string) {
+func ShowTransientHint(w io.Writer, a *agent.Agent, kiReader *interceptor.KeyInterceptorReader, theme style.UITheme, notice string) {
 	if notice == "" {
 		return
 	}
@@ -106,7 +110,7 @@ func NoticeStyle(theme style.UITheme, notice string) style.Style {
 	return style.NewStyle().Foreground(theme.Success).Italic(true)
 }
 
-func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyInterceptorReader, notice string) {
+func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *interceptor.KeyInterceptorReader, notice string) {
 	if a == nil {
 		return
 	}
@@ -152,7 +156,7 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 	}
 
 	var buf bytes.Buffer
-	cwBuf := crnlWriter{W: &buf}
+	cwBuf := interceptor.CRNLWriter{W: &buf}
 
 	render.RenderMCPStartupErrors(cwBuf, a.MCPStartupErrors(), activeTheme)
 
@@ -215,7 +219,7 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 		buf.Truncate(len(bytes.TrimRight(buf.Bytes(), "\r\n")))
 	}
 
-	pTok, cTok, estimated := calculateActiveTokenUsage(a, activeMessages, activeToolAllowlist(kiReader))
+	pTok, cTok, estimated := interceptor.CalculateActiveTokenUsage(a, activeMessages, interceptor.ActiveToolAllowlist(kiReader))
 	latestTurnTokens := 0
 	if !estimated {
 		latestTurnTokens = a.GetLatestAssistantCompletionTokens(activeMessages)
@@ -239,7 +243,7 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 	_, height := GetTerminalSize()
 	scrollBottom := style.ConsoleScrollBottom(height, pasteOffset)
 	var finalBuf bytes.Buffer
-	cwFinal := crnlWriter{W: &finalBuf}
+	cwFinal := interceptor.CRNLWriter{W: &finalBuf}
 	if live.NativeScroll {
 		fmt.Fprintf(cwFinal, "%s%s\x1b[r\x1b[2J\x1b[H", terminal.BeginSyncOutput, terminal.DisableMouseTracking)
 		finalBuf.Write(buf.Bytes())
@@ -262,7 +266,7 @@ func RedrawScreenWithNotice(w io.Writer, a *agent.Agent, kiReader *keyIntercepto
 	cost, costKnown := a.CalculateSessionCost(activeMessages)
 	UpdateSessionCost(cost, costKnown)
 	UpdateStatus(live.Model, pTok, cTok, latestTurnTokens, statusLimit, generating, 0, a.CountActiveTasks(), live.ShowTokens, estimated)
-	DrawConsoleStaticControlsLocked(render.WrapSyncFrame(cwFinal), a, kiReader, true)
+	DrawConsoleStaticControlsLocked(terminal.WrapSyncFrame(cwFinal), a, kiReader, true)
 	if !live.NativeScroll {
 		if agentUI, ok := a.UI.(*AgentUIImpl); ok && agentUI.PPWriter != nil {
 			agentUI.PPWriter.ResetAfterReplayLocked(height, buf.Bytes())

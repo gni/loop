@@ -15,34 +15,15 @@ type configKVPair struct {
 	val string
 }
 
-func renderConfigBox(w io.Writer, title, tip string, pairs []configKVPair, keyColWidth int, theme style.UITheme) {
-	termW := markdown.RenderWidth(w)
-
-	borderStyle := style.NewStyle().
-		Border(style.RoundedBorder()).
-		BorderForeground(theme.Border).
-		Padding(1, 2).
-		Margin(0, 0).
-		MaxWidth(termW)
-
-	titleStyle := style.NewStyle().
-		Foreground(theme.Primary).
-		Bold(true)
-
-	keyStyle := style.NewStyle().
-		Foreground(theme.Secondary)
-
+func writeConfigPairs(sb *strings.Builder, pairs []configKVPair, termW, keyColWidth int, keyStyle, sepStyle style.Style) {
 	formatCell := func(p configKVPair) string {
 		kPad := max(keyColWidth-style.CellWidth(p.key), 1)
 		return fmt.Sprintf("%s%s%s", keyStyle.Render(p.key), strings.Repeat(" ", kPad), p.val)
 	}
-
-	var rowsBuilder strings.Builder
-	if termW >= 140 {
+	if termW >= 140 && len(pairs) > 1 {
 		rows := (len(pairs) + 1) / 2
 		colWidth := max((termW-10)/2, 34)
-		sep := style.NewStyle().Foreground(theme.Border).Render(" │ ")
-
+		sep := sepStyle.Render(" │ ")
 		for r := range rows {
 			left := formatCell(pairs[r])
 			if r+rows < len(pairs) {
@@ -52,97 +33,43 @@ func renderConfigBox(w io.Writer, title, tip string, pairs []configKVPair, keyCo
 				if leftVis < colWidth {
 					pad = strings.Repeat(" ", colWidth-leftVis)
 				}
-				rowsBuilder.WriteString(fmt.Sprintf("  %s%s%s%s\n", left, pad, sep, right))
+				sb.WriteString(fmt.Sprintf("  %s%s%s%s\n", left, pad, sep, right))
 			} else {
-				rowsBuilder.WriteString(fmt.Sprintf("  %s\n", left))
+				sb.WriteString(fmt.Sprintf("  %s\n", left))
 			}
 		}
-	} else {
-		for _, p := range pairs {
-			rowsBuilder.WriteString(fmt.Sprintf("  %s\n", formatCell(p)))
-		}
+		return
 	}
+	for _, p := range pairs {
+		sb.WriteString(fmt.Sprintf("  %s\n", formatCell(p)))
+	}
+}
 
-	configStr := fmt.Sprintf(
-		"%s\n\n%s\n%s",
-		titleStyle.Render(title),
-		rowsBuilder.String(),
-		tip,
-	)
+func roundedBoxStyle(termW int, theme style.UITheme) style.Style {
+	return style.NewStyle().
+		Border(style.RoundedBorder()).
+		BorderForeground(theme.Border).
+		Padding(1, 2).
+		Margin(0, 0).
+		MaxWidth(termW)
+}
 
+func singleLineSanitized(text string) string {
+	return strings.Join(strings.Fields(SanitizeTerminalText(text)), " ")
+}
+
+func renderConfigBox(w io.Writer, title, tip string, pairs []configKVPair, keyColWidth int, theme style.UITheme) {
+	termW := markdown.RenderWidth(w)
+	borderStyle := roundedBoxStyle(termW, theme)
+	titleStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
+	keyStyle := style.NewStyle().Foreground(theme.Secondary)
+	sepStyle := style.NewStyle().Foreground(theme.Border)
+
+	var rowsBuilder strings.Builder
+	writeConfigPairs(&rowsBuilder, pairs, termW, keyColWidth, keyStyle, sepStyle)
+
+	configStr := fmt.Sprintf("%s\n\n%s\n%s", titleStyle.Render(title), rowsBuilder.String(), tip)
 	fmt.Fprintln(w, borderStyle.Render(configStr))
-}
-
-type configDisplaySection struct {
-	id    string
-	title string
-	keys  []string
-}
-
-var configDisplaySections = []configDisplaySection{
-	{
-		id:    "general",
-		title: "General",
-		keys: []string{
-			"endpoint", "model", "active_provider", "providers",
-			"reasoning_effort", "temperature", "show_thinking",
-			"timeout", "context_profile", "context_window_limit",
-			"max_completion_tokens", "max_reasoning_steps",
-		},
-	},
-	{
-		id:    "appearance",
-		title: "Appearance",
-		keys: []string{
-			"theme", "syntax_theme", "bash_syntax_color", "markdown_render",
-			"collapse_results",
-			"prompt_max_lines", "native_scroll", "show_tokens", "show_cost", "currency", "show_workspace",
-			"show_session", "show_reasoning_badge", "show_collapse_badge",
-			"show_git_branch", "show_sticky_question", "show_auto_badge",
-			"hover_tooltips", "show_microseconds",
-		},
-	},
-	{
-		id:    "behavior",
-		title: "Behavior",
-		keys: []string{
-			"auto_approve", "guided_mode", "ask_user_mode", "parallel_tool_calls",
-			"batch_fail_fast", "stream_writes", "direct_commands", "persistent_bash",
-			"file_observation_guard", "strict_syntax", "atomic_writes", "adaptive_steps",
-			"tool_exposure",
-			"repeat_guard_limit", "repeat_reminder_thresholds",
-		},
-	},
-	{
-		id:    "context",
-		title: "Context",
-		keys: []string{
-			"auto_adapt_context", "min_context_window", "history_compression",
-			"compression_threshold", "context_files", "memory_policy",
-			"prompt_cache_breakpoints", "history_page_size", "max_tool_output_bytes",
-		},
-	},
-	{
-		id:    "tools",
-		title: "Tools & MCP",
-		keys: []string{
-			"mcp", "mcp_servers", "local_plugins", "disabled_tools",
-			"before_tool_hook", "after_tool_hook",
-			"debug_log_file", "debug_log_payloads",
-		},
-	},
-	{
-		id:    "security",
-		title: "Security & PQC",
-		keys: []string{
-			"crypt", "tls_verify", "ca_file", "cert_file", "key_file", "api_key",
-		},
-	},
-	{
-		id:    "limits",
-		title: "Limits",
-		keys:  []string{"limits"},
-	},
 }
 
 func formatConfigDisplayPair(cfg *config.Config, key string, termW int, valStyle style.Style) configKVPair {
@@ -162,7 +89,7 @@ func formatConfigDisplayPair(cfg *config.Config, key string, termW int, valStyle
 	if key == "api_key" && value != "" {
 		value = "<set>"
 	}
-	value = strings.Join(strings.Fields(SanitizeTerminalText(value)), " ")
+	value = singleLineSanitized(value)
 	valueWidth := max(1, termW-38)
 	if termW >= 140 {
 		valueWidth = max(1, (termW-10)/2-30)
@@ -176,12 +103,7 @@ func RenderConfig(w io.Writer, cfg *config.Config, theme style.UITheme) {
 	valStyle := style.NewStyle().Foreground(theme.Text)
 	secStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
 	keyStyle := style.NewStyle().Foreground(theme.Secondary)
-	borderStyle := style.NewStyle().
-		Border(style.RoundedBorder()).
-		BorderForeground(theme.Border).
-		Padding(1, 2).
-		Margin(0, 0).
-		MaxWidth(termW)
+	borderStyle := roundedBoxStyle(termW, theme)
 
 	known := make(map[string]bool)
 	for _, k := range config.SettingKeys() {
@@ -189,42 +111,16 @@ func RenderConfig(w io.Writer, cfg *config.Config, theme style.UITheme) {
 	}
 	rendered := make(map[string]bool, len(known))
 	const keyColWidth = 28
-
-	formatCell := func(p configKVPair) string {
-		kPad := max(keyColWidth-style.CellWidth(p.key), 1)
-		return fmt.Sprintf("%s%s%s", keyStyle.Render(p.key), strings.Repeat(" ", kPad), p.val)
-	}
-
+	sepStyle := style.NewStyle().Foreground(theme.Border)
 	writePairs := func(sb *strings.Builder, pairs []configKVPair) {
-		if termW >= 140 && len(pairs) > 1 {
-			rows := (len(pairs) + 1) / 2
-			colWidth := max((termW-10)/2, 34)
-			sep := style.NewStyle().Foreground(theme.Border).Render(" │ ")
-			for r := range rows {
-				left := formatCell(pairs[r])
-				if r+rows < len(pairs) {
-					right := formatCell(pairs[r+rows])
-					leftVis := style.CellWidth(left)
-					pad := ""
-					if leftVis < colWidth {
-						pad = strings.Repeat(" ", colWidth-leftVis)
-					}
-					sb.WriteString(fmt.Sprintf("  %s%s%s%s\n", left, pad, sep, right))
-				} else {
-					sb.WriteString(fmt.Sprintf("  %s\n", left))
-				}
-			}
-			return
-		}
-		for _, p := range pairs {
-			sb.WriteString(fmt.Sprintf("  %s\n", formatCell(p)))
-		}
+		writeConfigPairs(sb, pairs, termW, keyColWidth, keyStyle, sepStyle)
 	}
 
 	var body strings.Builder
-	for i, sec := range configDisplaySections {
+	sectionIdx := 0
+	emitSection := func(title string, keys []string) {
 		var pairs []configKVPair
-		for _, key := range sec.keys {
+		for _, key := range keys {
 			if !known[key] || rendered[key] {
 				continue
 			}
@@ -232,14 +128,19 @@ func RenderConfig(w io.Writer, cfg *config.Config, theme style.UITheme) {
 			pairs = append(pairs, formatConfigDisplayPair(cfg, key, termW, valStyle))
 		}
 		if len(pairs) == 0 {
-			continue
+			return
 		}
-		if i > 0 {
+		if sectionIdx > 0 {
 			body.WriteByte('\n')
 		}
-		body.WriteString(secStyle.Render(sec.title) + "\n")
+		sectionIdx++
+		body.WriteString(secStyle.Render(title) + "\n")
 		writePairs(&body, pairs)
 	}
+	for _, sec := range config.SettingsCategories {
+		emitSection(sec.EffectiveDisplayName(), sec.EffectiveDisplayKeys())
+	}
+	emitSection("Limits", []string{"limits"})
 
 	var other []configKVPair
 	for _, key := range config.SettingKeys() {
@@ -279,16 +180,17 @@ func RenderConfigCategory(w io.Writer, cfg *config.Config, category string, them
 	}
 	termW := markdown.RenderWidth(w)
 	valStyle := style.NewStyle().Foreground(theme.Text)
-	for _, sec := range configDisplaySections {
-		if sec.id == cat {
-			pairs := make([]configKVPair, 0, len(sec.keys))
-			for _, key := range sec.keys {
+	for _, sec := range config.SettingsCategories {
+		if sec.ID == cat {
+			keys := sec.EffectiveDisplayKeys()
+			pairs := make([]configKVPair, 0, len(keys))
+			for _, key := range keys {
 				pairs = append(pairs, formatConfigDisplayPair(cfg, key, termW, valStyle))
 			}
 			renderConfigBox(
 				w,
-				"loop settings / "+strings.ToLower(sec.title),
-				fmt.Sprintf("tip: edit interactively via /config %s or /config set <key> <value>", sec.id),
+				"loop settings / "+strings.ToLower(sec.EffectiveDisplayName()),
+				fmt.Sprintf("tip: edit interactively via /config %s or /config set <key> <value>", sec.ID),
 				pairs,
 				29,
 				theme,

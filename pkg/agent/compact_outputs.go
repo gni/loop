@@ -6,11 +6,11 @@ import (
 	"path/filepath"
 	"strings"
 
-	"loop/pkg/agent/tool"
 	filetool "loop/pkg/agent/tool/file"
 	"loop/pkg/config"
 	"loop/pkg/db"
 	"loop/pkg/domain/message"
+	domaintool "loop/pkg/domain/tool"
 	"loop/pkg/storage"
 )
 
@@ -49,7 +49,7 @@ func CompactHistoricalToolOutputs(messages []db.Message) []db.Message {
 		if toolName == "" && hasCall {
 			toolName = call.Function.Name
 		}
-		toolName = tool.NormalizeName(toolName)
+		toolName = domaintool.NormalizeName(toolName)
 		path := ""
 		if hasCall && (toolName == "read" || toolName == "edit" || toolName == "write") {
 			if rawPath := filetool.ExtractFilePath(call.Function.Arguments); rawPath != "" {

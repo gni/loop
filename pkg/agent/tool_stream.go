@@ -7,6 +7,7 @@ import (
 
 	"loop/pkg/agent/tool"
 	"loop/pkg/db"
+	domaintool "loop/pkg/domain/tool"
 )
 
 // toolStreamSequencer keeps each tool call's argument fragments together.
@@ -165,12 +166,12 @@ func (s *toolStreamSequencer) progress(index int, state *toolStreamState) {
 		return
 	}
 	preview := ""
-	if tool.NormalizeName(state.name) != "edit" {
+	if domaintool.NormalizeName(state.name) != "edit" {
 		preview = state.draft.livePreview()
 	}
 	name := state.name
 	path := state.draft.path
-	if path == "" && tool.NormalizeName(name) == "todo" {
+	if path == "" && domaintool.NormalizeName(name) == "todo" {
 		path = state.draft.todoTargetLabel()
 	}
 	if path != "" && name != "" {
@@ -251,7 +252,7 @@ func (s *toolStreamSequencer) feedIndexed(chunk StreamChunk) {
 	if chunk.Type == "tool_name" {
 		state.name = chunk.Content
 		state.draft.toolName = chunk.Content
-		state.draft.edit = tool.NormalizeName(chunk.Content) == "edit"
+		state.draft.edit = domaintool.NormalizeName(chunk.Content) == "edit"
 	} else if chunk.Type == "tool_call" {
 		state.appendArguments(chunk.Content)
 	}
@@ -309,16 +310,16 @@ func (s *toolStreamSequencer) presentLive(force bool) {
 		if !state.complete && !superseded && !force {
 			return
 		}
-		normName := tool.NormalizeName(state.name)
+		normName := domaintool.NormalizeName(state.name)
 		editCanAdvance := state.editDiffShown
 		if !editCanAdvance && normName == "edit" {
 			if cl, ok := s.renderer.(interface{ IsLiveCollapsed() bool }); ok && cl.IsLiveCollapsed() {
 				editCanAdvance = true
 			}
 		}
-		nextIsFilePreview := next != nil && (tool.NormalizeName(next.name) == "write" || tool.NormalizeName(next.name) == "edit")
-		readOnlyCanAdvance := s.previewReadOnlyMany && (isReadOnlyParallelPreviewTool(normName) || normName == "todo" || nextIsFilePreview)
-		if s.deferFollowing && normName != "write" && (normName != "edit" || !editCanAdvance) && !readOnlyCanAdvance {
+		nextIsStreamPreview := next != nil && (domaintool.NormalizeName(next.name) == "write" || domaintool.NormalizeName(next.name) == "edit" || domaintool.NormalizeName(next.name) == "subagent")
+		readOnlyCanAdvance := s.previewReadOnlyMany && (isReadOnlyParallelPreviewTool(normName) || normName == "todo" || normName == "subagent" || nextIsStreamPreview)
+		if s.deferFollowing && normName != "write" && normName != "subagent" && (normName != "edit" || !editCanAdvance) && !readOnlyCanAdvance {
 			return
 		}
 		if next == nil || next.name == "" {
@@ -329,14 +330,8 @@ func (s *toolStreamSequencer) presentLive(force bool) {
 }
 
 func isReadOnlyParallelPreviewTool(name string) bool {
-	switch tool.NormalizeName(name) {
-	case "read", "grep", "find_files", "list_directory",
-		"get_task_status", "search_tools",
-		"list_mcp_resources", "list_mcp_resource_templates":
-		return true
-	default:
-		return false
-	}
+	p := tool.PolicyForName(name, "")
+	return p.ReadOnly && p.RetrySafe
 }
 
 // presentLiveCall only displays arguments. Replaying a deferred preview at
@@ -344,10 +339,10 @@ func isReadOnlyParallelPreviewTool(name string) bool {
 func (s *toolStreamSequencer) presentLiveCall(index int, state *toolStreamState) {
 	delta := state.draft.takeDelta()
 	path := state.draft.path
-	if path == "" && tool.NormalizeName(state.name) == "todo" {
+	if path == "" && domaintool.NormalizeName(state.name) == "todo" {
 		path = state.draft.todoTargetLabel()
 	}
-	normName := tool.NormalizeName(state.name)
+	normName := domaintool.NormalizeName(state.name)
 	if (normName == "write" || normName == "edit") && state.draft.readingPath {
 		// Wait for the complete filename instead of rewriting a split path.
 		path = ""

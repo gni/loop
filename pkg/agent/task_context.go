@@ -29,7 +29,7 @@ func delegationUserInstructions(messages []db.Message) []string {
 		if msg.Role != "user" || msg.IsShellContext() || (msg.ContextKind != "" && !isPinnedInstruction(msg)) {
 			continue
 		}
-		if strings.HasPrefix(msg.Content, "[user manually executed slash command:") {
+		if msg.IsManualSlashCommand() {
 			continue
 		}
 		if value := strings.TrimSpace(msg.Content); value != "" {

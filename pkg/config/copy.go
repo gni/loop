@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"slices"
 
 	"loop/pkg/domain/model"
 )
@@ -13,9 +14,7 @@ func cloneOAuthConfig(oauth *OAuthConfig) *OAuthConfig {
 		return nil
 	}
 	copied := *oauth
-	if oauth.Scopes != nil {
-		copied.Scopes = append([]string(nil), oauth.Scopes...)
-	}
+	copied.Scopes = slices.Clone(oauth.Scopes)
 	return &copied
 }
 
@@ -27,9 +26,7 @@ func CopyMCPServers(servers map[string]MCPServerConfig) map[string]MCPServerConf
 	for name, cfg := range servers {
 		copied := cfg
 		copied.OAuth = cloneOAuthConfig(cfg.OAuth)
-		if cfg.Args != nil {
-			copied.Args = append([]string(nil), cfg.Args...)
-		}
+		copied.Args = slices.Clone(cfg.Args)
 		copied.Env = maps.Clone(cfg.Env)
 		copied.Headers = maps.Clone(cfg.Headers)
 		out[name] = copied
@@ -50,12 +47,8 @@ func CopyProviders(providers map[string]ProviderConfig) map[string]ProviderConfi
 			copied.Models = make([]model.Model, len(p.Models))
 			for i, m := range p.Models {
 				cm := m
-				if m.Input != nil {
-					cm.Input = append([]string(nil), m.Input...)
-				}
-				if m.Reasoning != nil {
-					cm.Reasoning = append([]string(nil), m.Reasoning...)
-				}
+				cm.Input = slices.Clone(m.Input)
+				cm.Reasoning = slices.Clone(m.Reasoning)
 				cm.Pricing = ClonePricing(m.Pricing)
 				copied.Models[i] = cm
 			}
@@ -77,13 +70,8 @@ func MCPServersEqual(a, b map[string]MCPServerConfig) bool {
 		if cfgA.Type != cfgB.Type || cfgA.Command != cfgB.Command || cfgA.URL != cfgB.URL || cfgA.Enabled != cfgB.Enabled || cfgA.AlwaysLoad != cfgB.AlwaysLoad || cfgA.Exposure != cfgB.Exposure || !reflect.DeepEqual(cfgA.OAuth, cfgB.OAuth) {
 			return false
 		}
-		if len(cfgA.Args) != len(cfgB.Args) || !maps.Equal(cfgA.Env, cfgB.Env) || !maps.Equal(cfgA.Headers, cfgB.Headers) {
+		if !slices.Equal(cfgA.Args, cfgB.Args) || !maps.Equal(cfgA.Env, cfgB.Env) || !maps.Equal(cfgA.Headers, cfgB.Headers) {
 			return false
-		}
-		for i := range cfgA.Args {
-			if cfgA.Args[i] != cfgB.Args[i] {
-				return false
-			}
 		}
 	}
 	return true
@@ -110,24 +98,12 @@ func cloneConfig(cfg *Config, seen map[*Config]*Config) *Config {
 	if cloned.Sources == nil {
 		cloned.Sources = make(map[string]string)
 	}
-	if cfg.PluginDirectories != nil {
-		cloned.PluginDirectories = append([]string(nil), cfg.PluginDirectories...)
-	}
-	if cfg.ExtensionDirectories != nil {
-		cloned.ExtensionDirectories = append([]string(nil), cfg.ExtensionDirectories...)
-	}
-	if cfg.PromptDirectories != nil {
-		cloned.PromptDirectories = append([]string(nil), cfg.PromptDirectories...)
-	}
-	if cfg.SkillDirectories != nil {
-		cloned.SkillDirectories = append([]string(nil), cfg.SkillDirectories...)
-	}
-	if cfg.DisabledTools != nil {
-		cloned.DisabledTools = append([]string(nil), cfg.DisabledTools...)
-	}
-	if cfg.RepeatReminderThresholds != nil {
-		cloned.RepeatReminderThresholds = append([]int(nil), cfg.RepeatReminderThresholds...)
-	}
+	cloned.PluginDirectories = slices.Clone(cfg.PluginDirectories)
+	cloned.ExtensionDirectories = slices.Clone(cfg.ExtensionDirectories)
+	cloned.PromptDirectories = slices.Clone(cfg.PromptDirectories)
+	cloned.SkillDirectories = slices.Clone(cfg.SkillDirectories)
+	cloned.DisabledTools = slices.Clone(cfg.DisabledTools)
+	cloned.RepeatReminderThresholds = slices.Clone(cfg.RepeatReminderThresholds)
 	cloned.MCPServers = CopyMCPServers(cfg.MCPServers)
 	cloned.Providers = CopyProviders(cfg.Providers)
 	cloned.Subagents.Profiles = CopySubagentProfiles(cfg.Subagents.Profiles)

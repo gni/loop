@@ -14,6 +14,7 @@ import (
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 	"github.com/cloudflare/circl/sign/mldsa/mldsa87"
+	"slices"
 )
 
 const (
@@ -140,9 +141,9 @@ func identityFromMaterial(mat privateKeyMaterial) (*Identity, error) {
 		kemPub:     kemPriv.PublicKey(),
 		edPriv:     edPriv,
 		edPub:      edPub,
-		rawKEMPriv: append([]byte(nil), mat.KEMPrivate...),
-		rawEdSeed:  append([]byte(nil), mat.Ed25519Seed...),
-		rawDSASeed: append([]byte(nil), mat.MLDSASeed...),
+		rawKEMPriv: slices.Clone(mat.KEMPrivate),
+		rawEdSeed:  slices.Clone(mat.Ed25519Seed),
+		rawDSASeed: slices.Clone(mat.MLDSASeed),
 	}
 
 	switch suite {
@@ -189,9 +190,9 @@ func identityFromMaterial(mat privateKeyMaterial) (*Identity, error) {
 func (id *Identity) exportMaterial() privateKeyMaterial {
 	return privateKeyMaterial{
 		Suite:       id.Suite,
-		KEMPrivate:  append([]byte(nil), id.rawKEMPriv...),
-		Ed25519Seed: append([]byte(nil), id.rawEdSeed...),
-		MLDSASeed:   append([]byte(nil), id.rawDSASeed...),
+		KEMPrivate:  slices.Clone(id.rawKEMPriv),
+		Ed25519Seed: slices.Clone(id.rawEdSeed),
+		MLDSASeed:   slices.Clone(id.rawDSASeed),
 	}
 }
 

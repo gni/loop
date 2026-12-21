@@ -298,6 +298,4 @@ func (a *Agent) renderFinalAgentTurn(assistantMsg *db.Message, sr StreamRenderer
 	if dropped := a.TurnDroppedChunks(); dropped > 0 && a.UI != nil {
 		a.UI.RenderGenerationError(w, fmt.Sprintf("output truncated: %d stream chunk(s) could not be delivered to the UI", dropped), theme)
 	}
-
-	return
 }
