@@ -20,7 +20,7 @@ func isPromptHoverTarget(t chrome.HoverTarget) bool {
 
 func isClickableChromeTarget(t chrome.HoverTarget) bool {
 	switch t {
-	case chrome.HoverCommandsButton, chrome.HoverThemeButton, chrome.HoverAutoBadge, chrome.HoverReasoningBadge, chrome.HoverCollapseBadge, chrome.HoverQueueBadge, chrome.HoverPlanBadge, chrome.HoverTasksBadge:
+	case chrome.HoverCommandsButton, chrome.HoverThemeButton, chrome.HoverAutoBadge, chrome.HoverReasoningBadge, chrome.HoverCollapseBadge, chrome.HoverQueueBadge, chrome.HoverPlanBadge, chrome.HoverTasksBadge, chrome.HoverSubagentsBadge:
 		return true
 	default:
 		return false
@@ -157,21 +157,28 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 	}
 	if overlayInside {
 		state := ui.GetUI()
-		if changed, prev := state.SetHoverTarget(chrome.HoverNone); changed && h.a != nil && h.reader != nil && h.reader.W != nil {
+		hoverChanged, prev := state.SetHoverTarget(chrome.HoverNone)
+		ui.TerminalMu.Lock()
+		hadCollapsibleHover := h.hoverCollapsibleRowPlus1 != 0 || h.hoverLatestBtn
+		h.hoverCollapsibleRowPlus1 = 0
+		h.hoverLatestBtn = false
+		if hadCollapsibleHover && h.a != nil && h.reader != nil && h.reader.W != nil {
+			h.paintLocked()
+		}
+		if hoverChanged && h.a != nil && h.reader != nil && h.reader.W != nil {
 			live := h.a.LiveSettings()
 			theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
-			ui.TerminalMu.Lock()
 			if isPromptHoverTarget(prev) {
 				ui.DrawStaticPromptSeparatorLocked(h.reader.W, live.ShowThinking, live.ReasoningEffort, theme)
 			}
-			if prev == chrome.HoverCollapseBadge || prev == chrome.HoverQueueBadge || prev == chrome.HoverPlanBadge || prev == chrome.HoverTasksBadge {
+			if prev == chrome.HoverCollapseBadge || prev == chrome.HoverQueueBadge || prev == chrome.HoverPlanBadge || prev == chrome.HoverTasksBadge || prev == chrome.HoverSubagentsBadge {
 				ui.DrawStatusBarLocked(h.reader.W, theme)
 			}
 			if prev == chrome.HoverQueueBadge {
 				ui.DrawConsoleStaticControlsLocked(h.reader.W, h.a, h.reader, true)
 			}
-			ui.TerminalMu.Unlock()
 		}
+		ui.TerminalMu.Unlock()
 		h.setHoverPointer(overlayClickable)
 		return
 	}
@@ -181,34 +188,54 @@ func (h *ChatHistory) handleHoverMotion(x, y int) {
 	if !tooltips && !isClickableChromeTarget(next) {
 		next = chrome.HoverNone
 	}
+	hoverRow := -1
+	overLatest := false
+	if next == chrome.HoverNone {
+		ui.TerminalMu.Lock()
+		overLatest = h.browsing && h.latestBtnHit.Row == y && x >= h.latestBtnHit.StartCol && x <= h.latestBtnHit.EndCol
+		ui.TerminalMu.Unlock()
+		if !overLatest {
+			hoverRow = h.hoveredCollapsibleRow(x, y)
+		}
+	}
 	shape := ""
 	switch {
 	case isClickableChromeTarget(next):
 		shape = "pointer"
-	case next == chrome.HoverNone && h.isHoverOverCollapsible(x, y):
+	case overLatest || hoverRow >= 0:
 		shape = "pointer"
 	case next == chrome.HoverNone && (h.isHoverOverPromptArea(x, y) || h.isHoverOverSearchBar(x, y)):
 		shape = "text"
 	}
 	h.setHoverPointerShape(shape)
 	changed, prev := state.SetHoverTarget(next)
-	if !changed {
-		return
+	nextPlus1 := 0
+	if hoverRow >= 0 {
+		nextPlus1 = hoverRow + 1
 	}
 	if h.a == nil || h.reader == nil || h.reader.W == nil {
 		return
 	}
-	live := h.a.LiveSettings()
-	theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 	ui.TerminalMu.Lock()
 	defer ui.TerminalMu.Unlock()
+	if h.hoverCollapsibleRowPlus1 != nextPlus1 || h.hoverLatestBtn != overLatest {
+		h.hoverCollapsibleRowPlus1 = nextPlus1
+		h.hoverLatestBtn = overLatest
+		h.paintLocked()
+	}
+	if !changed {
+		return
+	}
+	live := h.a.LiveSettings()
+	theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 	if isPromptHoverTarget(prev) || isPromptHoverTarget(next) {
 		ui.DrawStaticPromptSeparatorLocked(h.reader.W, live.ShowThinking, live.ReasoningEffort, theme)
 	}
 	if prev == chrome.HoverCollapseBadge || next == chrome.HoverCollapseBadge ||
 		prev == chrome.HoverQueueBadge || next == chrome.HoverQueueBadge ||
 		prev == chrome.HoverPlanBadge || next == chrome.HoverPlanBadge ||
-		prev == chrome.HoverTasksBadge || next == chrome.HoverTasksBadge {
+		prev == chrome.HoverTasksBadge || next == chrome.HoverTasksBadge ||
+		prev == chrome.HoverSubagentsBadge || next == chrome.HoverSubagentsBadge {
 		ui.DrawStatusBarLocked(h.reader.W, theme)
 	}
 	if prev == chrome.HoverQueueBadge || next == chrome.HoverQueueBadge {
@@ -347,6 +374,18 @@ func (h *ChatHistory) handleChromeClick(target chrome.HoverTarget) (bool, []byte
 		if !h.isNativeScroll() {
 			h.ToggleTasksMenu()
 			return true, nil
+		}
+		return true, nil
+	case chrome.HoverSubagentsBadge:
+		if h.reader == nil {
+			return true, nil
+		}
+		if h.reader.IsAtMainPrompt.Load() && !h.reader.ActiveTurn.Load() {
+			h.reader.SetPendingLineReplace("/subagents")
+			return true, append([]byte(string(interceptor.PromptReplaceLineKey)), '\r')
+		}
+		if h.reader.OnOpenSubagentsModal != nil {
+			h.reader.OnOpenSubagentsModal()
 		}
 		return true, nil
 	default:
@@ -599,6 +638,8 @@ func (h *ChatHistory) FilterInput(key []byte) []byte {
 	oldTop := h.currentViewTopLocked()
 	switch {
 	case action == "latest":
+		h.hoverLatestBtn = false
+		h.latestBtnHit = chrome.Hitbox{}
 		h.searchQuery, h.searchNotice = "", ""
 		h.setSearchEditingLocked(false)
 		h.searchDraft = ""
@@ -664,6 +705,7 @@ func (h *ChatHistory) minimumTopLocked() int {
 }
 
 func (h *ChatHistory) scrollToTopLocked(oldTop *int) {
+	h.hoverCollapsibleRowPlus1 = 0
 	if !h.browsing {
 		h.top = h.buffer.Base()
 	}
@@ -693,6 +735,7 @@ func (h *ChatHistory) scrollToTopLocked(oldTop *int) {
 }
 
 func (h *ChatHistory) scrollByLocked(delta int) (oldTop int) {
+	h.hoverCollapsibleRowPlus1 = 0
 	if delta == 0 || h.buffer == nil {
 		return h.currentViewTopLocked()
 	}

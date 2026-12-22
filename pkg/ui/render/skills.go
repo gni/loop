@@ -16,17 +16,13 @@ func RenderSkills(w io.Writer, skills []tool.Skill, theme style.UITheme) {
 		return
 	}
 
-	borderStyle := style.NewStyle().Foreground(theme.Border)
 	titleStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
 	descStyle := style.NewStyle().Foreground(theme.Text)
 	pathStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
 
-	width := max(1, markdown.RenderWidth(w)-6)
-	border := borderStyle.Render("│")
-	pad := func(n int) string { return strings.Repeat(" ", max(0, n)) }
+	width := max(1, markdown.RenderWidth(w)-4)
 	row := func(content string) {
-		used := style.CellWidth(content)
-		fmt.Fprintf(w, "%s  %s%s  %s\n", border, content, pad(width-used), border)
+		fmt.Fprintf(w, "  %s\n", content)
 	}
 
 	wrapCellLines := func(text string, firstLimit, nextLimit int) []string {

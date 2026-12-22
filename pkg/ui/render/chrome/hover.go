@@ -14,6 +14,7 @@ const (
 	HoverQueueBadge
 	HoverPlanBadge
 	HoverTasksBadge
+	HoverSubagentsBadge
 )
 
 // Hitbox defines a 1-based terminal row and inclusive [StartCol, EndCol] column range.

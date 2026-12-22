@@ -413,6 +413,10 @@ func HandleSlashCommand(
 		ui.HandleMCPCommand(a, parts, messages, *theme, w, kiReader)
 		return true, false
 	case "/agent":
+		if len(parts) == 1 && (strings.EqualFold(parts[0], "/subagents") || strings.EqualFold(parts[0], "/subagent")) && kiReader != nil && kiReader.OnOpenSubagentsModalSync != nil {
+			kiReader.OnOpenSubagentsModalSync()
+			return true, false
+		}
 		handleAgentCommand(a, line, parts, messages, theme, w, kiReader, calcHistoryTokens)
 		return true, false
 	case "/reload":

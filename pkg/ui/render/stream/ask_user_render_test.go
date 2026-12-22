@@ -98,7 +98,7 @@ func TestRenderAskUserOutputShowsCompleteQuestionAndAnswer(t *testing.T) {
 		"Full stack container setup",
 		"○ Single binary",
 		"Run directly on host",
-		"⎿  ✓ Docker Compose",
+		"└  ✓ Docker Compose",
 	} {
 		if !strings.Contains(expandedPlain, want) {
 			t.Fatalf("expanded ask_user output missing %q:\n%s", want, expandedPlain)
@@ -109,7 +109,7 @@ func TestRenderAskUserOutputShowsCompleteQuestionAndAnswer(t *testing.T) {
 	var liveBuf bytes.Buffer
 	render.RenderToolOutputWithStats(&liveBuf, "Docker Compose", false, true, theme, "ask_user", args, true, false, nil)
 	livePlain := style.StripAnsi(liveBuf.String())
-	if !strings.Contains(livePlain, "⎿  ✓ Docker Compose") {
+	if !strings.Contains(livePlain, "└  ✓ Docker Compose") {
 		t.Fatalf("live ask_user answer missing selection:\n%s", livePlain)
 	}
 	if strings.Contains(livePlain, "Which deployment mode") {

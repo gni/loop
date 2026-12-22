@@ -614,18 +614,19 @@ func usageBoxInnerWidth(w io.Writer) int {
 func printBoxHeader(w io.Writer, title string, inner int, theme style.UITheme) {
 	borderStyle := style.NewStyle().Foreground(theme.Border)
 	headerStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
-	hline := strings.Repeat("─", inner)
-	truncated := style.TruncateCells(title, max(1, inner-4))
-	vbar := borderStyle.Render("│")
-	titleLine := vbar + "  " + headerStyle.Render(truncated) + strings.Repeat(" ", max(0, inner-2-style.CellWidth(truncated))) + vbar
-	fmt.Fprintln(w, borderStyle.Render("╭"+hline+"╮"))
-	fmt.Fprintln(w, titleLine)
-	fmt.Fprintln(w, borderStyle.Render("├"+hline+"┤"))
+	truncated := style.TruncateCells(title, max(1, inner-6))
+	lead := borderStyle.Render("── ")
+	trailLen := max(0, inner-style.CellWidth(truncated)-4)
+	trail := ""
+	if trailLen > 0 {
+		trail = borderStyle.Render(" " + strings.Repeat("─", max(0, trailLen-1)))
+	}
+	fmt.Fprintln(w, lead+headerStyle.Render(truncated)+trail)
 }
 
 func printBoxFooter(w io.Writer, inner int, theme style.UITheme) {
 	borderStyle := style.NewStyle().Foreground(theme.Border)
-	fmt.Fprintln(w, borderStyle.Render("╰"+strings.Repeat("─", inner)+"╯"))
+	fmt.Fprintln(w, borderStyle.Render(strings.Repeat("─", max(1, inner))))
 }
 
 func printUsageHeader(w io.Writer, theme style.UITheme) {

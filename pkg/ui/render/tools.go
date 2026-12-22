@@ -72,7 +72,7 @@ func RenderToolsList(w io.Writer, a *agent.Agent, theme style.UITheme) {
 		)
 	}
 
-	fmt.Fprintln(w, borderStyle.Render("├"+hline+"┤"))
+	fmt.Fprintln(w, borderStyle.Render(hline))
 	fmt.Fprintf(w, "  summary: %s enabled, %s disabled (total %d)\n\n",
 		style.NewStyle().Foreground(theme.Success).Bold(true).Render(fmt.Sprintf("%d", enabledCount)),
 		style.NewStyle().Foreground(theme.Error).Bold(true).Render(fmt.Sprintf("%d", disabledCount)),

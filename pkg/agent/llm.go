@@ -302,7 +302,23 @@ func (a *Agent) StreamChatCompletionsIsolated(ctx context.Context, messages []db
 	started := time.Now()
 	msg, err := provider.StreamChatCompletions(ctx, messages, tools, chunks)
 	if msg != nil {
-		run.RecordRequestUsage(ctx, msg.PromptTokens, msg.CompletionTokens)
+		in, out := msg.PromptTokens, msg.CompletionTokens
+		// When a request completes cleanly without provider usage metadata, fall
+		// back to the measured/estimated input plus actual output so the unused
+		// max_completion_tokens reservation is refunded instead of leaking.
+		if err == nil && in == 0 && out == 0 {
+			if source, ok := provider.(interface{ ContextBudgetSnapshot() *ContextBudget }); ok {
+				if budget := source.ContextBudgetSnapshot(); budget != nil {
+					in = max(0, budget.Input)
+				}
+			}
+			preserveReasoning := false
+			if pr, ok := provider.(interface{ PreserveReasoningEnabled() bool }); ok {
+				preserveReasoning = pr.PreserveReasoningEnabled()
+			}
+			out = EstimateMessageTokensWithReasoning(*msg, preserveReasoning)
+		}
+		run.RecordRequestUsage(ctx, in, out)
 	}
 	a.recordInferenceMetrics(provider, started, len(tools), int(attempts.Load()), msg, err)
 	a.retainProviderCapabilities(provider)

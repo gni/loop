@@ -133,13 +133,23 @@ func trimRenderedToolBody(body string) string {
 }
 
 func RenderCollapsedNotice(w io.Writer, lineCount int, theme style.UITheme) {
-	collapseMarker := style.NewStyle().Foreground(theme.TextMuted).Render("⋮  ")
+	renderCollapsedToolNotice(w, lineCount, "", theme)
+}
+
+func renderCollapsedToolNotice(w io.Writer, lineCount int, toolName string, theme style.UITheme) {
+	markerColor := theme.TextMuted
+	if toolName != "" {
+		if family := ToolFamilyColor(toolName, theme); family != nil {
+			markerColor = family
+		}
+	}
+	collapseMarker := style.NewStyle().Foreground(markerColor).Render("⋮  ")
 	unit := "lines"
 	if lineCount == 1 {
 		unit = "line"
 	}
-	msg := fmt.Sprintf("%s%d %s hidden · Ctrl+O to expand (or click)", collapseMarker, lineCount, unit)
-	fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render(msg))
+	msg := fmt.Sprintf("%d %s hidden", lineCount, unit)
+	fmt.Fprintln(w, collapseMarker+style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render(msg))
 }
 
 func toolOutputIsCollapsible(toolName, argsJSON, output string, isError bool) bool {
@@ -187,7 +197,7 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 			if bodyWasStreamed || !strings.Contains(trimmed, "\n") {
 				summary, _, _ := strings.Cut(trimmed, "\n")
 				if summary = strings.TrimSpace(summary); summary != "" {
-					fmt.Fprintln(w, style.NewStyle().Foreground(theme.Success).Render("⎿  "+summary))
+					fmt.Fprintln(w, style.NewStyle().Foreground(theme.Success).Render("└  "+summary))
 					return
 				}
 			}
@@ -219,15 +229,39 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 			renderTaskSummary(w, theme, toolName, argsJSON, output, collapse)
 			return
 		}
-		if toolName == "subagent" && collapse {
+		if toolName == "subagent" {
 			trimmed := strings.TrimRight(output, "\r\n")
 			first, rest, hasRest := strings.Cut(trimmed, "\n")
-			summary := strings.Trim(strings.TrimSpace(first), "[]")
-			if summary != "" {
-				fmt.Fprintln(w, style.NewStyle().Foreground(theme.Success).Render("⎿  "+summary))
+			firstTrim := strings.TrimSpace(first)
+			hasSummary := strings.HasPrefix(firstTrim, "[") && strings.HasSuffix(firstTrim, "]")
+			body := trimmed
+			if hasSummary {
+				body = rest
 			}
-			if hasRest && strings.TrimSpace(rest) != "" {
-				RenderCollapsedNotice(w, strings.Count(strings.TrimRight(rest, "\r\n"), "\n")+1, theme)
+			hasBody := strings.TrimSpace(body) != ""
+			if hasSummary {
+				summary := strings.Trim(firstTrim, "[]")
+				if summary != "" {
+					if collapse || !hasBody {
+						fmt.Fprintln(w, style.NewStyle().Foreground(theme.Success).Render("└  "+summary))
+					} else {
+						fmt.Fprintln(w, style.NewStyle().Foreground(theme.Success).Render(summary))
+					}
+				}
+			}
+			if hasBody {
+				if collapse {
+					renderCollapsedToolNotice(w, strings.Count(strings.TrimRight(body, "\r\n"), "\n")+1, toolName, theme)
+				} else {
+					var mdBuf bytes.Buffer
+					markdown.RenderMarkdownContent(&mdBuf, style.SanitizeTerminalText(body), theme)
+					rendered := strings.TrimRight(mdBuf.String(), "\r\n")
+					if rendered != "" {
+						fmt.Fprintln(w, rendered)
+					}
+				}
+			} else if !hasSummary && !hasRest {
+				return
 			}
 			return
 		}
@@ -241,7 +275,7 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 				message += ": " + detail
 			}
 		}
-		fmt.Fprintln(w, style.NewStyle().Foreground(theme.Error).Bold(true).Render(fmt.Sprintf("⎿  %s %s", finalDot, message)))
+		fmt.Fprintln(w, style.NewStyle().Foreground(theme.Error).Bold(true).Render(fmt.Sprintf("└  %s %s", finalDot, message)))
 		fmt.Fprintln(w, "   "+failureAdvice(output, toolName))
 		return
 	}
@@ -296,7 +330,7 @@ func RenderToolOutputWithStats(w io.Writer, output string, isError bool, collaps
 				}
 			}
 			if totalLines > 0 {
-				RenderCollapsedNotice(w, totalLines, theme)
+				renderCollapsedToolNotice(w, totalLines, toolName, theme)
 			}
 			if IsEditLikeTool(toolName) {
 				renderEditSummary(w, theme, toolName, argsJSON, output, lineChanges)
@@ -478,7 +512,7 @@ func renderAskUserOutput(w io.Writer, output, argsJSON string, collapse, bodyWas
 				if len(options) == 1 {
 					unit = "option"
 				}
-				hint := fmt.Sprintf("⋮ %d %s · Ctrl+O to expand (or click)", len(options), unit)
+				hint := fmt.Sprintf("⋮ %d %s hidden", len(options), unit)
 				fmt.Fprintf(w, "  %s   %s\n", bar, mutedStyle.Italic(true).Render(hint))
 			} else {
 				for _, opt := range options {
@@ -508,16 +542,16 @@ func renderAskUserOutput(w io.Writer, output, argsJSON string, collapse, bodyWas
 	}
 	switch {
 	case strings.EqualFold(answer, "operation cancelled by user"):
-		fmt.Fprintf(w, "  %s\n", mutedStyle.Italic(true).Render("⎿  × Cancelled"))
+		fmt.Fprintf(w, "  %s\n", mutedStyle.Italic(true).Render("└  × Cancelled"))
 	case strings.EqualFold(answer, "other: wrote nothing"):
-		fmt.Fprintf(w, "  %s\n", mutedStyle.Italic(true).Render("⎿  × Empty answer"))
+		fmt.Fprintf(w, "  %s\n", mutedStyle.Italic(true).Render("└  × Empty answer"))
 	default:
 		ansLines := style.WrapPlainText(answer, max(20, bodyMax-4))
 		if len(ansLines) == 0 {
 			ansLines = []string{SanitizeTerminalText(answer)}
 		}
 		ansStyle := style.NewStyle().Foreground(theme.Text).Bold(true)
-		fmt.Fprintf(w, "  %s%s\n", chosenStyle.Render("⎿  ✓ "), ansStyle.Render(ansLines[0]))
+		fmt.Fprintf(w, "  %s%s\n", chosenStyle.Render("└  ✓ "), ansStyle.Render(ansLines[0]))
 		for _, extra := range ansLines[1:] {
 			fmt.Fprintf(w, "       %s\n", ansStyle.Render(extra))
 		}

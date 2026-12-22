@@ -169,7 +169,7 @@ func renderFailure(w io.Writer, message, toolName string, collapse bool, theme s
 				fmt.Fprintln(w, "  "+style.NewStyle().Foreground(theme.TextMuted).Render(row))
 			}
 		}
-		fmt.Fprintln(w, "  Ctrl+O to inspect error details (or click)")
+		fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render("  ⋮ details hidden"))
 		return
 	}
 	rest = strings.TrimSpace(rest)

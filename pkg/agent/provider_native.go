@@ -148,6 +148,13 @@ type nativeStreamState struct {
 	finish             string
 	requestStarted     time.Time
 	wireStatus         int
+	onProgress         func()
+}
+
+func (s *nativeStreamState) recordProgress() {
+	if s.onProgress != nil {
+		s.onProgress()
+	}
 }
 
 func (s *nativeStreamState) applyUsage(usage nativeUsage) {
@@ -182,6 +189,9 @@ func (s *nativeStreamState) emit(kind, delta string) {
 		s.reasoning.WriteString(delta)
 	} else {
 		s.text.WriteString(delta)
+	}
+	if delta != "" {
+		s.recordProgress()
 	}
 	emitChunkObserved(s.streamCtx, s.chunks, StreamChunk{Type: kind, Content: delta}, s.observer)
 }
@@ -221,6 +231,7 @@ func (s *nativeStreamState) setCall(index int, item nativeItem) {
 	if item.ID != "" {
 		s.itemIndexes[item.ID] = index
 	}
+	s.recordProgress()
 	emitChunkObserved(s.streamCtx, s.chunks, StreamChunk{Type: "tool_name", Content: normName, ToolCallIndex: index}, s.observer)
 	if item.Arguments != "" {
 		emitChunkObserved(s.streamCtx, s.chunks, StreamChunk{Type: "tool_call", Content: item.Arguments, ToolCallIndex: index}, s.observer)
@@ -229,6 +240,9 @@ func (s *nativeStreamState) setCall(index int, item nativeItem) {
 
 func (s *nativeStreamState) emitToolCallDelta(index int, delta string) {
 	s.argumentBuffers.append(index, delta)
+	if delta != "" {
+		s.recordProgress()
+	}
 	emitChunkObserved(s.streamCtx, s.chunks, StreamChunk{Type: "tool_call", Content: delta, ToolCallIndex: index}, s.observer)
 }
 
@@ -301,14 +315,14 @@ func finalizeStreamToolCalls(result *db.Message, calls map[int]*db.ToolCall, arg
 	return nil
 }
 
-func (p *OpenAICompatibleProvider) prepareStream(ctx context.Context, hasTools bool) (streamCtx context.Context, kick, markActive func(), timedOut *streamWatchdogState, stop func()) {
+func (p *OpenAICompatibleProvider) prepareStream(ctx context.Context, hasTools bool) (streamCtx context.Context, kick, markActive, markStreaming func(), timedOut *streamWatchdogState, stop func()) {
 	timeoutDuration, activeIdleTimeout := p.streamTimeouts(hasTools)
-	streamCtx, kick, markActive, timedOut, stop = startStreamWatchdogWithActiveIdle(ctx, timeoutDuration, activeIdleTimeout)
+	streamCtx, kick, markActive, markStreaming, timedOut, stop = startStreamWatchdogWithActiveIdle(ctx, timeoutDuration, activeIdleTimeout)
 	if !p.ThinkingProbeChecked() {
 		p.ProbeServerCapabilities(streamCtx)
 		kick()
 	}
-	return streamCtx, kick, markActive, timedOut, stop
+	return streamCtx, kick, markActive, markStreaming, timedOut, stop
 }
 
 func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []db.Message, tools []tool.Tool, chunks chan<- StreamChunk) (retMsg *db.Message, retErr error) {
@@ -324,7 +338,7 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 	if err != nil {
 		return nil, err
 	}
-	streamCtx, kick, markStreamActive, timedOut, stop := p.prepareStream(ctx, len(tools) > 0)
+	streamCtx, _, markStreamActive, markStreaming, timedOut, stop := p.prepareStream(ctx, len(tools) > 0)
 	defer stop()
 	var (
 		endpoint       string
@@ -383,6 +397,7 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 		thinkingSignatures: make(map[int]*strings.Builder),
 		requestStarted:     requestStarted,
 		wireStatus:         wireStatus,
+		onProgress:         markStreaming,
 	}
 	if api == "chat-completions" {
 		emitRaw := func(kind, delta string) {
@@ -394,6 +409,7 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 			} else {
 				state.text.WriteString(delta)
 			}
+			state.recordProgress()
 			emitChunkObserved(ctx, chunks, StreamChunk{Type: kind, Content: delta}, state.observer)
 		}
 		state.thinkingFilter = transportllm.NewThinkingStreamFilter(
@@ -420,8 +436,11 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 	guard := newPostFinishGuard(streamCtx, p.postFinishGrace())
 	defer guard.stop()
 
+	// Leave reader.OnActivity unset so SSE comments, keepalives, and blank
+	// lines cannot extend the watchdog indefinitely. Pre-delta buffering gets
+	// activeIdleTimeout via markStreamActive; once substantive deltas flow,
+	// state.recordProgress resets the timer to initialTimeout on real progress.
 	reader := sse.NewLimitedReader(response.Body, 128<<20)
-	reader.OnActivity = kick
 	for {
 		packet, err := reader.Read(guard.ctx)
 		if err == io.EOF {
@@ -566,9 +585,11 @@ func (chatCompletionsProtocol) handleEvent(s *nativeStreamState, data []byte) (b
 	}
 	if choice.Delta.ReasoningContent != "" {
 		s.reasoning.WriteString(choice.Delta.ReasoningContent)
+		s.recordProgress()
 		emitChunkObserved(s.streamCtx, s.chunks, StreamChunk{Type: "reasoning", Content: choice.Delta.ReasoningContent}, s.observer)
 	}
 	if choice.Delta.Content != "" {
+		s.recordProgress()
 		s.thinkingFilter.Feed(choice.Delta.Content)
 	}
 	if len(choice.Delta.ToolCalls) == 0 {
@@ -607,9 +628,11 @@ func (chatCompletionsProtocol) handleEvent(s *nativeStreamState, data []byte) (b
 		if tc.Function.Name != "" {
 			tcName := domaintool.NormalizeName(tc.Function.Name)
 			existing.Function.Name = tcName
+			s.recordProgress()
 			emitChunkObserved(s.streamCtx, s.chunks, StreamChunk{Type: "tool_name", Content: tcName, ToolCallIndex: idx}, s.observer)
 		}
 		if tc.Function.Arguments != "" {
+			s.recordProgress()
 			emitChunkObserved(s.streamCtx, s.chunks, StreamChunk{Type: "tool_call", Content: tc.Function.Arguments, ToolCallIndex: idx}, s.observer)
 		}
 	}

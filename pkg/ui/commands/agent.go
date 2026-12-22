@@ -465,6 +465,10 @@ func handleAgentCommand(
 		}
 
 	case "runs":
+		if kiReader != nil && kiReader.OnOpenSubagentsModalSync != nil {
+			kiReader.OnOpenSubagentsModalSync()
+			return
+		}
 		runs := a.SubagentRuns()
 		if len(runs) == 0 {
 			fmt.Fprintln(w, "no subagent runs recorded in this session.")

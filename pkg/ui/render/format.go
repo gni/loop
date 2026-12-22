@@ -2,6 +2,7 @@ package render
 
 import (
 	"fmt"
+	"image/color"
 	"os"
 	"path/filepath"
 	"strings"
@@ -154,9 +155,6 @@ func FormatThinkingSummary(theme style.UITheme, seconds float64, active bool, li
 		unit = "line"
 	}
 	label += fmt.Sprintf(" · %d %s hidden", lines, unit)
-	if !active {
-		label += " · Ctrl+O to expand (or click)"
-	}
 	return style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render(label)
 }
 
@@ -254,20 +252,42 @@ func FormatBashCommandLineWithOptions(symbol string, command string, theme style
 	return strings.Join(formatted, "\n")
 }
 
-func GetActionStyle(toolName string, theme style.UITheme) style.Style {
+// ToolFamilyColor returns a consistent semantic accent color per tool family
+// so collapsed and expanded tool blocks can be distinguished at a glance.
+func ToolFamilyColor(toolName string, theme style.UITheme) color.Color {
 	toolName = domaintool.NormalizeName(toolName)
 	lower := strings.ToLower(toolName)
-	c := theme.Primary
-	if isTaskKillLike(lower) {
-		c = theme.Error
+	switch {
+	case isTaskKillLike(lower):
+		return theme.Error
+	case lower == "subagent" || lower == "inspect_subagent":
+		if theme.Secondary != nil && theme.Highlight != nil {
+			return style.BlendColor(theme.Secondary, theme.Highlight, 0.5)
+		}
+		return theme.Secondary
+	case isReadLike(lower), lower == "grep", strings.Contains(lower, "search"), lower == "find_files", lower == "ls", lower == "list_directory":
+		return theme.Secondary
+	case IsCommandLikeTool(lower), isAskLike(lower):
+		return theme.Highlight
+	case isTodoLike(lower), isSkillLike(lower):
+		return theme.Success
+	default:
+		return theme.Primary
 	}
-	return style.NewStyle().Foreground(c).Bold(true)
+}
+
+func GetActionStyle(toolName string, theme style.UITheme) style.Style {
+	return style.NewStyle().Foreground(ToolFamilyColor(toolName, theme)).Bold(true)
 }
 
 func FormatToolTitleForWidth(symbol string, toolName string, path string, theme style.UITheme, width int) string {
 	toolName = domaintool.NormalizeName(toolName)
-	toolStyle := GetActionStyle(toolName, theme)
-	pathStyle := style.NewStyle().Foreground(theme.Text)
+	familyColor := ToolFamilyColor(toolName, theme)
+	toolStyle := style.NewStyle().Foreground(familyColor).Bold(true)
+	pathStyle := style.NewStyle().Foreground(familyColor)
+	if theme.Text != nil && familyColor != nil {
+		pathStyle = style.NewStyle().Foreground(style.BlendColor(familyColor, theme.Text, 0.35))
+	}
 
 	if width <= 0 {
 		width = 80
@@ -285,6 +305,7 @@ func FormatToolTitleForWidth(symbol string, toolName string, path string, theme 
 		return r
 	}, path)
 
+	var title string
 	if path != "" {
 		relPath := path
 		isNonFilePathTool := toolName == "get_task_status" ||
@@ -301,15 +322,30 @@ func FormatToolTitleForWidth(symbol string, toolName string, path string, theme 
 		maxPathCells := max(targetWidth-symbolLen-style.CellWidth(toolName)-6, 8)
 		relPath = style.TruncateCells(relPath, maxPathCells)
 		if symbol != "" {
-			return fmt.Sprintf("%s %s %s", symbol, toolStyle.Render(toolName), pathStyle.Render(relPath))
+			title = fmt.Sprintf("%s %s %s", symbol, toolStyle.Render(toolName), pathStyle.Render(relPath))
+		} else {
+			title = fmt.Sprintf("%s %s", toolStyle.Render(toolName), pathStyle.Render(relPath))
 		}
-		return fmt.Sprintf("%s %s", toolStyle.Render(toolName), pathStyle.Render(relPath))
+	} else if symbol != "" {
+		title = fmt.Sprintf("%s %s", symbol, toolStyle.Render(toolName))
+	} else {
+		title = toolStyle.Render(toolName)
 	}
-
-	if symbol != "" {
-		return fmt.Sprintf("%s %s", symbol, toolStyle.Render(toolName))
+	if toolName == "subagent" {
+		ruleColor := familyColor
+		if ruleColor == nil {
+			ruleColor = theme.Border
+		}
+		borderStyle := style.NewStyle().Foreground(ruleColor)
+		lead := borderStyle.Render("── ")
+		titleWidth := style.CellWidth(title) + 3 // "── "
+		trailLen := max(0, width-titleWidth-1)
+		if trailLen > 0 {
+			return lead + title + borderStyle.Render(" "+strings.Repeat("─", max(0, trailLen-1)))
+		}
+		return lead + title
 	}
-	return toolStyle.Render(toolName)
+	return title
 }
 
 func WrapText(text string, limit int) []string {

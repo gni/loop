@@ -24,6 +24,17 @@ func UpdatePlanStatus(completed, total int) {
 	ui.StateMu.Unlock()
 }
 
+func UpdateSubagentsStatus(active, total int) {
+	getUI().UpdateSubagentsStatus(active, total)
+}
+
+func (ui *AgentUIImpl) UpdateSubagentsStatus(active, total int) {
+	ui.StateMu.Lock()
+	ui.State.ActiveSubagentsCount = active
+	ui.State.SubagentsTotalCount = total
+	ui.StateMu.Unlock()
+}
+
 func UpdateSessionCost(cost float64, known bool) {
 	getUI().UpdateSessionCost(cost, known)
 }
@@ -124,6 +135,7 @@ func (ui *AgentUIImpl) drawStatusBarLocked(w io.Writer, theme UITheme) {
 	hoverQueue := ui.HoverTarget == chrome.HoverQueueBadge
 	hoverPlan := ui.HoverTarget == chrome.HoverPlanBadge
 	hoverTasks := ui.HoverTarget == chrome.HoverTasksBadge
+	hoverSubagents := ui.HoverTarget == chrome.HoverSubagentsBadge
 	expandTooltips := true
 	nativeScroll := false
 	if ui.Config != nil {
@@ -141,6 +153,7 @@ func (ui *AgentUIImpl) drawStatusBarLocked(w io.Writer, theme UITheme) {
 			hoverQueue = false
 			hoverPlan = false
 			hoverTasks = false
+			hoverSubagents = false
 		}
 	}
 	lastText := ui.LastStatusBarText
@@ -158,6 +171,8 @@ func (ui *AgentUIImpl) drawStatusBarLocked(w io.Writer, theme UITheme) {
 		hoveredBadge = chrome.HoverPlanBadge
 	case hoverTasks:
 		hoveredBadge = chrome.HoverTasksBadge
+	case hoverSubagents:
+		hoveredBadge = chrome.HoverSubagentsBadge
 	}
 	newStatusBarText, badgeHitboxes := chrome.FormatStatusBarLineHitboxes(stateSnapshot, theme, width, badgeRow, hoveredBadge)
 	indicator := ""
@@ -184,6 +199,9 @@ func (ui *AgentUIImpl) drawStatusBarLocked(w io.Writer, theme UITheme) {
 	if hoverTasks {
 		hoverTag += ":TH"
 	}
+	if hoverSubagents {
+		hoverTag += ":SH"
+	}
 	deltaKey := newStatusBarText + indicator + hoverTag
 
 	if deltaKey == lastText {
@@ -191,6 +209,7 @@ func (ui *AgentUIImpl) drawStatusBarLocked(w io.Writer, theme UITheme) {
 		ui.StatusQueueHitbox = badgeHitboxes.Queue
 		ui.StatusPlanHitbox = badgeHitboxes.Plan
 		ui.StatusTasksHitbox = badgeHitboxes.Tasks
+		ui.StatusSubagentsHitbox = badgeHitboxes.Subagents
 		ui.StateMu.Unlock()
 		return
 	}
@@ -211,5 +230,6 @@ func (ui *AgentUIImpl) drawStatusBarLocked(w io.Writer, theme UITheme) {
 	ui.StatusQueueHitbox = badgeHitboxes.Queue
 	ui.StatusPlanHitbox = badgeHitboxes.Plan
 	ui.StatusTasksHitbox = badgeHitboxes.Tasks
+	ui.StatusSubagentsHitbox = badgeHitboxes.Subagents
 	ui.StateMu.Unlock()
 }

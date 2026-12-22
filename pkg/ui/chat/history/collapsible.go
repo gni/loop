@@ -194,6 +194,10 @@ func rowLooksCollapsible(plain string) bool {
 	}
 	return strings.Contains(trimmed, "lines hidden") ||
 		strings.Contains(trimmed, "line hidden") ||
+		strings.Contains(trimmed, "options hidden") ||
+		strings.Contains(trimmed, "option hidden") ||
+		strings.Contains(trimmed, "details hidden") ||
+		strings.Contains(trimmed, "full result hidden") ||
 		strings.Contains(trimmed, "Ctrl+O to expand") ||
 		strings.Contains(trimmed, "Ctrl+O to inspect")
 }
@@ -201,16 +205,22 @@ func rowLooksCollapsible(plain string) bool {
 // isHoverOverCollapsible reports whether terminal cell (x, y) sits over a
 // clickable collapsible block without performing any disk I/O or layout work.
 func (h *ChatHistory) isHoverOverCollapsible(x, y int) bool {
+	return h.hoveredCollapsibleRow(x, y) >= 0
+}
+
+// hoveredCollapsibleRow returns the 0-based document row of the clickable
+// collapsible element under 1-based terminal cell (x, y), or -1 if none.
+func (h *ChatHistory) hoveredCollapsibleRow(x, y int) int {
 	if h == nil || h.closed.Load() || h.isNativeScroll() || h.a == nil || y < 1 {
-		return false
+		return -1
 	}
 	ui.TerminalMu.Lock()
 	defer ui.TerminalMu.Unlock()
 	if h.buffer == nil || y > h.buffer.Height {
-		return false
+		return -1
 	}
 	if y == 1 && h.stickyQuestionVisibleLocked() {
-		return false
+		return -1
 	}
 	docRow := h.currentViewTopLocked() + (y - 1)
 	globalCollapse := h.a.LiveSettings().CollapseResults
@@ -220,23 +230,26 @@ func (h *ChatHistory) isHoverOverCollapsible(x, y int) bool {
 			continue
 		}
 		if turn.fragment != nil || (len(turn.messages) == 0 && turn.size == 0) {
-			return false
+			return -1
 		}
 		if turn == h.active && activeTurn {
-			return false
+			return -1
 		}
 		if turn.collapsiblesSynced && turn.collapsiblesWidth == h.buffer.Width {
 			relRow := docRow - turn.start
 			for _, sp := range turn.collapsibles {
 				if spanHitForRow(sp, relRow, globalCollapse, true) {
-					return true
+					return docRow
 				}
 			}
-			return false
+			return -1
 		}
-		return rowLooksCollapsible(h.buffer.RowPlainText(docRow))
+		if rowLooksCollapsible(h.buffer.RowPlainText(docRow)) {
+			return docRow
+		}
+		return -1
 	}
-	return false
+	return -1
 }
 
 func (h *ChatHistory) renderTurnPageLocked(turn *displayTurn, overrides map[string]bool) (*scrollback.Scrollback, []render.CollapsibleSpan, error) {
@@ -316,6 +329,7 @@ func (h *ChatHistory) handleCollapsibleClickLocked(x, y int) bool {
 		return false
 	}
 	h.syncGlobalCollapseChangeLocked()
+	h.hoverCollapsibleRowPlus1 = 0
 	docRow := h.currentViewTopLocked() + (y - 1)
 	activeTurn := h.reader != nil && h.reader.ActiveTurn.Load()
 

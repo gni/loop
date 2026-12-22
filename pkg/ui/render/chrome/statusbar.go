@@ -24,6 +24,8 @@ type StatusBarState struct {
 	LastTps                 float64
 	HasLastTps              bool
 	ActiveTasksCount        int
+	ActiveSubagentsCount    int
+	SubagentsTotalCount     int
 	PlanCompleted           int
 	PlanTotal               int
 	ShowTokens              bool
@@ -378,6 +380,33 @@ func buildStatusBarBadges(state StatusBarState, theme style.UITheme, compact boo
 			width:    style.CellWidth(rendered),
 		})
 	}
+
+	if state.ActiveSubagentsCount > 0 || state.SubagentsTotalCount > 0 {
+		count := state.SubagentsTotalCount
+		tagColor := theme.Secondary
+		tag := fmt.Sprintf("[◈ agents:%d]", count)
+		if compact {
+			tag = fmt.Sprintf("[◈ %d]", count)
+		}
+		if state.ActiveSubagentsCount > 0 {
+			count = state.ActiveSubagentsCount
+			tagColor = theme.Primary
+			tag = fmt.Sprintf("[◈ agents:%d]", count)
+			if compact {
+				tag = fmt.Sprintf("[◈ %d]", count)
+			}
+		}
+		subStyle := style.NewStyle().Foreground(tagColor).Bold(true)
+		if hovered == HoverSubagentsBadge {
+			subStyle = style.HoverButtonStyle(theme, tagColor)
+		}
+		rendered := subStyle.Render(tag)
+		badges = append(badges, statusBarBadge{
+			target:   HoverSubagentsBadge,
+			rendered: rendered,
+			width:    style.CellWidth(rendered),
+		})
+	}
 	return badges
 }
 
@@ -523,9 +552,10 @@ func FormatStatusBarLine(state StatusBarState, theme style.UITheme, width int) s
 
 // StatusBarHitboxes holds the 1-based hitboxes for clickable status bar badges.
 type StatusBarHitboxes struct {
-	Queue *Hitbox
-	Plan  *Hitbox
-	Tasks *Hitbox
+	Queue     *Hitbox
+	Plan      *Hitbox
+	Tasks     *Hitbox
+	Subagents *Hitbox
 }
 
 // FormatStatusBarLineLayout renders the status bar line and returns the 1-based
@@ -626,6 +656,8 @@ func FormatStatusBarLineHitboxes(state StatusBarState, theme style.UITheme, widt
 				hitboxes.Plan = hb
 			case HoverTasksBadge:
 				hitboxes.Tasks = hb
+			case HoverSubagentsBadge:
+				hitboxes.Subagents = hb
 			}
 		}
 	}

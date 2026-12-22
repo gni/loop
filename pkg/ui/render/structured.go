@@ -33,7 +33,7 @@ func renderStructuredSummary(w io.Writer, value any, theme style.UITheme) {
 		}
 	}
 	line := func(label string, value any) {
-		text := "⎿  " + label + describe(value)
+		text := "└  " + label + describe(value)
 		fmt.Fprintln(w, style.NewStyle().Foreground(theme.Text).Render(style.TruncateCells(text, max(1, width-1))))
 	}
 	switch v := value.(type) {
@@ -59,5 +59,5 @@ func renderStructuredSummary(w io.Writer, value any, theme style.UITheme) {
 	default:
 		line("", value)
 	}
-	fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Render("   Ctrl+O to inspect full result (or click)"))
+	fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render("   ⋮ full result hidden"))
 }

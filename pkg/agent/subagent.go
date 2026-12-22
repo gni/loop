@@ -86,6 +86,7 @@ type subagentState struct {
 	subagentSeq            atomic.Int64
 	subagentRuns           []*SubagentRunRecord
 	subagentActive         map[string]*ActiveSubagentInfo
+	subagentLiveTranscript map[string]func() []db.Message
 	subagentSeqActive      bool
 	subagentParallelActive int
 	subagentNotify         chan struct{}
@@ -182,6 +183,24 @@ func (a *Agent) ClearSubagentRuns() {
 	a.subagentMu.Unlock()
 }
 
+func (a *Agent) CountActiveSubagents() int {
+	if a == nil {
+		return 0
+	}
+	a.subagentMu.RLock()
+	defer a.subagentMu.RUnlock()
+	return len(a.subagentActive)
+}
+
+func (a *Agent) CountSubagentRuns() int {
+	if a == nil {
+		return 0
+	}
+	a.subagentMu.RLock()
+	defer a.subagentMu.RUnlock()
+	return len(a.subagentRuns)
+}
+
 func (a *Agent) SubagentRuns() []SubagentRunRecord {
 	if a == nil {
 		return nil
@@ -203,15 +222,30 @@ func (a *Agent) GetSubagentRun(id string) (SubagentRunRecord, bool) {
 	}
 	id = strings.TrimSpace(id)
 	a.subagentMu.RLock()
-	defer a.subagentMu.RUnlock()
+	var (
+		found  bool
+		cp     SubagentRunRecord
+		liveFn func() []db.Message
+	)
 	for _, rec := range a.subagentRuns {
 		if strings.EqualFold(rec.ID, id) || strings.EqualFold(rec.Name, id) {
-			cp := *rec
+			cp = *rec
 			cp.Transcript = message.CloneAll(rec.Transcript)
-			return cp, true
+			if len(cp.Transcript) == 0 && a.subagentLiveTranscript != nil {
+				liveFn = a.subagentLiveTranscript[rec.ID]
+			}
+			found = true
+			break
 		}
 	}
-	return SubagentRunRecord{}, false
+	a.subagentMu.RUnlock()
+	if !found {
+		return SubagentRunRecord{}, false
+	}
+	if liveFn != nil {
+		cp.Transcript = liveFn()
+	}
+	return cp, true
 }
 
 func (a *Agent) resolveSubagentSpec(req SubagentRequest) (resolvedSubagentSpec, error) {
@@ -459,6 +493,13 @@ func (a *Agent) resolveChildAllowlist(spec resolvedSubagentSpec, canNest bool) [
 			base = append(base, name)
 		}
 	}
+	explicitLoadSkill := false
+	for _, name := range spec.Tools {
+		if domaintool.NormalizeName(name) == "load_skill" {
+			explicitLoadSkill = true
+			break
+		}
+	}
 	filtered := make([]string, 0, len(base)+2)
 	seen := make(map[string]bool)
 	add := func(name string) {
@@ -467,6 +508,11 @@ func (a *Agent) resolveChildAllowlist(spec resolvedSubagentSpec, canNest bool) [
 			return
 		}
 		if norm == "ask_user" || norm == "todo" {
+			return
+		}
+		// Skip the skill loader (and its catalog prompt bloat) unless the
+		// caller explicitly requested load_skill for this subagent.
+		if norm == "load_skill" && !explicitLoadSkill {
 			return
 		}
 		if (norm == "subagent" || norm == "inspect_subagent") && !canNest {
@@ -738,6 +784,7 @@ func composeSubagentInstruction(spec resolvedSubagentSpec) string {
 	if spec.ReadOnly {
 		b.WriteString("\nRead-only scope: inspect files and report concrete findings with exact paths and line numbers; do not attempt mutations.")
 	}
+	b.WriteString("\nBatch independent read/grep/find_files calls in one turn to minimize steps and token usage.")
 	b.WriteString("\nComplete only the delegated objective concisely and return a clear final report of findings, edits, and verification.")
 	return b.String()
 }
@@ -1179,14 +1226,23 @@ func (a *Agent) RunSubagent(ctx context.Context, req SubagentRequest) (*Subagent
 	if len(a.subagentRuns) > maxRetainedSubagentRuns {
 		a.subagentRuns = a.subagentRuns[len(a.subagentRuns)-maxRetainedSubagentRuns:]
 	}
+	activeCount, totalCount := len(a.subagentActive), len(a.subagentRuns)
 	a.subagentMu.Unlock()
+	if u, ok := a.UI.(interface{ UpdateSubagentsStatus(int, int) }); ok {
+		u.UpdateSubagentsStatus(activeCount, totalCount)
+	}
 	a.exposeDiscoveredTools(ctx, "inspect_subagent")
 	tracker.publishStatus()
 
 	defer func() {
 		a.subagentMu.Lock()
 		delete(a.subagentActive, runID)
+		delete(a.subagentLiveTranscript, runID)
+		activeCount, totalCount := len(a.subagentActive), len(a.subagentRuns)
 		a.subagentMu.Unlock()
+		if u, ok := a.UI.(interface{ UpdateSubagentsStatus(int, int) }); ok {
+			u.UpdateSubagentsStatus(activeCount, totalCount)
+		}
 		if req.CallID != "" {
 			a.ClearLiveToolStatus(req.CallID)
 		}
@@ -1231,11 +1287,22 @@ func (a *Agent) RunSubagent(ctx context.Context, req SubagentRequest) (*Subagent
 	a.subagentMu.Unlock()
 	tracker.publishStatus()
 
+	var childMsgs []db.Message
+	a.subagentMu.Lock()
+	if a.subagentLiveTranscript == nil {
+		a.subagentLiveTranscript = make(map[string]func() []db.Message)
+	}
+	a.subagentLiveTranscript[runID] = func() []db.Message {
+		child.MessagesMu.RLock()
+		defer child.MessagesMu.RUnlock()
+		return message.CloneAll(childMsgs)
+	}
+	a.subagentMu.Unlock()
+
 	child.EventSink = func(ev Event) error { return tracker.handleEvent(childCtx, ev) }
 	// Keep live elapsed time and streamed output ticking while waiting on LLM/tool calls.
 	stopTicker := tracker.startTicker(childCtx)
 
-	var childMsgs []db.Message
 	result, runErr := child.RunAgentLoop(childCtx, &tracker.liveBuf, &childMsgs, req.Prompt, allowlist, style.GetTheme("plain"), true, "")
 	stopTicker()
 
@@ -1290,6 +1357,13 @@ func FormatSubagentResult(rec *SubagentRunRecord) string {
 		meta = append(meta, fmt.Sprintf("~%s/%s tok", formatCompactSubagentTokens(rec.TokensUsed), formatCompactSubagentTokens(rec.MaxTokens)))
 	} else if rec.TokensUsed > 0 {
 		meta = append(meta, fmt.Sprintf("~%s tok", formatCompactSubagentTokens(rec.TokensUsed)))
+	}
+	if rec.PromptTokens > 0 || rec.CompletionTokens > 0 {
+		breakdown := fmt.Sprintf("↑%s ↓%s", formatCompactSubagentTokens(rec.PromptTokens), formatCompactSubagentTokens(rec.CompletionTokens))
+		if rec.CacheReadTokens > 0 {
+			breakdown = fmt.Sprintf("↑%s (%s cached) ↓%s", formatCompactSubagentTokens(rec.PromptTokens), formatCompactSubagentTokens(rec.CacheReadTokens), formatCompactSubagentTokens(rec.CompletionTokens))
+		}
+		meta = append(meta, breakdown)
 	}
 	if rec.Duration > 0 {
 		meta = append(meta, style.FormatElapsedDuration(rec.Duration, false))

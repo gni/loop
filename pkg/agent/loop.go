@@ -196,11 +196,7 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 	a.MessagesMu.RLock()
 	startedAt := len(*messages)
 	a.MessagesMu.RUnlock()
-	a.stateMu.Lock()
-	a.persistenceErr = nil
-	a.persistenceFirstErr = nil
-	a.persistenceFailures = 0
-	a.stateMu.Unlock()
+	a.clearPersistenceError()
 	a.emit(Event{Type: "agent_start", SessionID: sessionID})
 	defer func() {
 		if operationCtx.Err() != nil {

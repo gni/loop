@@ -70,7 +70,7 @@ func renderWriteSummary(w io.Writer, theme style.UITheme, toolName string, argsJ
 		}
 	}
 
-	branchStyle := style.NewStyle().Foreground(theme.Border).Render("⎿  ")
+	branchStyle := style.NewStyle().Foreground(theme.Border).Render("└  ")
 	pathStyle := style.NewStyle().Foreground(theme.Text)
 	if sizeBytes >= 0 {
 		sizeStyle := style.NewStyle().Foreground(theme.TextMuted)
@@ -222,7 +222,7 @@ func renderEditSummary(w io.Writer, theme style.UITheme, toolName string, argsJS
 		stats = CountDiffChanges(output)
 	}
 
-	branchStyle := style.NewStyle().Foreground(theme.Border).Render("⎿  ")
+	branchStyle := style.NewStyle().Foreground(theme.Border).Render("└  ")
 	mutedStyle := style.NewStyle().Foreground(theme.TextMuted)
 	statsDesc := FormatDiffLineChanges(stats, theme)
 	fmt.Fprintf(w, "%s%s%s%s\n", branchStyle, mutedStyle.Render("("), statsDesc, mutedStyle.Render(")"))
@@ -230,7 +230,7 @@ func renderEditSummary(w io.Writer, theme style.UITheme, toolName string, argsJS
 
 func renderTaskSummary(w io.Writer, theme style.UITheme, toolName, argsJSON, output string, collapse bool) {
 	if strings.TrimSpace(output) == "No background tasks registered." {
-		fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Render("⎿  No background tasks registered."))
+		fmt.Fprintln(w, style.NewStyle().Foreground(theme.TextMuted).Render("└  No background tasks registered."))
 		return
 	}
 	sections := strings.Split(output, "\n\n---\n\n")

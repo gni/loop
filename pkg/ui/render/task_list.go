@@ -39,7 +39,7 @@ func RenderBackgroundTask(w io.Writer, id, command, status, output string, colla
 	if status == "killed" {
 		label, mark, tint = "Stopped", "-", theme.TextMuted
 	}
-	fmt.Fprintln(w, style.NewStyle().Foreground(tint).Bold(true).Render("⎿  "+mark+" "+label)+" · "+SanitizeTerminalText(id))
+	fmt.Fprintln(w, style.NewStyle().Foreground(tint).Bold(true).Render("└  "+mark+" "+label)+" · "+SanitizeTerminalText(id))
 	width := markdown.RenderWidth(w)
 	if command != "" {
 		fmt.Fprintln(w, "   "+style.NewStyle().Foreground(theme.TextMuted).Render(style.TruncateCells(strings.Join(strings.Fields(SanitizeTerminalText(command)), " "), max(1, width-4))))

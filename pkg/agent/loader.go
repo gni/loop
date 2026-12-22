@@ -108,6 +108,8 @@ func (tl *turnLoader) run(ctx context.Context) {
 				waitingLabel = tl.statusLabel
 				if waitingLabel == "" && tl.receivedContent && sinceFeed >= 1500*time.Millisecond {
 					waitingLabel = "generating"
+				} else if waitingLabel != "" && sinceFeed >= 5*time.Second {
+					waitingLabel = fmt.Sprintf("%s · idle %s", waitingLabel, style.FormatElapsedDuration(sinceFeed, false))
 				}
 			}
 			tl.mu.Unlock()

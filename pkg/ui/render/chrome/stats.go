@@ -87,7 +87,7 @@ func formatPromptSeparatorLayout(showThinking bool, reasoningEffort string, show
 		}
 		themeLabel := style.TruncateCells(strings.TrimSpace(activeThemeName), 20)
 		if themeLabel == "" {
-			themeLabel = "studio"
+			themeLabel = "clear"
 		}
 		specs = append(specs,
 			badgeSpec{

@@ -128,9 +128,9 @@ func renderActiveSubagentCard(w io.Writer, argsJSON, liveStatus string, collapse
 
 	custom := strings.TrimSpace(normalize(liveStatus))
 	first, rest, _ := strings.Cut(custom, "\n")
-	statusLine := strings.TrimSpace(first)
+	statusLine := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(first), "↳ "))
 	if statusLine == "" {
-		statusLine = RunningToolStatusLabel("subagent")
+		statusLine = strings.TrimSpace(strings.TrimPrefix(RunningToolStatusLabel("subagent"), "↳ "))
 	}
 
 	var bodyLines []string
@@ -142,28 +142,17 @@ func renderActiveSubagentCard(w io.Writer, argsJSON, liveStatus string, collapse
 		}
 	}
 
-	statusTag := "running"
-	if strings.Contains(strings.ToLower(statusLine), "queued") {
-		statusTag = "queued"
+	isQueued := strings.Contains(strings.ToLower(statusLine), "queued")
+	glyph := "◈"
+	if isQueued {
+		glyph = "◇"
 	}
 
-	title := "◈ subagent"
-	if target := strings.TrimSpace(normalize(ExtractToolTarget("subagent", argsJSON))); target != "" {
-		target = strings.ReplaceAll(target, "\n", " ")
-		title += " · " + target
-	}
-
-	borderStyle := style.NewStyle().Foreground(theme.Border)
 	titleStyle := style.NewStyle().Foreground(theme.Secondary).Bold(true)
-	tagStyle := style.NewStyle().Foreground(theme.Secondary)
-	if statusTag == "queued" {
-		tagStyle = style.NewStyle().Foreground(theme.TextMuted)
-	}
-	statusStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
+	mutedStyle := style.NewStyle().Foreground(theme.TextMuted)
 	toolTraceStyle := style.NewStyle().Foreground(theme.Secondary)
 	reasoningStyle := style.NewStyle().Foreground(theme.TextMuted).Italic(true)
 	textStyle := style.NewStyle().Foreground(theme.Text)
-	hintStyle := style.NewStyle().Foreground(theme.TextMuted)
 
 	lineStyle := func(line string) style.Style {
 		switch {
@@ -176,89 +165,65 @@ func renderActiveSubagentCard(w io.Writer, argsJSON, liveStatus string, collapse
 		}
 	}
 
-	termW := markdown.RenderWidth(w)
-	indent := "  "
-	cardW := termW - 3
-	if cardW < 24 {
-		avail := max(1, termW-2)
-		fmt.Fprintln(w, indent+titleStyle.Render(style.TruncateCells(title+" ("+statusTag+")", avail)))
-		fmt.Fprintln(w, indent+statusStyle.Render(style.TruncateCells(statusLine, avail)))
-		if !collapse && len(bodyLines) > 0 {
-			bar := borderStyle.Render("│ ")
-			bodyAvail := max(1, avail-2)
-			for _, line := range bodyLines {
-				fmt.Fprintln(w, indent+bar+lineStyle(line).Render(style.TruncateCells(line, bodyAvail)))
-			}
-		}
-		return
+	title := glyph + " subagent"
+	if target := strings.TrimSpace(normalize(ExtractToolTarget("subagent", argsJSON))); target != "" {
+		target = strings.ReplaceAll(target, "\n", " ")
+		title += " " + target
 	}
 
-	innerW := cardW - 4
-	writeRow := func(plain string, s style.Style) {
-		truncated := style.TruncateCells(plain, innerW)
-		pad := max(0, innerW-style.CellWidth(truncated))
-		fmt.Fprintln(w, indent+borderStyle.Render("│ ")+s.Render(truncated)+strings.Repeat(" ", pad)+borderStyle.Render(" │"))
-	}
-	writeBottom := func(hint string) {
-		hint = strings.TrimSpace(hint)
-		hintW := style.CellWidth(hint)
-		if hint == "" || cardW-6-hintW < 2 {
-			fmt.Fprintln(w, indent+borderStyle.Render("╰"+strings.Repeat("─", max(1, cardW-2))+"╯"))
+	termW := markdown.RenderWidth(w)
+	avail := max(1, termW)
+	header := title + " · " + statusLine
+	writeHeader := func(plain string) {
+		borderStyle := style.NewStyle().Foreground(theme.Border)
+		lead := borderStyle.Render("── ")
+		trailLen := max(0, avail-style.CellWidth(plain)-4)
+		trail := ""
+		if !collapse && trailLen > 0 {
+			trail = borderStyle.Render(" " + strings.Repeat("─", max(0, trailLen-1)))
+		}
+		prefix := lead
+		if collapse {
+			prefix = ""
+		}
+		if rest, ok := strings.CutPrefix(plain, title); ok {
+			fmt.Fprintln(w, prefix+titleStyle.Render(title)+mutedStyle.Render(rest)+trail)
 			return
 		}
-		fill := cardW - 5 - hintW
-		fmt.Fprintln(w, indent+borderStyle.Render("╰"+strings.Repeat("─", fill)+" ")+hintStyle.Render(hint)+borderStyle.Render(" ─╯"))
-	}
-
-	// Top border with distinct secondary subagent badge and live state tag.
-	tagW := style.CellWidth(statusTag)
-	if maxTitle := cardW - 9 - tagW; maxTitle >= 6 {
-		truncTitle := style.TruncateCells(title, maxTitle)
-		fill := max(1, cardW-8-style.CellWidth(truncTitle)-tagW)
-		fmt.Fprintln(
-			w,
-			indent+
-				borderStyle.Render("╭─ ")+
-				titleStyle.Render(truncTitle)+
-				borderStyle.Render(" "+strings.Repeat("─", fill)+" ")+
-				tagStyle.Render(statusTag)+
-				borderStyle.Render(" ─╮"),
-		)
-	} else {
-		maxTitle := max(1, cardW-6)
-		truncTitle := style.TruncateCells(title, maxTitle)
-		fill := cardW - 6 - style.CellWidth(truncTitle)
-		if fill <= 0 {
-			fmt.Fprintln(w, indent+borderStyle.Render("╭─ ")+titleStyle.Render(truncTitle)+borderStyle.Render(" ─╮"))
-		} else {
-			fmt.Fprintln(w, indent+borderStyle.Render("╭─ ")+titleStyle.Render(truncTitle)+borderStyle.Render(" "+strings.Repeat("─", fill)+"─╮"))
-		}
+		fmt.Fprintln(w, prefix+titleStyle.Render(plain)+trail)
 	}
 
 	if collapse {
-		writeRow(statusLine, statusStyle)
 		if len(bodyLines) > 0 {
-			writeBottom("Ctrl+O expand")
-		} else {
-			writeBottom("")
+			hint := "  [/subagents]"
+			headerPlain := style.TruncateCells(header, max(1, avail-style.CellWidth(hint)))
+			if rest, ok := strings.CutPrefix(headerPlain, title); ok {
+				fmt.Fprintln(w, titleStyle.Render(title)+mutedStyle.Render(rest)+mutedStyle.Render(hint))
+			} else {
+				fmt.Fprintln(w, titleStyle.Render(headerPlain)+mutedStyle.Render(hint))
+			}
+			return
 		}
+		writeHeader(style.TruncateCells(header, avail))
 		return
 	}
 
-	expandedStatus := strings.TrimSpace(strings.TrimPrefix(statusLine, "↳ "))
-	if expandedStatus == "" {
-		expandedStatus = statusLine
-	}
-	writeRow(expandedStatus, statusStyle)
-	if len(bodyLines) > 0 {
-		fmt.Fprintln(w, indent+borderStyle.Render("├"+strings.Repeat("─", max(1, cardW-2))+"┤"))
-		for _, line := range bodyLines {
-			writeRow(line, lineStyle(line))
-		}
-		writeBottom("Ctrl+O collapse")
+	writeHeader(style.TruncateCells(header, max(1, avail-4)))
+
+	if len(bodyLines) == 0 {
 		return
 	}
-	writeBottom("")
+	const maxInlinePreview = 4
+	start := 0
+	if len(bodyLines) > maxInlinePreview {
+		start = len(bodyLines) - maxInlinePreview
+	}
+	for _, line := range bodyLines[start:] {
+		fmt.Fprintln(w, lineStyle(line).Render(style.TruncateCells(line, avail)))
+	}
+	if start > 0 {
+		fmt.Fprintln(w, mutedStyle.Render(fmt.Sprintf("… %d earlier lines · open /subagents for full view", start)))
+	}
 }
 
 func renderToolTitleLine(w io.Writer, toolName, argsJSON string, status ToolRenderStatus, theme style.UITheme, bashSyntaxColor, collapse bool) {

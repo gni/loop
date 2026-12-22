@@ -58,7 +58,7 @@ func DefaultConfig() *Config {
 			ShowAutoBadge:      true,
 			HoverTooltips:      true,
 			NativeScroll:       false,
-			Theme:              "studio",
+			Theme:              "clear",
 			SyntaxTheme:        "auto",
 			StreamWrites:       true,
 			MaxPasteLines:      80,

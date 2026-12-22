@@ -228,8 +228,19 @@ func handleActiveTurnSlashCommand(
 
 	case "/agent":
 		if len(parts) == 1 {
+			if strings.EqualFold(parts[0], "/subagents") || strings.EqualFold(parts[0], "/subagent") {
+				openActiveTurnSubagentsInspector(kiReader, showNotice)
+				return true
+			}
 			openActiveTurnSubagentsModal(kiReader, showNotice)
 			return true
+		}
+		if len(parts) >= 2 {
+			switch strings.ToLower(parts[1]) {
+			case "runs", "inspect", "show":
+				openActiveTurnSubagentsInspector(kiReader, showNotice)
+				return true
+			}
 		}
 		return false
 

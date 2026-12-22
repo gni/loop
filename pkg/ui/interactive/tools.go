@@ -80,8 +80,14 @@ func RunInteractiveToolsConfig(a *agent.Agent, theme style.UITheme, rlInput io.R
 			if saveErr != nil {
 				fmt.Fprintf(buf, "  Changes applied in memory; save failed: %v\n", saveErr)
 			}
-			borderLine := "  " + style.NewStyle().Foreground(theme.Border).Render("──────────────────────────────────────────────────") + "\n"
-			hintLine := "  " + style.NewStyle().Foreground(theme.Text).Italic(true).Render("Space/Enter: toggle tool | Esc: return | Type to filter") + "\n"
+			termW, _ := style.GetTerminalSize()
+			if termW <= 0 {
+				termW = 80
+			}
+			ruleW := max(20, termW-4)
+			borderLine := "  " + style.NewStyle().Foreground(theme.Border).Render(strings.Repeat("─", ruleW)) + "\n"
+			hint := style.TruncateCells("Space/Enter toggle · Esc save & return · Type to filter", ruleW)
+			hintLine := "  " + style.NewStyle().Foreground(theme.TextMuted).Italic(true).Render(hint) + "\n"
 			buf.WriteString(borderLine + hintLine + borderLine)
 		}
 

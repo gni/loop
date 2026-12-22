@@ -200,10 +200,10 @@ func (p *OpenAICompatibleProvider) wireReasoningEffort(effort string) string {
 }
 
 // startStreamWatchdogWithActiveIdle enforces initialTimeout until markActive is
-// called (after HTTP 200 stream headers arrive), then switches to
-// activeIdleTimeout on subsequent kicks so backends that buffer large native
-// tool calls before emitting one final delta.tool_calls chunk do not time out
-// prematurely.
+// called (after HTTP 200 stream headers arrive), then allows activeIdleTimeout
+// while waiting for the first substantive delta (so backends that buffer large
+// native tool calls do not time out prematurely). Once markStreaming is called,
+// subsequent kicks reset to initialTimeout so mid-stream stalls fail promptly.
 type streamWatchdogState struct {
 	fired    atomic.Bool
 	duration atomic.Int64
@@ -213,10 +213,11 @@ func (s *streamWatchdogState) Load() bool {
 	return s != nil && s.fired.Load()
 }
 
-func startStreamWatchdogWithActiveIdle(ctx context.Context, initialTimeout, activeIdleTimeout time.Duration) (context.Context, func(), func(), *streamWatchdogState, func()) {
+func startStreamWatchdogWithActiveIdle(ctx context.Context, initialTimeout, activeIdleTimeout time.Duration) (context.Context, func(), func(), func(), *streamWatchdogState, func()) {
 	streamCtx, cancelStream := context.WithCancel(ctx)
 	var state streamWatchdogState
 	var activeStream atomic.Bool
+	var streaming atomic.Bool
 	activityChan := make(chan struct{}, 1)
 	watchdogDone := make(chan struct{})
 
@@ -233,6 +234,11 @@ func startStreamWatchdogWithActiveIdle(ctx context.Context, initialTimeout, acti
 
 	markActive := func() {
 		activeStream.Store(true)
+		kick()
+	}
+
+	markStreaming := func() {
+		streaming.Store(true)
 		kick()
 	}
 
@@ -257,7 +263,7 @@ func startStreamWatchdogWithActiveIdle(ctx context.Context, initialTimeout, acti
 						}
 					}
 					currentLimit = initialTimeout
-					if activeStream.Load() {
+					if activeStream.Load() && !streaming.Load() {
 						currentLimit = activeIdleTimeout
 					}
 					state.duration.Store(int64(currentLimit))
@@ -276,7 +282,7 @@ func startStreamWatchdogWithActiveIdle(ctx context.Context, initialTimeout, acti
 		cancelStream()
 	}
 
-	return streamCtx, kick, markActive, &state, stop
+	return streamCtx, kick, markActive, markStreaming, &state, stop
 }
 
 func (p *OpenAICompatibleProvider) streamTimeouts(hasTools bool) (time.Duration, time.Duration) {

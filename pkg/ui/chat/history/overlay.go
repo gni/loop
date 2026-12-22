@@ -18,6 +18,21 @@ func (h *ChatHistory) decorateChatLocked(rows []string) []string {
 		rows = h.decorateSlashMenuLocked(rows)
 	} else if h.shouldRenderQueueMenuLocked() {
 		rows = h.decorateQueueMenuLocked(rows)
+	} else if h.hoverCollapsibleRowPlus1 > 0 && h.buffer != nil && h.a != nil {
+		docRow := h.hoverCollapsibleRowPlus1 - 1
+		viewIdx := docRow - h.currentViewTopLocked()
+		if viewIdx >= 0 && viewIdx < len(rows) {
+			live := h.a.LiveSettings()
+			theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
+			plain := style.StripAnsi(rows[viewIdx])
+			hoverColor := theme.Highlight
+			if trimmed := strings.TrimSpace(plain); strings.HasPrefix(trimmed, "$") || strings.HasPrefix(trimmed, "?") {
+				hoverColor = theme.Primary
+			}
+			out := slices.Clone(rows)
+			out[viewIdx] = style.NewStyle().Foreground(hoverColor).Render(plain)
+			rows = out
+		}
 	}
 	return rows
 }

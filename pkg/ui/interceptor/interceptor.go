@@ -75,19 +75,21 @@ type KeyInterceptorReader struct {
 	nextQueueID              uint64
 	PasteCounter             int
 
-	OnClearPromptHint       func()
-	OnRedrawScreen          func()
-	OnDrawStaticControls    func(w io.Writer)
-	OnRedrawPromptSeparator func()
-	OnRedrawStatusBar       func()
-	OnRedrawTypeAhead       func()
-	OnThemeChanged          func(name string, theme style.UITheme)
-	OnClearCancelFunc       func()
-	OnChatHistoryInput      func([]byte) []byte
-	OnQueueChanged          func()
-	OnOpenQueueModal        func()
-	OnUserInput             func()
-	OnLockTerminal          func(func())
+	OnClearPromptHint        func()
+	OnRedrawScreen           func()
+	OnDrawStaticControls     func(w io.Writer)
+	OnRedrawPromptSeparator  func()
+	OnRedrawStatusBar        func()
+	OnRedrawTypeAhead        func()
+	OnThemeChanged           func(name string, theme style.UITheme)
+	OnClearCancelFunc        func()
+	OnChatHistoryInput       func([]byte) []byte
+	OnQueueChanged           func()
+	OnOpenQueueModal         func()
+	OnOpenSubagentsModal     func()
+	OnOpenSubagentsModalSync func()
+	OnUserInput              func()
+	OnLockTerminal           func(func())
 
 	ActiveTurn             atomic.Bool   // A foreground turn is still streaming.
 	PendingCollapseToggles atomic.Uint64 // Apply active Ctrl+O presses on the foreground renderer.

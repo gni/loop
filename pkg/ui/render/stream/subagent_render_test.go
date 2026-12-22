@@ -139,38 +139,39 @@ func TestActiveSubagentLiveTailRespectsCollapse(t *testing.T) {
 	collapsedBuf := fixedWidthWriter{width: 80}
 	render.PrintSessionHistory(&collapsedBuf, msgs, theme, nil, true, true, hooks)
 	collapsedPlain := style.StripAnsi(collapsedBuf.String())
-	if !strings.Contains(collapsedPlain, "  ╭─ ◈ subagent · auditor") || !strings.Contains(collapsedPlain, "running") || !strings.Contains(collapsedPlain, "╰") {
-		t.Fatalf("collapsed view missing nested subagent card chrome:\n%s", collapsedPlain)
+	if !strings.Contains(collapsedPlain, "◈ subagent auditor") || !strings.Contains(collapsedPlain, "step 2/15") {
+		t.Fatalf("collapsed view missing quiet inline subagent header:\n%s", collapsedPlain)
 	}
-	if strings.Contains(collapsedPlain, "◈ subagent auditor") {
-		t.Fatalf("collapsed view must not render bare flat subagent header:\n%s", collapsedPlain)
+	if !strings.Contains(collapsedPlain, "\n◈ subagent auditor") {
+		t.Fatalf("collapsed subagent row should align flush-left with completed header:\n%q", collapsedPlain)
 	}
-	if !strings.Contains(collapsedPlain, "↳ step 2/15") || !strings.Contains(collapsedPlain, "Ctrl+O expand") {
-		t.Fatalf("collapsed view missing status line or expand hint:\n%s", collapsedPlain)
+	if !strings.Contains(collapsedPlain, "[/subagents]") {
+		t.Fatalf("collapsed view missing /subagents modal hint:\n%s", collapsedPlain)
 	}
-	if strings.Contains(collapsedPlain, "├─") || strings.Contains(collapsedPlain, "Checking token expiry") || strings.Contains(collapsedPlain, "→ read auth.go") || strings.Contains(collapsedPlain, "Found missing expiry validation.") {
-		t.Fatalf("collapsed view must hide streamed subagent tail:\n%s", collapsedPlain)
+	if strings.Contains(collapsedPlain, "╭─") || strings.Contains(collapsedPlain, "Checking token expiry") || strings.Contains(collapsedPlain, "→ read auth.go") || strings.Contains(collapsedPlain, "Found missing expiry validation.") {
+		t.Fatalf("collapsed view must hide box chrome and streamed tail:\n%s", collapsedPlain)
 	}
-	assertUniformCardWidth(t, collapsedPlain, 79)
 
 	expandedBuf := fixedWidthWriter{width: 80}
 	render.PrintSessionHistory(&expandedBuf, msgs, theme, nil, true, false, hooks)
 	expandedPlain := style.StripAnsi(expandedBuf.String())
 	for _, want := range []string{
-		"  ╭─ ◈ subagent · auditor",
-		"running",
+		"◈ subagent auditor",
 		"step 2/15",
-		"├─",
-		"│ → read auth.go",
-		"│ ⋯ Checking token expiry...",
-		"│ Found missing expiry validation.",
-		"Ctrl+O collapse",
+		"→ read auth.go",
+		"⋯ Checking token expiry...",
+		"Found missing expiry validation.",
 	} {
 		if !strings.Contains(expandedPlain, want) {
 			t.Fatalf("expanded view missing %q:\n%s", want, expandedPlain)
 		}
 	}
-	assertUniformCardWidth(t, expandedPlain, 79)
+	if strings.Contains(expandedPlain, "│ ") {
+		t.Fatalf("expanded view must omit printable rail prefix for clean copy-paste:\n%s", expandedPlain)
+	}
+	if strings.Contains(expandedPlain, "╭─") || strings.Contains(expandedPlain, "╰") {
+		t.Fatalf("expanded view should not render heavy box chrome:\n%s", expandedPlain)
+	}
 
 	narrowBuf := fixedWidthWriter{width: 22}
 	render.PrintSessionHistory(&narrowBuf, msgs, theme, nil, true, false, hooks)
@@ -179,7 +180,7 @@ func TestActiveSubagentLiveTailRespectsCollapse(t *testing.T) {
 		t.Fatalf("narrow view missing compact subagent content:\n%s", narrowPlain)
 	}
 	if strings.Contains(narrowPlain, "╭─") || strings.Contains(narrowPlain, "╰") {
-		t.Fatalf("narrow view should fall back cleanly without box borders:\n%s", narrowPlain)
+		t.Fatalf("narrow view should not render box borders:\n%s", narrowPlain)
 	}
 
 	queuedHooks := render.HistoryRenderHooks{
@@ -191,8 +192,39 @@ func TestActiveSubagentLiveTailRespectsCollapse(t *testing.T) {
 	queuedBuf := fixedWidthWriter{width: 80}
 	render.PrintSessionHistory(&queuedBuf, msgs, theme, nil, true, false, queuedHooks)
 	queuedPlain := style.StripAnsi(queuedBuf.String())
-	if !strings.Contains(queuedPlain, "queued") || strings.Contains(queuedPlain, "├─") || strings.Contains(queuedPlain, "Ctrl+O") {
-		t.Fatalf("queued view should show queued badge with no empty body divider:\n%s", queuedPlain)
+	if !strings.Contains(queuedPlain, "◇ subagent auditor") || !strings.Contains(queuedPlain, "queued") || strings.Contains(queuedPlain, "│ ") {
+		t.Fatalf("queued view should show quiet queued row with no body rail:\n%s", queuedPlain)
 	}
-	assertUniformCardWidth(t, queuedPlain, 79)
+}
+
+func TestSubagentFinalResultRendersMarkdown(t *testing.T) {
+	theme := style.GetTheme("dark")
+	output := "[sub-28 · worker · code · completed · 2 steps · 9 tools · ~7.1k/120.0k tok · 28s]\n# Summary\n\n**Purpose:** shared auth.\n- `get_current_user`"
+
+	var buf bytes.Buffer
+	render.RenderToolOutput(&buf, output, false, false, theme, "subagent", `{"name":"worker"}`, false)
+	rendered := buf.String()
+	plain := style.StripAnsi(rendered)
+
+	if !strings.Contains(plain, "sub-28 · worker · code · completed") {
+		t.Fatalf("expected styled summary header, got:\n%s", plain)
+	}
+	if strings.Contains(plain, "**Purpose:**") {
+		t.Fatalf("expected bold markdown marker to be rendered, got raw:\n%s", plain)
+	}
+	if strings.Contains(plain, "# Summary") {
+		t.Fatalf("expected heading marker to be rendered, got raw:\n%s", plain)
+	}
+	if !strings.Contains(plain, "Purpose:") || !strings.Contains(plain, "get_current_user") {
+		t.Fatalf("expected rendered text content, got:\n%s", plain)
+	}
+	if strings.Contains(plain, "│ ") {
+		t.Fatalf("expected no printable rail prefix for clean copy-paste, got:\n%s", plain)
+	}
+	if !strings.HasSuffix(rendered, "\n") {
+		t.Fatalf("expected trailing newline after subagent markdown report, got:\n%q", rendered)
+	}
+	if strings.Contains(plain, "end subagent") {
+		t.Fatalf("expected no bottom 'end subagent' rule, got:\n%s", plain)
+	}
 }

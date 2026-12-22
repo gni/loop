@@ -106,9 +106,9 @@ func (e *TurnEngine) emitRejectedToolCall(
 	normName := domaintool.NormalizeName(tc.Function.Name)
 	if (normName == "write" || normName == "edit") && bodyStreamed {
 		if replacer, ok := tcx.sr.(WriteResultPresenter); ok {
-			label := "⎿  Not saved (details below)"
+			label := "└  Not saved (details below)"
 			if normName == "edit" {
-				label = "⎿  Not applied (details below)"
+				label = "└  Not applied (details below)"
 			}
 			_ = replacer.TryCompleteWriteResult(idx, label)
 		}
@@ -290,7 +290,7 @@ func (e *TurnEngine) finalizeToolCall(
 		if (livePreviewed || hasPendingRow) && (normName == "write" || normName == "edit") {
 			if toolErr != nil {
 				if replacer, ok := sr.(WriteResultPresenter); ok {
-					_ = replacer.TryCompleteWriteResult(idx, "⎿  Error (details below)")
+					_ = replacer.TryCompleteWriteResult(idx, "└  Error (details below)")
 				}
 			} else {
 				var rendered bytes.Buffer
@@ -317,7 +317,7 @@ func (e *TurnEngine) finalizeToolCall(
 					} else if replacer, ok := sr.(WriteResultPresenter); ok {
 						// Compact row could not be expanded in place; clear the
 						// receiving placeholder and let ToolOutput render the full diff.
-						_ = replacer.TryCompleteWriteResult(idx, "⎿  Applied (diff below)")
+						_ = replacer.TryCompleteWriteResult(idx, "└  Applied (diff below)")
 					}
 				} else if !resultHandled {
 					if line := verifiedToolSummaryLine(rendered.String()); line != "" {
@@ -351,7 +351,7 @@ func (e *TurnEngine) finalizeToolCall(
 	}
 }
 
-// verifiedToolSummaryLine extracts the final ⎿ summary from normal tool
+// verifiedToolSummaryLine extracts the final └ summary from normal tool
 // rendering. It must never return an unverified preview or a multiline diff.
 func verifiedToolSummaryLine(rendered string) string {
 	lines := strings.Split(strings.TrimRight(rendered, "\r\n"), "\n")
@@ -359,7 +359,7 @@ func verifiedToolSummaryLine(rendered string) string {
 		return ""
 	}
 	line := lines[len(lines)-1]
-	if strings.HasPrefix(strings.TrimSpace(style.StripAnsi(line)), "⎿") {
+	if strings.HasPrefix(strings.TrimSpace(style.StripAnsi(line)), "└") {
 		return line
 	}
 	return ""

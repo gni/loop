@@ -43,6 +43,23 @@ func configureREPLCallbacks(kiReader *interceptor.KeyInterceptorReader, _ *style
 		}
 		ui.DrawStatusBar(kiReader.W, resolveTheme())
 	}
+	kiReader.OnOpenSubagentsModalSync = func() {
+		openSubagentsInspectorSync(kiReader)
+	}
+	kiReader.OnOpenSubagentsModal = func() {
+		openActiveTurnSubagentsInspector(kiReader, func(notice string) {
+			if notice == "" {
+				return
+			}
+			ui.GetUI().SetPromptHint(notice, 2*time.Second, func() {
+				if kiReader.InputContext != nil && kiReader.InputContext.Err() != nil {
+					return
+				}
+				kiReader.RedrawTypeAhead()
+			})
+			kiReader.RedrawTypeAhead()
+		})
+	}
 	kiReader.OnOpenQueueModal = func() {
 		if history := ui.GetUI().GetChatHistory(); history != nil && !kiReader.Agent.LiveSettings().NativeScroll {
 			if history.ToggleQueueMenu() {

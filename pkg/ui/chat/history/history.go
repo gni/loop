@@ -90,6 +90,9 @@ type ChatHistory struct {
 	lastCollapseResults                             bool
 	replayPending, allowActiveReplay                bool
 	notice                                          string
+	hoverCollapsibleRowPlus1                        int
+	hoverLatestBtn                                  bool
+	latestBtnHit                                    chrome.Hitbox
 	resetSequence                                   atomic.Uint64
 	closed                                          atomic.Bool
 }
@@ -557,6 +560,7 @@ func (h *ChatHistory) paintToLocked(dest io.Writer) {
 	live := h.a.LiveSettings()
 	theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
 	hint := ""
+	h.latestBtnHit = chrome.Hitbox{}
 	if h.browsing {
 		firstRow := h.buffer.FirstContentRow()
 		total := max(1, h.buffer.Base()+h.buffer.Height-firstRow)
@@ -571,10 +575,38 @@ func (h *ChatHistory) paintToLocked(dest io.Writer) {
 		ui.GetUI().StateMu.Unlock()
 		if approval {
 			text += " · Approval pending · End: choices"
+			hint = style.NewStyle().Foreground(theme.TextMuted).Render(style.TruncateCells(text, max(1, width-1)))
 		} else {
-			text += " · [Back to latest: End]"
+			btnLabel := "[↓ latest]"
+			btnStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
+			if h.hoverLatestBtn {
+				btnStyle = style.HoverButtonStyle(theme, theme.Primary)
+			}
+			sep := " · "
+			btnW := style.CellWidth(btnLabel)
+			maxPrefix := max(0, width-1-btnW-style.CellWidth(sep))
+			mutedStyle := style.NewStyle().Foreground(theme.TextMuted)
+			if maxPrefix > 0 {
+				prefix := style.TruncateCells(text, maxPrefix)
+				prefixW := style.CellWidth(prefix)
+				hint = mutedStyle.Render(prefix+sep) + btnStyle.Render(btnLabel)
+				statsRow := h.buffer.Height + style.ActivityGapLines + 1
+				startCol := prefixW + style.CellWidth(sep) + 1
+				h.latestBtnHit = chrome.Hitbox{
+					Row:      statsRow,
+					StartCol: startCol,
+					EndCol:   min(max(1, width-1), startCol+btnW-1),
+				}
+			} else {
+				hint = btnStyle.Render(style.TruncateCells(btnLabel, max(1, width-1)))
+				statsRow := h.buffer.Height + style.ActivityGapLines + 1
+				h.latestBtnHit = chrome.Hitbox{
+					Row:      statsRow,
+					StartCol: 1,
+					EndCol:   min(max(1, width-1), btnW),
+				}
+			}
 		}
-		hint = style.NewStyle().Foreground(theme.TextMuted).Render(style.TruncateCells(text, max(1, width-1)))
 	}
 	if h.searchNotice != "" {
 		notice := h.searchNotice
@@ -582,17 +614,22 @@ func (h *ChatHistory) paintToLocked(dest io.Writer) {
 			notice = h.searchMatchNoticeLocked()
 		}
 		hint = style.TruncateCells(notice, max(1, width-1))
+		h.latestBtnHit = chrome.Hitbox{}
 	}
 	if h.initialLoading {
 		hint = "Loading conversation…"
+		h.latestBtnHit = chrome.Hitbox{}
 	}
 	if h.searchPending {
 		hint = style.TruncateCells("Searching conversation… · Esc to cancel", max(1, width-1))
+		h.latestBtnHit = chrome.Hitbox{}
 	} else if h.pageJob != nil && (h.pendingUp > 0 || h.pendingHome) {
 		hint = style.TruncateCells("Loading older messages… · End: latest", max(1, width-1))
+		h.latestBtnHit = chrome.Hitbox{}
 	}
 	if h.searchEditing {
 		hint = style.TruncateCells("Search: "+h.searchDraft+" | Enter: find | Esc: cancel", max(1, width-1))
+		h.latestBtnHit = chrome.Hitbox{}
 	}
 	if hint == "" && h.shouldRenderSlashMenuLocked() {
 		hint = h.slashMenuHintLocked(width, theme)
@@ -601,6 +638,7 @@ func (h *ChatHistory) paintToLocked(dest io.Writer) {
 	}
 	if err := errors.Join(h.historyErr, h.buffer.Err()); err != nil {
 		hint = style.TruncateCells("history: "+err.Error(), max(1, width-1))
+		h.latestBtnHit = chrome.Hitbox{}
 	}
 	fallbackStats := ""
 	if hint == "" {

@@ -211,7 +211,7 @@ func DrawStaticPromptSeparatorWithSpinnerLocked(w io.Writer, showThinking bool, 
 	slashMenuOpen := ui.SlashMenuOpen
 	activeThemeName := ui.ActiveThemeName
 	if activeThemeName == "" {
-		activeThemeName = "studio"
+		activeThemeName = "clear"
 	}
 	hovered := ui.HoverTarget
 	expandTooltips := true

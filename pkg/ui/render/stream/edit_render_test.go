@@ -146,7 +146,7 @@ func TestStandaloneEditFinalizationRendering(t *testing.T) {
 		if !strings.Contains(plain, "lines hidden") {
 			t.Fatalf("collapsed standalone edit missing hidden-lines notice; got:\n%s", plain)
 		}
-		if !strings.Contains(plain, "⎿  (~0 +7 -0)") {
+		if !strings.Contains(plain, "└  (~0 +7 -0)") {
 			t.Fatalf("collapsed standalone edit missing line-change summary; got:\n%s", plain)
 		}
 		if strings.Contains(plain, "queued edit") {
@@ -173,7 +173,7 @@ func TestStandaloneEditFinalizationRendering(t *testing.T) {
 		if got := strings.Count(plain, "Added rule 7."); got != 1 {
 			t.Fatalf("expected Added rule 7. exactly once, got %d:\n%s", got, plain)
 		}
-		if !strings.Contains(plain, "⎿  (~0 +7 -0)") {
+		if !strings.Contains(plain, "└  (~0 +7 -0)") {
 			t.Fatalf("expanded standalone edit missing summary line; got:\n%s", plain)
 		}
 	})
@@ -205,7 +205,7 @@ func TestStandaloneEditFinalizationRendering(t *testing.T) {
 		if got := strings.Count(plain, "Added rule 7."); got != 1 {
 			t.Fatalf("expected Added rule 7. once after replay, got %d:\n%s", got, plain)
 		}
-		if !strings.Contains(plain, "⎿  (~0 +7 -0)") {
+		if !strings.Contains(plain, "└  (~0 +7 -0)") {
 			t.Fatalf("summary line was swallowed after replay + invalidate; got:\n%s", plain)
 		}
 	})
@@ -238,7 +238,7 @@ func TestStandaloneEditFinalizationRendering(t *testing.T) {
 		if !strings.Contains(plain, "Added rule 7.") {
 			t.Fatalf("full edit diff missing after external non-replay invalidation; got:\n%s", plain)
 		}
-		if !strings.Contains(plain, "⎿  (~0 +7 -0)") {
+		if !strings.Contains(plain, "└  (~0 +7 -0)") {
 			t.Fatalf("edit summary missing after external non-replay invalidation; got:\n%s", plain)
 		}
 	})
@@ -261,7 +261,7 @@ func TestStandaloneEditFinalizationRendering(t *testing.T) {
 		if got := strings.Count(plain, "Added rule 7."); got != 1 {
 			t.Fatalf("expected Added rule 7. exactly once when ReplaceScrollLineBack fails, got %d:\n%s", got, plain)
 		}
-		if !strings.Contains(plain, "⎿  (~0 +7 -0)") {
+		if !strings.Contains(plain, "└  (~0 +7 -0)") {
 			t.Fatalf("edit summary missing when ReplaceScrollLineBack fails; got:\n%s", plain)
 		}
 	})
@@ -295,7 +295,7 @@ func TestStandaloneEditFinalizationRendering(t *testing.T) {
 						t.Fatalf("expanded non-repaintable edit missing diff; got:\n%s", plain)
 					}
 				}
-				if !strings.Contains(plain, "⎿  (~0 +7 -0)") {
+				if !strings.Contains(plain, "└  (~0 +7 -0)") {
 					t.Fatalf("non-repaintable edit missing summary; got:\n%s", plain)
 				}
 			})

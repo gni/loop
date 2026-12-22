@@ -66,47 +66,48 @@ type AgentUIImpl struct {
 	PPWriter    *PromptPreservingWriter
 	ChatHistory ChatHistoryController
 
-	ActiveCancelFunc     context.CancelFunc
-	PasteLinesOffset     int
-	ActiveInputReader    io.Reader
-	InApprovalPrompt     bool
-	InInteractiveMenu    bool
-	activeModalOwned     bool
-	modalClosed          chan struct{}
-	SessionReloaded      bool
-	State                StatusBarState
-	LastH                int
-	LastPasteLinesOffset int
-	Enabled              bool
-	ScrollRegionOffset   int
-	CollapseResults      bool
-	LastStatsText        string
-	ActivityStatsText    string
-	LiveSpinnerFrame     string
-	LiveStatsText        string
-	LastStatusBarText    string
-	PromptHint           string
-	ActiveThemeName      string
-	HoverTarget          chrome.HoverTarget
-	SlashMenuOpen        bool
-	PromptHitboxes       []chrome.Hitbox
-	PromptMetrics        chrome.PromptLayoutMetrics
-	QueueHitbox          *chrome.Hitbox
-	StatusHitbox         *chrome.Hitbox
-	StatusQueueHitbox    *chrome.Hitbox
-	StatusPlanHitbox     *chrome.Hitbox
-	StatusTasksHitbox    *chrome.Hitbox
-	LastCtrlD            time.Time
-	CtrlDTimer           *time.Timer
-	promptHintTimer      *time.Timer
-	promptHintSeq        uint64
+	ActiveCancelFunc      context.CancelFunc
+	PasteLinesOffset      int
+	ActiveInputReader     io.Reader
+	InApprovalPrompt      bool
+	InInteractiveMenu     bool
+	activeModalOwned      bool
+	modalClosed           chan struct{}
+	SessionReloaded       bool
+	State                 StatusBarState
+	LastH                 int
+	LastPasteLinesOffset  int
+	Enabled               bool
+	ScrollRegionOffset    int
+	CollapseResults       bool
+	LastStatsText         string
+	ActivityStatsText     string
+	LiveSpinnerFrame      string
+	LiveStatsText         string
+	LastStatusBarText     string
+	PromptHint            string
+	ActiveThemeName       string
+	HoverTarget           chrome.HoverTarget
+	SlashMenuOpen         bool
+	PromptHitboxes        []chrome.Hitbox
+	PromptMetrics         chrome.PromptLayoutMetrics
+	QueueHitbox           *chrome.Hitbox
+	StatusHitbox          *chrome.Hitbox
+	StatusQueueHitbox     *chrome.Hitbox
+	StatusPlanHitbox      *chrome.Hitbox
+	StatusTasksHitbox     *chrome.Hitbox
+	StatusSubagentsHitbox *chrome.Hitbox
+	LastCtrlD             time.Time
+	CtrlDTimer            *time.Timer
+	promptHintTimer       *time.Timer
+	promptHintSeq         uint64
 
 	StateMu sync.Mutex
 }
 
 // NewAgentUI initializes a new TUI instance and registers it as the active UI.
 func NewAgentUI(cfg *config.Config, theme style.UITheme) *AgentUIImpl {
-	activeThemeName := "studio"
+	activeThemeName := "clear"
 	if cfg != nil {
 		if canon := style.CanonicalThemeName(cfg.Theme); canon != "" {
 			activeThemeName = canon
@@ -312,6 +313,9 @@ func (ui *AgentUIImpl) HitTestChrome(x, y int) chrome.HoverTarget {
 	if ui.StatusTasksHitbox != nil && ui.StatusTasksHitbox.Row == y && x >= ui.StatusTasksHitbox.StartCol && x <= ui.StatusTasksHitbox.EndCol {
 		return ui.StatusTasksHitbox.Target
 	}
+	if ui.StatusSubagentsHitbox != nil && ui.StatusSubagentsHitbox.Row == y && x >= ui.StatusSubagentsHitbox.StartCol && x <= ui.StatusSubagentsHitbox.EndCol {
+		return ui.StatusSubagentsHitbox.Target
+	}
 	return chrome.HoverNone
 }
 
@@ -327,7 +331,8 @@ func (ui *AgentUIImpl) SetHoverTarget(next chrome.HoverTarget) (changed bool, pr
 	if prev == chrome.HoverCollapseBadge || next == chrome.HoverCollapseBadge ||
 		prev == chrome.HoverQueueBadge || next == chrome.HoverQueueBadge ||
 		prev == chrome.HoverPlanBadge || next == chrome.HoverPlanBadge ||
-		prev == chrome.HoverTasksBadge || next == chrome.HoverTasksBadge {
+		prev == chrome.HoverTasksBadge || next == chrome.HoverTasksBadge ||
+		prev == chrome.HoverSubagentsBadge || next == chrome.HoverSubagentsBadge {
 		ui.LastStatusBarText = ""
 	}
 	return true, prev

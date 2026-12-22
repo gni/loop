@@ -178,7 +178,7 @@ func (sr *StreamRenderer) MarkPendingWriteResults(label string) {
 	sr.mu.Lock()
 	defer sr.mu.Unlock()
 	for index, position := range sr.writeResultLines {
-		if ReplaceTrackedStreamLine(sr.w, position, "⎿  "+label) {
+		if ReplaceTrackedStreamLine(sr.w, position, "└  "+label) {
 			delete(sr.writeResultLines, index)
 		}
 	}

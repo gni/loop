@@ -161,6 +161,14 @@ func (a *Agent) persistenceError() error {
 	return a.persistenceErr
 }
 
+func (a *Agent) clearPersistenceError() {
+	a.stateMu.Lock()
+	a.persistenceErr = nil
+	a.persistenceFirstErr = nil
+	a.persistenceFailures = 0
+	a.stateMu.Unlock()
+}
+
 func (a *Agent) Dispose(ctx context.Context) error {
 	if a.CancelLifetime != nil {
 		a.CancelLifetime()

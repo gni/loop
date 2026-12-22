@@ -29,7 +29,7 @@ func handleThemeCommand(
 	live := a.LiveSettings()
 	current := style.CanonicalThemeName(live.Theme)
 	if current == "" {
-		current = "studio"
+		current = "clear"
 	}
 
 	printThemeList := func() {

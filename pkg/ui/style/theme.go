@@ -59,7 +59,7 @@ func GetTheme(themeName string) UITheme {
 }
 
 var defaultStudioTheme = makeTheme(
-	"#8BB8D6", "#9AA8C7", "#D8C38E",
+	"#8BB8D6", "#A99BC8", "#D8C38E",
 	"#DCE2EA", "#8592A6", "#111317",
 	"#333C4A",
 	"#7EB89E", "#D6A66C", "#D47A86",
@@ -69,11 +69,18 @@ var defaultStudioTheme = makeTheme(
 // Precomputed built-in themes avoid repeated hex parsing and interface boxing
 // on every UI frame and hover repaint.
 var builtinThemeMap = map[string]UITheme{
+	"clear": makeTheme(
+		"#7AB0FF", "#9DA7B8", "#B8D4F5",
+		"#EAECEF", "#8B94A3", "#121417",
+		"#343A42",
+		"#6CC08E", "#D9A760", "#E06C75",
+		"github-dark",
+	),
 	"ashen": makeTheme(
 		"#C4846C", "#A89C94", "#D4B483",
 		"#D5D2CE", "#847F7B", "#121212",
 		"#32302F",
-		"#8AA382", "#C99D66", "#B85C5C",
+		"#8AA382", "#C99D66", "#C66B6B",
 		"ashen",
 	),
 	"graphite": makeTheme(
@@ -101,7 +108,7 @@ var builtinThemeMap = map[string]UITheme{
 		"#83B892", "#7FB0AA", "#D2B682",
 		"#D0C4A8", "#939F95", "#272E33",
 		"#474F54",
-		"#9EB87E", "#D49573", "#CF7C7E",
+		"#9EB87E", "#D49573", "#D68284",
 		"evergarden",
 	),
 	"rose-pine": makeTheme(
@@ -113,9 +120,9 @@ var builtinThemeMap = map[string]UITheme{
 	),
 	"catppuccin-frappe": makeTheme(
 		"#8CAAEE", "#99B3D6", "#DEC48E",
-		"#C6D0F5", "#8C95B0", "#303446",
+		"#C6D0F5", "#96A0BA", "#303446",
 		"#4C5166",
-		"#9BC28D", "#DBA682", "#D8818D",
+		"#9BC28D", "#DBA682", "#DE8894",
 		"catppuccin-frappe",
 	),
 	"catppuccin-mocha": makeTheme(
@@ -127,16 +134,16 @@ var builtinThemeMap = map[string]UITheme{
 	),
 	"tokyo-night": makeTheme(
 		"#7B9CE0", "#7DB4CC", "#CEAC74",
-		"#BCC5E8", "#7681A8", "#1A1B26",
+		"#BCC5E8", "#7B86AD", "#1A1B26",
 		"#39405C",
 		"#92BA70", "#CEAC74", "#D8768B",
 		"tokyonight-moon",
 	),
 	"nord": makeTheme(
-		"#88B8C8", "#819EC0", "#D9BE8A",
-		"#DCE1E8", "#8492A8", "#2E3440",
+		"#88B8C8", "#A39EC8", "#D9BE8A",
+		"#DCE1E8", "#909EB4", "#2E3440",
 		"#4A5466",
-		"#9BB488", "#C88A72", "#B8666E",
+		"#9BB488", "#C88A72", "#DE8C94",
 		"nordic",
 	),
 	"minimal": makeTheme(
@@ -147,10 +154,10 @@ var builtinThemeMap = map[string]UITheme{
 		"ashen",
 	),
 	"light": makeTheme(
-		"#357EA8", "#6B68B8", "#B87A28",
+		"#296A92", "#5D5AA6", "#915E18",
 		"#1E2430", "#596579", "#FAFAFA",
 		"#8E9AAB",
-		"#2E8A57", "#B87A28", "#C7445C",
+		"#247348", "#915E18", "#C03952",
 		"catppuccin-latte",
 	),
 	"zenburn": makeTheme(
@@ -164,35 +171,35 @@ var builtinThemeMap = map[string]UITheme{
 		"#83A598", "#8CB57B", "#D7A842",
 		"#E2D3AD", "#9E907C", "#282828",
 		"#4E4743",
-		"#A8AE3A", "#D6803A", "#CC5B4E",
+		"#A8AE3A", "#D6803A", "#E07265",
 		"gruvbox",
 	),
 	"solarized-dark": makeTheme(
 		"#5697C4", "#5FA5A0", "#B8933B",
-		"#9AA8A9", "#6C8086", "#002B36",
+		"#9AA8A9", "#83969C", "#002B36",
 		"#204B56",
-		"#859936", "#C46C34", "#C8504E",
+		"#859936", "#C46C34", "#E06C69",
 		"solarized-dark",
 	),
 	"amber-crt": makeTheme(
 		"#D89E4C", "#B88648", "#E6B86E",
-		"#D8B782", "#8C724E", "#14100A",
+		"#D8B782", "#967C56", "#14100A",
 		"#3E3222",
 		"#A8A458", "#D89E4C", "#C46A52",
 		"gruvbox",
 	),
 	"green-crt": makeTheme(
 		"#7EC48B", "#69A37B", "#B4CFA0",
-		"#B5CEB8", "#647D6A", "#0D140F",
+		"#B5CEB8", "#6C8672", "#0D140F",
 		"#283B2E",
 		"#7EC48B", "#B8AA66", "#BA736E",
 		"evergarden",
 	),
 	"darcula": makeTheme(
-		"#6E9BC8", "#9A82B0", "#C9AE6C",
-		"#C2C7CC", "#7D848B", "#2B2B2B",
+		"#6E9BC8", "#A38CBA", "#C9AE6C",
+		"#C2C7CC", "#8D949C", "#2B2B2B",
 		"#46494D",
-		"#7BA46B", "#C9955A", "#C46C6A",
+		"#7BA46B", "#C9955A", "#D87B79",
 		"darcula",
 	),
 	"modus": makeTheme(
@@ -203,17 +210,17 @@ var builtinThemeMap = map[string]UITheme{
 		"modus-vivendi",
 	),
 	"paper": makeTheme(
-		"#457EA0", "#766CA6", "#AE7A30",
+		"#2E6A8C", "#655B96", "#8C5F1E",
 		"#23201B", "#5F5A4F", "#F7F4EC",
 		"#8C8578",
-		"#43885C", "#B57C32", "#C25259",
+		"#2D6F47", "#8C5F1E", "#B54149",
 		"kanagawa-lotus",
 	),
 	"solarized-light": makeTheme(
-		"#268BD2", "#2AA198", "#B58900",
+		"#1A6EA8", "#19766E", "#8A6500",
 		"#3C4B52", "#586E75", "#FDF6E3",
 		"#839496",
-		"#859900", "#CB4B16", "#DC322F",
+		"#5F6E00", "#CB4B16", "#C92D2A",
 		"solarized-light",
 	),
 	"studio": defaultStudioTheme,
@@ -223,7 +230,7 @@ func builtinTheme(themeName string) UITheme {
 	if theme, ok := builtinThemeMap[builtinCanonicalName(themeName)]; ok {
 		return theme
 	}
-	return defaultStudioTheme
+	return builtinThemeMap["clear"]
 }
 
 // IsSyntaxDisabled reports whether syntax highlighting has been explicitly
@@ -276,6 +283,7 @@ func ResolveConfiguredTheme(themeName, syntaxTheme string) UITheme {
 func BuiltinThemeNames() []string {
 	return []string{
 		// New generation
+		"clear",
 		"studio",
 		"ashen",
 		"graphite",
@@ -315,7 +323,9 @@ func CanonicalThemeName(name string) string {
 
 func builtinCanonicalName(name string) string {
 	switch strings.ToLower(strings.TrimSpace(name)) {
-	case "", "default", "dark", "studio":
+	case "", "default", "dark", "clear", "clean":
+		return "clear"
+	case "studio":
 		return "studio"
 	case "ashen", "ember":
 		return "ashen"
@@ -392,7 +402,7 @@ func builtinIsLight(name string) bool {
 func NextThemeName(current string, step int) string {
 	names := GetThemeNames()
 	if len(names) == 0 {
-		return "studio"
+		return "clear"
 	}
 	if step == 0 {
 		step = 1
@@ -417,6 +427,8 @@ func ThemeDescription(name string) string {
 	switch builtinCanonicalName(name) {
 	case "studio":
 		return "crisp architectural slate"
+	case "clear":
+		return "clean high-contrast minimal dark"
 	case "ashen":
 		return "muted ember & charcoal"
 	case "graphite":
