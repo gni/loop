@@ -152,7 +152,7 @@ func (responsesProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequ
 	if strings.HasSuffix(base, "/responses") {
 		return base, payload, nil
 	}
-	if !strings.HasSuffix(base, "/v1") {
+	if !transport.HasAPIVersionSuffix(base) {
 		base += "/v1"
 	}
 	return base + "/responses", payload, nil

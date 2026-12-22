@@ -235,7 +235,7 @@ func (anthropicProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequ
 	if strings.HasSuffix(base, "/messages") {
 		return base, payload, nil
 	}
-	if !strings.HasSuffix(base, "/v1") {
+	if !transport.HasAPIVersionSuffix(base) {
 		base += "/v1"
 	}
 	return base + "/messages", payload, nil

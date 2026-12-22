@@ -217,7 +217,7 @@ func (geminiProtocol) buildRequest(p *OpenAICompatibleProvider, in nativeRequest
 	}
 
 	base := in.base
-	if !strings.HasSuffix(base, "/v1beta") && !strings.HasSuffix(base, "/v1") {
+	if !transport.HasAPIVersionSuffix(base) {
 		base += "/v1beta"
 	}
 	return base + "/models/" + url.PathEscape(strings.TrimPrefix(in.modelName, "models/")) + ":streamGenerateContent?alt=sse", payload, nil

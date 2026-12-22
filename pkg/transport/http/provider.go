@@ -34,6 +34,42 @@ func ApplyProviderAuthHeaders(header http.Header, api, key string) {
 	}
 }
 
+// HasAPIVersionSuffix reports whether endpointOrPath ends its path with an API
+// version segment such as /v1, /v2, /v4, /v1beta, /v1alpha, or /v2.0.
+func HasAPIVersionSuffix(endpointOrPath string) bool {
+	path := endpointOrPath
+	if u, err := url.Parse(endpointOrPath); err == nil && u.Host != "" {
+		path = u.Path
+	}
+	trimmed := strings.TrimRight(path, "/")
+	slash := strings.LastIndexByte(trimmed, '/')
+	if slash < 0 {
+		return false
+	}
+	seg := strings.ToLower(trimmed[slash+1:])
+	if len(seg) < 2 || seg[0] != 'v' {
+		return false
+	}
+	i := 1
+	if seg[i] < '0' || seg[i] > '9' {
+		return false
+	}
+	for i < len(seg) && seg[i] >= '0' && seg[i] <= '9' {
+		i++
+	}
+	if i < len(seg) && seg[i] == '.' {
+		i++
+		if i >= len(seg) || seg[i] < '0' || seg[i] > '9' {
+			return false
+		}
+		for i < len(seg) && seg[i] >= '0' && seg[i] <= '9' {
+			i++
+		}
+	}
+	rest := seg[i:]
+	return rest == "" || rest == "alpha" || rest == "beta"
+}
+
 // ModelDiscoveryURL accepts either a base API URL or a completion endpoint.
 func ModelDiscoveryURL(endpoint, api string) (string, error) {
 	u, err := url.Parse(endpoint)
@@ -47,7 +83,7 @@ func ModelDiscoveryURL(endpoint, api string) (string, error) {
 			break
 		}
 	}
-	if !strings.HasSuffix(path, "/v1") && !strings.HasSuffix(path, "/v1beta") {
+	if !HasAPIVersionSuffix(path) {
 		if api == "generate-content" {
 			path += "/v1beta"
 		} else {

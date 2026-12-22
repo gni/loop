@@ -462,7 +462,7 @@ func completionURL(endpoint string) string {
 	if strings.HasSuffix(base, "/chat/completions") {
 		return base
 	}
-	if strings.HasSuffix(base, "/v1") {
+	if transporthttp.HasAPIVersionSuffix(base) {
 		return base + "/chat/completions"
 	}
 	return base + "/v1/chat/completions"
