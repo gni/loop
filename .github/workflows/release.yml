@@ -71,7 +71,7 @@ jobs:
               go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" -o "${stage}/loop${ext}" .
             cp LICENSE README.md "$stage/"
             if [ "$goos" = "windows" ]; then
-              (cd "$stage" && zip -q "../../loop_${VERSION}_${goos}_${goarch}.zip" "loop${ext}" LICENSE README.md)
+              (cd "$stage" && zip -q "../loop_${VERSION}_${goos}_${goarch}.zip" "loop${ext}" LICENSE README.md)
             else
               tar -C "$stage" -czf "dist/loop_${VERSION}_${goos}_${goarch}.tar.gz" "loop${ext}" LICENSE README.md
             fi
