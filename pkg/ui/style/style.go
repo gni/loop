@@ -19,12 +19,6 @@ func RoundedBorder() int {
 	return roundedBorder
 }
 
-const (
-	Center = iota
-	Top
-	Bottom
-)
-
 type colorProfile uint8
 
 const (
@@ -67,10 +61,6 @@ func detectColorProfile() colorProfile {
 			cachedColorProfile = profileTrueColor
 			return
 		}
-		if strings.Contains(termEnv, "256color") {
-			cachedColorProfile = profile256
-			return
-		}
 		if strings.Contains(termEnv, "16color") || strings.Contains(termEnv, "8color") ||
 			termEnv == "vt100" || termEnv == "ansi" || termEnv == "linux" {
 			cachedColorProfile = profileANSI16
@@ -81,7 +71,20 @@ func detectColorProfile() colorProfile {
 			os.Getenv("GHOSTTY_RESOURCES_DIR") != "" || os.Getenv("KONSOLE_VERSION") != "" ||
 			os.Getenv("VTE_VERSION") != "" || os.Getenv("ALACRITTY_SOCKET") != "" ||
 			os.Getenv("ITERM_SESSION_ID") != "" || os.Getenv("TMUX") != "" {
+			// macOS Terminal.app sets TERM_PROGRAM=Apple_Terminal and only supports 256 colors.
+			if strings.EqualFold(strings.TrimSpace(os.Getenv("TERM_PROGRAM")), "Apple_Terminal") &&
+				os.Getenv("WT_SESSION") == "" && os.Getenv("KITTY_WINDOW_ID") == "" &&
+				os.Getenv("WEZTERM_EXECUTABLE") == "" && os.Getenv("GHOSTTY_RESOURCES_DIR") == "" &&
+				os.Getenv("KONSOLE_VERSION") == "" && os.Getenv("VTE_VERSION") == "" &&
+				os.Getenv("ALACRITTY_SOCKET") == "" && os.Getenv("ITERM_SESSION_ID") == "" {
+				cachedColorProfile = profile256
+				return
+			}
 			cachedColorProfile = profileTrueColor
+			return
+		}
+		if strings.Contains(termEnv, "256color") {
+			cachedColorProfile = profile256
 			return
 		}
 		if termEnv == "" {
@@ -159,6 +162,11 @@ func rgbToANSI16(r, g, b uint8, isBG bool) int {
 	if b >= 128 {
 		idx |= 4
 	}
+	// Map dark neutral grays (such as theme.Border) to bright-black (90/100)
+	// instead of pure black (30/40) so borders and empty gauges remain visible.
+	if idx == 0 && (r >= 40 || g >= 40 || b >= 40) {
+		bright = true
+	}
 	if isBG {
 		if bright {
 			return 100 + idx
@@ -215,17 +223,6 @@ func formatColorEscape(c *colorVal, isBG bool) string {
 		return ""
 	}
 	return string(out)
-}
-
-// FormatRGBForeground returns ANSI foreground start and reset escapes matching
-// the active terminal color profile (TrueColor, ANSI256, ANSI16, or empty for NO_COLOR/dumb).
-func FormatRGBForeground(r, g, b uint8) (start, reset string) {
-	c := colorVal{R: r, G: g, B: b}
-	start = formatColorEscape(&c, false)
-	if start == "" {
-		return "", ""
-	}
-	return start, "\x1b[0m"
 }
 
 // AppendRGBForeground appends the ANSI foreground escape sequence matching the

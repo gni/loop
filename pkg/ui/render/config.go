@@ -158,7 +158,7 @@ func RenderConfig(w io.Writer, cfg *config.Config, theme style.UITheme) {
 		"%s\n\n%s\n%s",
 		secStyle.Render("loop runtime settings"),
 		body.String(),
-		"tip: open categorized TUI with /config [general|appearance|behavior|context|tools|security|limits], or /config show <category>",
+		"tip: open categorized TUI with /config [general|appearance|behavior|agents|context|tools|security|limits], or /config show <category>",
 	)
 	fmt.Fprintln(w, borderStyle.Render(content))
 }
@@ -173,10 +173,11 @@ func RenderConfigCategory(w io.Writer, cfg *config.Config, category string, them
 	case "crypt", "pqc":
 		RenderConfigCrypt(w, cfg, theme)
 		return true
-	}
-	if cat == "security" || cat == "tls" {
-		RenderConfigCrypt(w, cfg, theme)
+	case "agents", "agent", "subagents", "subagent":
+		RenderConfigSubagents(w, cfg, theme)
 		return true
+	case "tls":
+		cat = "security"
 	}
 	termW := markdown.RenderWidth(w)
 	valStyle := style.NewStyle().Foreground(theme.Text)
@@ -199,6 +200,38 @@ func RenderConfigCategory(w io.Writer, cfg *config.Config, category string, them
 		}
 	}
 	return false
+}
+
+func RenderConfigSubagents(w io.Writer, cfg *config.Config, theme style.UITheme) {
+	valStyle := style.NewStyle().Foreground(theme.Text)
+	mode := cfg.Subagents.ExecutionMode
+	if mode == "" {
+		mode = "sequential"
+	}
+	activeProfile := cfg.Subagents.ActiveProfile
+	if activeProfile == "" {
+		activeProfile = "(default)"
+	}
+	pairs := []configKVPair{
+		{"enabled:", valStyle.Render(fmt.Sprintf("%v", cfg.Subagents.Enabled))},
+		{"execution_mode:", valStyle.Render(SanitizeTerminalText(mode))},
+		{"active_profile:", valStyle.Render(SanitizeTerminalText(activeProfile))},
+		{"max_parallel:", valStyle.Render(fmt.Sprintf("%d", cfg.Subagents.MaxParallel))},
+		{"parallel_inference:", valStyle.Render(fmt.Sprintf("%v", cfg.Subagents.ParallelInference))},
+		{"max_depth:", valStyle.Render(fmt.Sprintf("%d", cfg.Subagents.MaxDepth))},
+		{"default_max_steps:", valStyle.Render(fmt.Sprintf("%d", cfg.Subagents.DefaultMaxSteps))},
+		{"default_max_tokens:", valStyle.Render(fmt.Sprintf("%d", cfg.Subagents.DefaultMaxTokens))},
+		{"default_timeout:", valStyle.Render(fmt.Sprintf("%ds", cfg.Subagents.DefaultTimeout))},
+		{"profiles:", valStyle.Render(fmt.Sprintf("%d configured", len(cfg.Subagents.Profiles)))},
+	}
+	renderConfigBox(
+		w,
+		"loop settings / agents",
+		"tip: configure subagents interactively via /agent or /config agents",
+		pairs,
+		22,
+		theme,
+	)
 }
 
 func RenderConfigLimits(w io.Writer, cfg *config.Config, theme style.UITheme) {

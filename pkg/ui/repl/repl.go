@@ -72,6 +72,7 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 	ui.SetScrollRegionOffset(style.ConsoleScrollRegionOffset())
 	ui.InitStatusBar(os.Stderr)
 	a.RefreshPlanStatus()
+	exitWarning := ""
 	// Registered before history and resize cleanup so they stop drawing first.
 	defer func() {
 		cancel()
@@ -85,6 +86,9 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 			fmt.Fprint(os.Stderr, terminal.FullCleanupSequence+"\x1b[?7h\x1b[2J\x1b[H")
 		}
 		terminal.Default().RestoreTitle(os.Stderr)
+		if exitWarning != "" {
+			fmt.Fprintf(os.Stderr, "%s\r\n", exitWarning)
+		}
 		if !a.Ephemeral {
 			fmt.Fprintf(os.Stderr, "goodbye! to resume this session, run: loop --session %s (or loop --resume)\r\n", render.SanitizeTerminalText(currentSessionID))
 		}
@@ -182,6 +186,10 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 
 	defer watchREPLResizes(a, kiReader)()
 
+	var savedDraft string
+	var savedDraftPastes []string
+	var savedDraftBlocks map[string]string
+
 	for {
 		if ctx.Err() != nil {
 			break
@@ -203,7 +211,21 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 		} else {
 			kiReader.ResetEditorState()
 
-			uncommitted, pastes, blocks, cursorRune := kiReader.TakeTypeAheadWithBlocksAndPos()
+			var uncommitted []byte
+			var pastes []string
+			var blocks map[string]string
+			var cursorRune int
+			if savedDraft != "" {
+				uncommitted = []byte(savedDraft)
+				pastes = savedDraftPastes
+				blocks = savedDraftBlocks
+				cursorRune = utf8.RuneCountInString(savedDraft)
+				savedDraft = ""
+				savedDraftPastes = nil
+				savedDraftBlocks = nil
+			} else {
+				uncommitted, pastes, blocks, cursorRune = kiReader.TakeTypeAheadWithBlocksAndPos()
+			}
 			// A draft already belongs to the editor, not to paste detection.
 			// Feed it before live keys without blocking on the injection channel
 			// or turning a following Enter into part of a multiline paste.
@@ -231,22 +253,21 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 
 			ppWriter.SetCursorHidden(false)
 
-			oldState, errRaw := term.MakeRaw(fd)
+			var errRaw error
+			line, err, errRaw = readPromptLineRaw(fd, editor, kiReader, chatHistory)
 			if errRaw != nil {
 				fmt.Fprintf(os.Stderr, "Error setting terminal raw mode: %v\n", errRaw)
 				break
 			}
-
-			kiReader.IsAtMainPrompt.Store(true)
-			line, err = editor.ReadLine()
-			kiReader.IsAtMainPrompt.Store(false)
-			kiReader.SetPromptDraft("", 0)
-			chatHistory.CloseSlashMenu()
-			if restoreErr := term.Restore(fd, oldState); restoreErr != nil {
-				fmt.Fprintf(os.Stderr, "warning: could not restore terminal mode: %v\n", restoreErr)
-			}
 			if ctx.Err() != nil {
 				break
+			}
+			if kiReader.PendingSubagentsModal.Swap(false) {
+				savedDraft = line
+				savedDraftPastes = kiReader.PastedLiterals
+				savedDraftBlocks = kiReader.TakePastedCodeBlocks()
+				openSubagentsInspectorSync(kiReader)
+				continue
 			}
 		}
 
@@ -477,7 +498,25 @@ func RunREPLContext(ctx context.Context, a *agent.Agent, allowedTools []string, 
 
 	if !a.Ephemeral {
 		if err := db.SetLatestSessionIDContext(a.Context(), currentSessionID); err != nil {
-			fmt.Fprintf(os.Stderr, "warning: could not save latest session: %v\n", err)
+			exitWarning = fmt.Sprintf("warning: could not save latest session: %v", err)
 		}
 	}
+}
+
+func readPromptLineRaw(fd int, editor *PromptEditor, kiReader *interceptor.KeyInterceptorReader, chatHistory *chathistory.ChatHistory) (line string, err error, rawErr error) {
+	oldState, errRaw := term.MakeRaw(fd)
+	if errRaw != nil {
+		return "", nil, errRaw
+	}
+	defer func() {
+		kiReader.IsAtMainPrompt.Store(false)
+		kiReader.SetPromptDraft("", 0)
+		chatHistory.CloseSlashMenu()
+		if restoreErr := term.Restore(fd, oldState); restoreErr != nil {
+			fmt.Fprintf(os.Stderr, "warning: could not restore terminal mode: %v\n", restoreErr)
+		}
+	}()
+	kiReader.IsAtMainPrompt.Store(true)
+	line, err = editor.ReadLine()
+	return line, err, nil
 }

@@ -174,7 +174,7 @@ func BuildSystemPrompt(cfg SystemPromptConfig) string {
 	return strings.TrimSpace(sb.String())
 }
 
-func (a *Agent) BaseSystemPromptConfig(allowlist []string, _ bool) SystemPromptConfig {
+func (a *Agent) BaseSystemPromptConfig(allowlist []string) SystemPromptConfig {
 	if a == nil {
 		return SystemPromptConfig{
 			WorkspaceRoot: ".",
@@ -250,7 +250,7 @@ func (a *Agent) BaseSystemPromptConfig(allowlist []string, _ bool) SystemPromptC
 func (a *Agent) GetSystemPrompt() string { return a.GetSystemPromptFor(nil) }
 
 func (a *Agent) GetSystemPromptFor(allowlist []string) string {
-	return BuildSystemPrompt(a.BaseSystemPromptConfig(allowlist, false))
+	return BuildSystemPrompt(a.BaseSystemPromptConfig(allowlist))
 }
 
 func filterToolEntries(entries []ToolEntry, allowlist []string) []ToolEntry {

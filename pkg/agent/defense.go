@@ -73,9 +73,11 @@ func FormatToolExecutionFailure(toolName, output string, err error, hints ...*di
 		return strings.TrimRight(output, "\r\n")
 	}
 	diag := strings.Trim(output, "\r\n")
-	recovery := tool.RecoveryFor(toolName, "", err)
+	var recovery *diagnostic.Recovery
 	if len(hints) > 0 {
 		recovery = hints[0]
+	} else {
+		recovery = tool.RecoveryFor("", err)
 	}
 	if recovery != nil {
 		if diag == "" {

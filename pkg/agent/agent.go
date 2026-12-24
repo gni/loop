@@ -58,6 +58,7 @@ type Agent struct {
 	WorkspaceRoot    string
 	DebugLogger      *DebugLogger
 	FileObservations *observation.FileObservationTracker
+	TurnBackups      *TurnBackupStore
 	Guided           *GuidedController
 }
 
@@ -101,6 +102,7 @@ func NewAgentAt(cfg *config.Config, configPath string, httpClient *http.Client, 
 		WorkspaceRoot:    absWorkspace,
 		DebugLogger:      NewDebugLoggerWithOptions(debugPath, debugPayloads),
 		FileObservations: observation.NewFileObservationTracker(),
+		TurnBackups:      NewTurnBackupStore(),
 		Guided:           NewGuidedController(guidedEnabled),
 	}
 	a.LLMProvider = &OpenAICompatibleProvider{

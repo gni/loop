@@ -120,13 +120,13 @@ func commitFileMutation(ctx domaintool.AgentContext, safePath string, data []byt
 	if fo, ok := ctx.(domaintool.FileObserver); ok {
 		fo.RecordMutation(safePath, data)
 	}
-	if shouldReloadSkillsForPath(ctx, safePath) {
+	if ShouldReloadSkillsForPath(ctx, safePath) {
 		ctx.ReloadSkills()
 	}
 	return err
 }
 
-func shouldReloadSkillsForPath(ctx domaintool.AgentContext, safePath string) bool {
+func ShouldReloadSkillsForPath(ctx domaintool.AgentContext, safePath string) bool {
 	if safePath == "" {
 		return false
 	}

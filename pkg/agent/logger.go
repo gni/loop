@@ -93,7 +93,6 @@ type DebugLogger struct {
 	file            *os.File
 	dirty           bool
 	includePayloads bool
-	fileReadCounts  map[string]int
 }
 
 func isDisabledDebugTarget(target string) bool {
@@ -131,12 +130,6 @@ func ResolveDebugPayloads(cfgEnabled bool) bool {
 	}
 }
 
-// NewDebugLogger enables metadata-only execution tracing for an explicit target.
-// Set debug_log_file or LOOP_DEBUG_FILE to a path to opt in.
-func NewDebugLogger(_ string, customPath string) *DebugLogger {
-	return NewDebugLoggerWithOptions(customPath, false)
-}
-
 // NewDebugLoggerWithOptions opens a debug logger with optional wire JSON and
 // payload capture.
 func NewDebugLoggerWithOptions(customPath string, includePayloads bool) *DebugLogger {
@@ -171,7 +164,6 @@ func openDebugLoggerWithOptions(customPath string, includePayloads bool) (*Debug
 		filePath:        target,
 		file:            f,
 		includePayloads: payloadMode,
-		fileReadCounts:  make(map[string]int),
 	}
 
 	modeLine := "Metadata logging only (enable debug_log_payloads=true or LOOP_DEBUG_PAYLOADS=1 for wire API JSON)"
@@ -268,14 +260,13 @@ func prettyJSONBytes(raw []byte) string {
 	return string(trimmed)
 }
 
-// ResetTurnCounts resets per-turn counters (such as file reread trackers).
+// ResetTurnCounts flushes buffered turn logs.
 func (dl *DebugLogger) ResetTurnCounts() {
 	if dl == nil {
 		return
 	}
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
-	dl.fileReadCounts = make(map[string]int)
 	dl.syncLocked()
 }
 
@@ -286,7 +277,6 @@ func (dl *DebugLogger) LogUserCommand(sessionID string, prompt string) {
 	}
 	dl.mu.Lock()
 	defer dl.mu.Unlock()
-	dl.fileReadCounts = make(map[string]int)
 	if !dl.includePayloads {
 		dl.writeRaw(fmt.Sprintf("[%s] USER COMMAND session=%s prompt_bytes=%d [content omitted]\n", nowDebugTimestamp(), sessionID, len(prompt)))
 		return
@@ -416,9 +406,6 @@ func (dl *DebugLogger) LogToolExecution(sessionID string, iter int, toolName str
 	status := "success"
 	if err != nil {
 		status = "error"
-	}
-	if toolName == "read" {
-		dl.fileReadCounts["read"]++
 	}
 	if !dl.includePayloads {
 		dl.writeRaw(fmt.Sprintf("[%s] TOOL session=%s iteration=%d tool=%s status=%s duration=%v argument_bytes=%d output_bytes=%d [payload omitted]\n", nowDebugTimestamp(), sessionID, iter, toolName, status, duration.Round(time.Millisecond), len(arguments), len(output)))

@@ -36,7 +36,7 @@ func IsBuiltinSlashCommand(trimmed string) bool {
 	if trimmed == "" || !strings.HasPrefix(trimmed, "/") || strings.ContainsAny(trimmed, "\r\n") {
 		return false
 	}
-	return slash.Builtin(strings.Fields(trimmed)[0]) != ""
+	return slash.Builtin(strings.ToLower(strings.Fields(trimmed)[0])) != ""
 }
 
 func runCommandModal(kiReader *interceptor.KeyInterceptorReader, fn func(io.Reader, io.Writer) error) error {
@@ -233,11 +233,17 @@ func HandleSlashCommand(
 	case "/guided":
 		handleGuidedCommand(a, parts, theme, w, kiReader)
 		return true, false
+	case "/auto":
+		handleAutoCommand(a, parts, theme, w, kiReader)
+		return true, false
 	case "/plan":
 		handleGuidedCommand(a, []string{"/guided", "plan"}, theme, w, kiReader)
 		return true, false
 	case "/undo":
 		handleUndoCommand(a, messages, currentSessionID, theme, w, kiReader)
+		return true, false
+	case "/rollback":
+		handleRollbackCommand(a, parts, w)
 		return true, false
 	case "/branch":
 		handleBranchCommand(a, parts, messages, currentSessionID, theme, w, kiReader)
@@ -253,7 +259,7 @@ func HandleSlashCommand(
 		handleSessionCommand(a, append([]string{"/session", "rename"}, parts[1:]...), messages, currentSessionID, theme, w, kiReader, calcHistoryTokens)
 		return true, false
 	case "/thinking":
-		handleThinkingCommand(a, parts, w)
+		handleThinkingCommand(a, parts, *theme, w)
 		return true, false
 	case "/model":
 		handleModelCommand(a, parts, messages, theme, w, kiReader, calcHistoryTokens)
@@ -412,11 +418,14 @@ func HandleSlashCommand(
 	case "/mcp":
 		ui.HandleMCPCommand(a, parts, messages, *theme, w, kiReader)
 		return true, false
-	case "/agent":
-		if len(parts) == 1 && (strings.EqualFold(parts[0], "/subagents") || strings.EqualFold(parts[0], "/subagent")) && kiReader != nil && kiReader.OnOpenSubagentsModalSync != nil {
+	case "/subagents":
+		if len(parts) == 1 && kiReader != nil && kiReader.OnOpenSubagentsModalSync != nil {
 			kiReader.OnOpenSubagentsModalSync()
 			return true, false
 		}
+		handleAgentCommand(a, line, parts, messages, theme, w, kiReader, calcHistoryTokens)
+		return true, false
+	case "/agent":
 		handleAgentCommand(a, line, parts, messages, theme, w, kiReader, calcHistoryTokens)
 		return true, false
 	case "/reload":

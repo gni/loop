@@ -11,7 +11,7 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"github.com/alecthomas/chroma/v3"
+	"github.com/alecthomas/chroma/v2"
 
 	"github.com/gni/loop/pkg/ui/style"
 )
@@ -368,9 +368,16 @@ func highlightSyntaxFragment(prefix, source, language, chromaStyle string) strin
 	if err != nil {
 		return source
 	}
-	clipped := func(yield func(chroma.Token) bool) {
-		skip, remaining := len(prefix), len(source)
-		for token := range iterator {
+	skip, remaining := len(prefix), len(source)
+	clipped := chroma.Iterator(func() chroma.Token {
+		for {
+			if remaining == 0 {
+				return chroma.EOF
+			}
+			token := iterator()
+			if token == chroma.EOF {
+				return chroma.EOF
+			}
 			if skip >= len(token.Value) {
 				skip -= len(token.Value)
 				continue
@@ -381,14 +388,11 @@ func highlightSyntaxFragment(prefix, source, language, chromaStyle string) strin
 				token.Value = token.Value[:remaining]
 			}
 			remaining -= len(token.Value)
-			if token.Value != "" && !yield(token) {
-				return
-			}
-			if remaining == 0 {
-				return
+			if token.Value != "" {
+				return token
 			}
 		}
-	}
+	})
 	formatter := cachedFormatterByName(formatterName)
 	if formatter == nil {
 		formatter = cachedFormatterByName("terminal256")

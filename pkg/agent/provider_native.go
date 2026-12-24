@@ -410,7 +410,7 @@ func (p *OpenAICompatibleProvider) streamNative(ctx context.Context, messages []
 				state.text.WriteString(delta)
 			}
 			state.recordProgress()
-			emitChunkObserved(ctx, chunks, StreamChunk{Type: kind, Content: delta}, state.observer)
+			emitChunkObserved(state.streamCtx, chunks, StreamChunk{Type: kind, Content: delta}, state.observer)
 		}
 		state.thinkingFilter = transportllm.NewThinkingStreamFilter(
 			func(text string) { emitRaw("text", text) },

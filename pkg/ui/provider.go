@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,7 +16,6 @@ import (
 	"github.com/gni/loop/pkg/ui/interactive"
 	"github.com/gni/loop/pkg/ui/interceptor"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 func commitProviderConfig(a *agent.Agent, next *config.Config) error {
@@ -126,12 +126,15 @@ func HandleProviderCommand(
 		if kiReader != nil {
 			inputReader = kiReader
 		}
-		input, output, cleanup := interactive.GetInteractiveIO(inputReader)
-		defer cleanup()
-
-		ShutdownStatusBar(os.Stderr)
-		newConfig, errInteractive := interactive.RunInteractiveProviderConfig(cur, theme, input, output, a.ConfigPath)
-		InitStatusBar(os.Stderr)
+		var newConfig *config.Config
+		var errInteractive error
+		func() {
+			input, output, cleanup := interactive.GetInteractiveIO(inputReader)
+			defer cleanup()
+			ShutdownStatusBar(os.Stderr)
+			newConfig, errInteractive = interactive.RunInteractiveProviderConfig(cur, theme, input, output, a.ConfigPath)
+			InitStatusBar(os.Stderr)
+		}()
 		updated := false
 		if errInteractive == nil && newConfig != nil {
 			if err := commitProviderConfig(a, newConfig); err != nil {
@@ -155,7 +158,7 @@ func HandleProviderCommand(
 		return
 	}
 
-	sub := parts[1]
+	sub := strings.ToLower(parts[1])
 	switch sub {
 	case "list":
 		cur, err := a.Configuration()

@@ -24,6 +24,52 @@ var (
 	errEntryIDNotFound  = errors.New("entry ID not found")
 )
 
+func printBranchableEntries(entries []session.Record, leafPath []session.Record, w io.Writer) {
+	norm := session.NormalizeEntries(entries)
+	activeLeaf := ""
+	if len(leafPath) > 0 {
+		activeLeaf = leafPath[len(leafPath)-1].ID
+	}
+	var shown int
+	for _, e := range norm {
+		if e.ID == "" || e.Type == "session" || e.Type == "settings" || e.Type == "label" || e.Type == "prompt" {
+			continue
+		}
+		if (e.Type == "" || e.Type == "message") && !e.Message.HasConversationContent() {
+			continue
+		}
+		label := e.Type
+		preview := ""
+		switch e.Type {
+		case "", "message":
+			label = e.Message.Role
+			preview = style.TruncateRunes(style.SanitizeSingleLine(strings.TrimSpace(e.Message.Content)), 60)
+			if preview == "" && len(e.Message.ToolCalls) > 0 {
+				preview = fmt.Sprintf("(%d tool call(s))", len(e.Message.ToolCalls))
+			}
+		case "branch":
+			preview = "branch -> " + shortEntryID(e.ParentID)
+		case "context", "compaction":
+			preview = fmt.Sprintf("(%d message(s))", len(e.Messages))
+		}
+		marker := ""
+		if e.ID == activeLeaf {
+			marker = "  <- active"
+		}
+		if preview != "" {
+			fmt.Fprintf(w, "  %s  %-9s %s%s\n", shortEntryID(e.ID), label, preview, marker)
+		} else {
+			fmt.Fprintf(w, "  %s  %-9s%s\n", shortEntryID(e.ID), label, marker)
+		}
+		shown++
+	}
+	if shown == 0 {
+		fmt.Fprintln(w, "no branchable entries in this session yet.")
+		return
+	}
+	fmt.Fprintln(w, "usage: /branch <entry_id> (or /fork <entry_id>)")
+}
+
 func resolveEntryID(entries []session.Record, target string) (string, error) {
 	target = strings.TrimSpace(target)
 	if target == "" {
@@ -63,12 +109,6 @@ func handleBranchCommand(
 		return
 	}
 
-	if len(parts) < 2 {
-		fmt.Fprintln(w, "usage: /branch <entry_id>")
-		return
-	}
-
-	targetArg := strings.TrimSpace(parts[1])
 	ctx := commandContext(a, kiReader)
 	entries, err := db.EntriesContext(ctx, *currentSessionID)
 	if err != nil {
@@ -76,13 +116,19 @@ func handleBranchCommand(
 		return
 	}
 
+	leafPath := session.LeafPath(entries, "")
+	if len(parts) < 2 {
+		printBranchableEntries(entries, leafPath, w)
+		return
+	}
+
+	targetArg := strings.TrimSpace(parts[1])
 	targetID, err := resolveEntryID(entries, targetArg)
 	if err != nil {
 		fmt.Fprintf(w, "cannot resolve entry ID: %v\n", err)
 		return
 	}
 
-	leafPath := session.LeafPath(entries, "")
 	if len(leafPath) > 0 && leafPath[len(leafPath)-1].ID == targetID {
 		fmt.Fprintf(w, "already at entry %s.\n", shortEntryID(targetID))
 		return
@@ -122,13 +168,15 @@ func handleBranchCommand(
 		ui.GetUI().StateMu.Unlock()
 	}
 
+	notice := fmt.Sprintf("switched active branch to entry %s (%d message(s) in context).", shortEntryID(targetID), len(projected))
 	if history := ui.GetUI().GetChatHistory(); history != nil {
+		history.SetNotice(notice)
 		ui.MarkSessionReloaded()
 	} else if kiReader != nil {
-		ui.RedrawScreen(w, a, kiReader)
+		ui.RedrawScreenWithNotice(w, a, kiReader, notice)
+	} else {
+		fmt.Fprintln(w, notice)
 	}
-
-	fmt.Fprintf(w, "switched active branch to entry %s (%d message(s) in context).\n", shortEntryID(targetID), len(projected))
 	ui.DrawStatusBar(os.Stderr, *theme)
 }
 
@@ -147,7 +195,17 @@ func handleForkCommand(
 	parentID := *currentSessionID
 	forkEntryID := ""
 	if len(parts) > 1 {
-		forkEntryID = parts[1]
+		entries, err := db.EntriesContext(a.Context(), parentID)
+		if err != nil {
+			fmt.Fprintf(w, "cannot inspect session entries: %v\n", err)
+			return
+		}
+		resolved, err := resolveEntryID(entries, parts[1])
+		if err != nil {
+			fmt.Fprintf(w, "cannot resolve entry ID: %v\n", err)
+			return
+		}
+		forkEntryID = resolved
 	}
 	newID, err := db.ForkSessionContext(a.Context(), parentID, forkEntryID)
 	if err != nil {
@@ -158,9 +216,12 @@ func handleForkCommand(
 		fmt.Fprintf(w, "cannot activate forked session %s: %v\n", newID, err)
 		return
 	}
-	fmt.Fprintf(w, "successfully forked session from '%s'. active session is now '%s'.\n", parentID, newID)
-	if ui.GetUI().GetChatHistory() != nil {
+	notice := fmt.Sprintf("forked session from '%s'; active session is now '%s'.", parentID, newID)
+	if history := ui.GetUI().GetChatHistory(); history != nil {
+		history.SetNotice(notice)
 		ui.MarkSessionReloaded()
+	} else {
+		fmt.Fprintln(w, notice)
 	}
 	ui.DrawStatusBar(os.Stderr, *theme)
 }

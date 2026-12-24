@@ -11,6 +11,15 @@ import (
 var Version = "dev"
 var Commit = "unknown"
 
+func init() {
+	if Version != "dev" {
+		return
+	}
+	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" && info.Main.Version != "(devel)" {
+		Version = info.Main.Version
+	}
+}
+
 func String() string {
 	commit := Commit
 	dirty := false
@@ -29,6 +38,9 @@ func String() string {
 	}
 	if dirty {
 		commit += "+modified"
+	}
+	if commit == "unknown" {
+		return fmt.Sprintf("%s (%s/%s; %s)", Version, runtime.GOOS, runtime.GOARCH, runtime.Version())
 	}
 	return fmt.Sprintf("%s (%s; %s/%s; %s)", Version, commit, runtime.GOOS, runtime.GOARCH, runtime.Version())
 }

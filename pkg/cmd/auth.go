@@ -51,7 +51,7 @@ func credentialCommand(mcp bool) *cobra.Command {
 		}
 		return store, key, profile, nil
 	}
-	login := &cobra.Command{Use: "login <name>", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	login := &cobra.Command{Use: "login <name>", Short: "Store credentials or complete OAuth sign-in", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		store, key, profile, err := resolve(cmd, args)
 		if err != nil {
 			return err
@@ -66,14 +66,14 @@ func credentialCommand(mcp bool) *cobra.Command {
 	}}
 	login.Flags().StringVar(&environment, "env", "", "Read the API key from this environment variable")
 	login.Flags().BoolVar(&device, "device", false, "Use the configured device authorization flow")
-	logout := &cobra.Command{Use: "logout <name>", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	logout := &cobra.Command{Use: "logout <name>", Short: "Remove stored credentials", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		store, key, _, err := resolve(cmd, args)
 		if err != nil {
 			return err
 		}
 		return store.LogoutContext(cmd.Context(), key)
 	}}
-	check := &cobra.Command{Use: "check <name>", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	check := &cobra.Command{Use: "check <name>", Short: "Verify stored credentials can be resolved", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		store, key, profile, err := resolve(cmd, args)
 		if err != nil {
 			return err

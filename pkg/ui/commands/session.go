@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"strings"
 	"time"
 
@@ -42,6 +41,7 @@ func resetConversationState(a *agent.Agent, reader *interceptor.KeyInterceptorRe
 	}
 	a.ClearTasks()
 	a.ClearSubagentRuns()
+	a.ClearTurnBackups()
 	a.SetLastGenerationDuration(0)
 	if a.Timing != nil {
 		a.Timing.Reset()
@@ -113,23 +113,31 @@ func handleSessionCommand(
 	kiReader *interceptor.KeyInterceptorReader,
 	calcHistoryTokens func() (int, int, bool),
 ) {
-	if a.Ephemeral && len(parts) > 1 {
-		switch parts[1] {
-		case "new", "clear":
-			resetConversationState(a, kiReader)
-			clearSessionWork(a, w)
-			a.MessagesMu.Lock()
-			*messages = nil
-			a.MessagesMu.Unlock()
-			*currentSessionID = ""
-			a.SetActiveSessionID("")
-			a.SyncSessionSystemPrompt(messages, "")
-			if ui.GetUI().GetChatHistory() != nil {
-				ui.MarkSessionReloaded()
+	activeSessionID := ""
+	if currentSessionID != nil {
+		activeSessionID = *currentSessionID
+	}
+	if a.Ephemeral {
+		if len(parts) > 1 {
+			switch strings.ToLower(parts[1]) {
+			case "new", "clear":
+				resetConversationState(a, kiReader)
+				clearSessionWork(a, w)
+				a.MessagesMu.Lock()
+				*messages = nil
+				a.MessagesMu.Unlock()
+				if currentSessionID != nil {
+					*currentSessionID = ""
+				}
+				a.SetActiveSessionID("")
+				a.SyncSessionSystemPrompt(messages, "")
+				if ui.GetUI().GetChatHistory() != nil {
+					ui.MarkSessionReloaded()
+				}
+				return
 			}
-		default:
-			fmt.Fprintln(w, "this conversation is ephemeral; persistent session operations require a saved session")
 		}
+		fmt.Fprintln(w, "this conversation is ephemeral; persistent session operations require a saved session")
 		return
 	}
 
@@ -174,12 +182,12 @@ func handleSessionCommand(
 	}
 
 	if len(parts) <= 1 {
-		fmt.Fprintf(w, "active session: %s\n", *currentSessionID)
+		fmt.Fprintf(w, "active session: %s\n", activeSessionID)
 		fmt.Fprintln(w, "usage: /session [list | new | load [id] | branch <id> | rename <name> | clear]")
 		return
 	}
 
-	switch parts[1] {
+	switch strings.ToLower(parts[1]) {
 	case "list":
 		sessions, err := db.GetSessionsContext(a.Context())
 		if err != nil {
@@ -209,65 +217,7 @@ func handleSessionCommand(
 		refreshSessionUI()
 
 	case "branch":
-		if len(parts) < 3 {
-			fmt.Fprintln(w, "usage: /session branch <new_session_id|entry_id>")
-			return
-		}
-		target := parts[2]
-		if currentSessionID != nil && *currentSessionID != "" {
-			entries, entriesErr := db.EntriesContext(a.Context(), *currentSessionID)
-			if entriesErr != nil {
-				fmt.Fprintf(w, "cannot read session entries: %v\n", entriesErr)
-				return
-			}
-			if len(entries) > 0 {
-				matchedID, resolveErr := resolveEntryID(entries, target)
-				if resolveErr == nil {
-					handleBranchCommand(a, []string{"/branch", matchedID}, messages, currentSessionID, theme, w, kiReader)
-					return
-				}
-				if !errors.Is(resolveErr, errEntryIDNotFound) {
-					fmt.Fprintf(w, "cannot resolve entry ID: %v\n", resolveErr)
-					return
-				}
-			}
-		}
-		branchID := target
-		existing, err := db.LoadMessagesContext(a.Context(), branchID)
-		if err != nil {
-			fmt.Fprintf(w, "cannot inspect session %q: %v\n", branchID, err)
-			return
-		}
-		if len(existing) > 0 {
-			fmt.Fprintf(w, "error: session '%s' already exists.\n", branchID)
-			return
-		}
-		a.MessagesMu.RLock()
-		snapshot := slices.Clone(*messages)
-		a.MessagesMu.RUnlock()
-		hasContent := false
-		for _, msg := range snapshot {
-			if msg.HasConversationContent() {
-				hasContent = true
-				break
-			}
-		}
-		if !hasContent {
-			fmt.Fprintln(w, "there is no conversation to branch yet.")
-			return
-		}
-		if err := db.RewriteSessionContext(a.Context(), branchID, snapshot); err != nil {
-			fmt.Fprintf(w, "cannot branch session %q: %v\n", style.SanitizeSingleLine(branchID), err)
-			return
-		}
-		*currentSessionID = branchID
-		a.SetActiveSessionID(branchID)
-		a.SyncSessionSystemPrompt(messages, "")
-		if a.SyncSessionState != nil {
-			_ = a.SyncSessionState(snapshot, a.ToolSelection, branchID, false)
-		}
-		fmt.Fprintf(w, "successfully branched session into '%s'. active session is now '%s'.\n", style.SanitizeSingleLine(branchID), style.SanitizeSingleLine(branchID))
-		ui.DrawStatusBar(os.Stderr, *theme)
+		handleBranchCommand(a, append([]string{"/branch"}, parts[2:]...), messages, currentSessionID, theme, w, kiReader)
 
 	case "rename":
 		if len(parts) < 3 {
@@ -353,12 +303,18 @@ func handleSessionCommand(
 			fmt.Fprintf(w, "sessions deleted, but a new session could not be activated: %v\n", err)
 			return
 		}
-		fmt.Fprintln(w, "all conversation sessions deleted from disk.")
+		const notice = "all conversation sessions deleted from disk."
+		if history := ui.GetUI().GetChatHistory(); history != nil {
+			history.SetNotice(notice)
+			ui.MarkSessionReloaded()
+			return
+		}
+		fmt.Fprintln(w, notice)
 		refreshSessionUI()
 
 	default:
-		fmt.Fprintf(w, "active session: %s\n", *currentSessionID)
-		fmt.Fprintln(w, "usage: /session [list | new | load [id] | tree | branch <id> | rename <name> | clear]")
+		fmt.Fprintf(w, "active session: %s\n", activeSessionID)
+		fmt.Fprintln(w, "usage: /session [list | new | load [id] | branch <id> | rename <name> | clear]")
 	}
 }
 

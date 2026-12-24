@@ -191,7 +191,10 @@ func (a *Agent) Dispose(ctx context.Context) error {
 func (a *Agent) PersistenceError() error { return a.persistenceError() }
 
 func (a *Agent) resolveCredential(ctx context.Context) (string, error) {
-	return a.resolveCredentialForConfig(ctx, a.Config)
+	a.LLMProviderMu.RLock()
+	cfg := a.Config
+	a.LLMProviderMu.RUnlock()
+	return a.resolveCredentialForConfig(ctx, cfg)
 }
 
 func (a *Agent) resolveCredentialForConfig(ctx context.Context, cfg *config.Config) (string, error) {
@@ -208,24 +211,4 @@ func (a *Agent) resolveCredentialForConfig(ctx context.Context, cfg *config.Conf
 		return profile.ResolvedAPIKey(), profile.AuthStatus()
 	}
 	return a.Credentials.Resolve(ctx, cfg.ActiveProvider, profile)
-}
-
-// PageRecentMessages selects recent complete turns with an optional leading
-// system prompt. The limit is soft: the oldest selected user turn is retained
-// in full. Display pagination must not use this to trim the model's context.
-func PageRecentMessages(messages []db.Message, limit int) []db.Message {
-	if limit <= 0 || len(messages) <= limit {
-		return messages
-	}
-	prefix := 0
-	if messages[0].Role == "system" {
-		prefix = 1
-	}
-	start := max(prefix, len(messages)-max(1, limit-prefix))
-	for start > prefix && messages[start].Role != "user" {
-		start--
-	}
-	selected := make([]db.Message, 0, prefix+len(messages)-start)
-	selected = append(selected, messages[:prefix]...)
-	return append(selected, messages[start:]...)
 }

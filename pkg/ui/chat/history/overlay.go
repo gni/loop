@@ -2,12 +2,12 @@ package history
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/gni/loop/pkg/ui/render"
 	"github.com/gni/loop/pkg/ui/render/scrollback"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 func (h *ChatHistory) decorateChatLocked(rows []string) []string {

@@ -880,6 +880,7 @@ func (a *Agent) prepareSubagentChild(spec resolvedSubagentSpec, preloadedSkills 
 	childCfg.ToolExposure = "full"
 	childCfg.AutoApprove = true
 	childCfg.AskUserMode = "disabled"
+	childCfg.DebugLogFile = "off"
 	childCfg.SystemInstruction = composeSubagentInstruction(spec)
 
 	child := NewAgentAt(childCfg, a.ConfigPath, a.HTTPClient, a.WorkspaceRoot)
@@ -888,6 +889,7 @@ func (a *Agent) prepareSubagentChild(spec resolvedSubagentSpec, preloadedSkills 
 	child.Credentials = a.Credentials
 	child.DebugLogger = a.debugLogger()
 	child.FileObservations = a.FileObservations
+	child.TurnBackups = a.TurnBackups
 	child.Ephemeral = true
 	child.SetActiveSkills(a.GetActiveSkills())
 	child.preloadedSkills = preloadedSkills

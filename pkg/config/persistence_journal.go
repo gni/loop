@@ -45,6 +45,23 @@ func validConfigMainName(name string) bool {
 	return true
 }
 
+func validConfigJournalLayout(files []configUndoFile) bool {
+	if len(files) < 1 || len(files) > 3 || !validConfigMainName(files[0].Name) {
+		return false
+	}
+	seenSidecar := make(map[string]bool, len(files)-1)
+	for _, file := range files[1:] {
+		if file.Name != "mcp.json" && file.Name != "providers.json" {
+			return false
+		}
+		if seenSidecar[file.Name] {
+			return false
+		}
+		seenSidecar[file.Name] = true
+	}
+	return true
+}
+
 // The caller holds the exclusive configuration lock throughout the transaction.
 func prepareConfigJournal(dir string, files []configFileUpdate) error {
 	journal := configUndoJournal{Version: 1, Files: make([]configUndoFile, len(files))}
@@ -88,7 +105,7 @@ func recoverConfigBundleLocked(dir string) error {
 	if err := json.Unmarshal(data, &journal); err != nil {
 		return fmt.Errorf("invalid configuration recovery journal: %w", err)
 	}
-	if journal.Version != 1 || len(journal.Files) != 3 || !validConfigMainName(journal.Files[0].Name) || journal.Files[1].Name != "mcp.json" || journal.Files[2].Name != "providers.json" {
+	if journal.Version != 1 || !validConfigJournalLayout(journal.Files) {
 		return fmt.Errorf("invalid configuration recovery journal layout")
 	}
 	// Validate the complete journal before changing any target.

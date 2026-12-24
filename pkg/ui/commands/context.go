@@ -10,6 +10,7 @@ import (
 	"github.com/gni/loop/pkg/agent"
 	"github.com/gni/loop/pkg/db"
 	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/render/markdown"
 	"github.com/gni/loop/pkg/ui/style"
 )
 
@@ -41,12 +42,20 @@ func handleContextCommand(
 			return
 		}
 		headerStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
+		borderStyle := style.NewStyle().Foreground(theme.Border)
 		titleStyle := style.NewStyle().Foreground(theme.Highlight).Bold(true)
 		valueStyle := style.NewStyle().Foreground(theme.Text)
+		width := max(40, markdown.RenderWidth(w))
+		rule := func(title string) string {
+			if title == "" {
+				return borderStyle.Render(strings.Repeat("─", width))
+			}
+			label := "── " + title + " "
+			rem := max(4, width-style.CellWidth(label))
+			return borderStyle.Render("── ") + headerStyle.Render(title) + borderStyle.Render(" "+strings.Repeat("─", rem))
+		}
 
-		fmt.Fprintln(w, headerStyle.Render("╭───────────────────────────────────────────────────────────────────────────────────────────────────╮"))
-		fmt.Fprintln(w, headerStyle.Render("│  CONTEXT WINDOW & ADAPTIVE SIZING CONFIGURATION                                                   │"))
-		fmt.Fprintln(w, headerStyle.Render("├───────────────────────────────────────────────────────────────────────────────────────────────────┤"))
+		fmt.Fprintln(w, rule("CONTEXT WINDOW & ADAPTIVE SIZING"))
 		fmt.Fprintf(w, "  %s:\n", titleStyle.Render("Context Status"))
 		compactionLimit := a.CompactionLimit(ceilingLimit)
 		thresholdPct := int(a.CompressionThreshold()*100.0 + 0.5)
@@ -64,12 +73,12 @@ func handleContextCommand(
 		}
 		fmt.Fprintf(w, "    Auto-Adaptation:        %s\n", valueStyle.Render(autoStr))
 		fmt.Fprintf(w, "    Minimum Window:         %s tokens\n", valueStyle.Render(fmt.Sprintf("%d", cfg.MinContextWindow)))
-		fmt.Fprintln(w, headerStyle.Render("├───────────────────────────────────────────────────────────────────────────────────────────────────┤"))
+		fmt.Fprintln(w, rule(""))
 		fmt.Fprintln(w, "  Commands:")
 		fmt.Fprintln(w, "    /context auto            - enable dynamic context tier scaling")
-		fmt.Fprintln(w, "    /context off             - disable dynamic tier scaling")
+		fmt.Fprintln(w, "    /context off             - disable dynamic context tier scaling")
 		fmt.Fprintln(w, "    /context <limit>         - set context ceiling (e.g. 8192, 16384, 32768)")
-		fmt.Fprintln(w, headerStyle.Render("╰───────────────────────────────────────────────────────────────────────────────────────────────────╯"))
+		fmt.Fprintln(w, rule(""))
 		return
 	}
 

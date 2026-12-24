@@ -42,6 +42,10 @@ func init() {
 			}
 			cfg.MCPServers[name] = server
 		}
+		for name, profile := range cfg.Subagents.Profiles {
+			profile.APIKey = redact(profile.APIKey)
+			cfg.Subagents.Profiles[name] = profile
+		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(map[string]any{"settings": cfg, "sources": cfg.Sources})
 	}})
 }

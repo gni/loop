@@ -1,7 +1,7 @@
 GO ?= go
 GOFMT ?= gofmt
 EXE := $(shell $(GO) env GOEXE)
-VERSION ?= dev
+VERSION ?= $(shell git describe --tags --exact-match 2>/dev/null || echo dev)
 COMMIT ?= $(shell git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)
 BUILD_FLAGS = -trimpath -buildvcs=false -ldflags '-s -w -X github.com/gni/loop/pkg/buildinfo.Version=$(VERSION) -X github.com/gni/loop/pkg/buildinfo.Commit=$(COMMIT)'
 
@@ -10,6 +10,7 @@ build:
 	$(GO) build $(BUILD_FLAGS) -o loop$(EXE) .
 
 extras:
+	@test -d extras || { echo "extras/ is not present in this checkout"; exit 1; }
 	mkdir -p bin/plugins bin/extensions
 	$(GO) build $(BUILD_FLAGS) -o bin/plugins/web_fetch$(EXE) ./extras/web_fetch
 	cp extras/web_fetch/web_fetch.json bin/plugins/

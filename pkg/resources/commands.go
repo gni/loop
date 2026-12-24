@@ -5,13 +5,14 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/gni/loop/pkg/domain/message"
-	"github.com/gni/loop/pkg/process"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/gni/loop/pkg/domain/message"
+	"github.com/gni/loop/pkg/process"
 )
 
 type Command struct {
@@ -75,7 +76,14 @@ func RunCommand(ctx context.Context, command Command, args []string, workspace s
 	if err != nil {
 		return "", err
 	}
-	result, err := process.Run(ctx, process.Options{Executable: command.Path, Arguments: args, Directory: workspace, Input: bytes.NewReader(data), Timeout: timeout})
+	result, err := process.Run(ctx, process.Options{
+		Executable:  command.Path,
+		Arguments:   args,
+		Directory:   workspace,
+		Environment: process.FilteredEnv(nil),
+		Input:       bytes.NewReader(data),
+		Timeout:     timeout,
+	})
 	if err != nil {
 		if result.ExitCode != nil && *result.ExitCode == 0 {
 			return result.Stdout, fmt.Errorf("extension completed with exit code 0, but capturing its output failed; effects may already be applied: %w", err)

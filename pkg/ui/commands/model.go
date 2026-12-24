@@ -527,7 +527,7 @@ func handleModelPriceCommand(
 		rateArgs = args[1:]
 	}
 	if len(rateArgs) < 2 {
-		fmt.Fprintln(w, "usage: /price [<provider:model|model>] <input_$/1M> <output_$/1M> [cache_read_$/1M] [cache_write_$/1M] | list | remove [key]")
+		fmt.Fprintln(w, "usage: /price [<provider:model|model>] <input/1M> <output/1M> [cache_read/1M] [cache_write/1M] | currency <symbol|code> | list | remove [key]")
 		return
 	}
 	inPrice, err := config.ParsePriceValue(rateArgs[0])

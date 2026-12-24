@@ -23,7 +23,6 @@ const (
 	AbsoluteMaxLineLength        = 4096
 	AbsoluteMaxWindowsPerTarget  = 512
 	AbsoluteMaxTrackedTasks      = 4096
-	AbsoluteMaxTaskRetention     = 30 * time.Minute
 	AbsoluteMaxNameLength        = 128
 	AbsoluteMaxSkillDescBytes    = 8192
 	AbsoluteMaxSkillContentBytes = 512 * 1024
@@ -64,13 +63,10 @@ const (
 	DefaultConsecutiveLimit     = 10
 	DefaultWindowsPerTarget     = 64
 	DefaultMaxTrackedTasks      = 256
-	DefaultTaskRetentionGrace   = time.Minute
-	DefaultAuditTruncationChars = 1500
 	DefaultNameMaxLength        = 64
 	DefaultSkillDescBytes       = 2048
 	DefaultSkillContentBytes    = 128 * 1024
 	DefaultCompletionTokenFloor = 512
-	DefaultSupervisedTasks      = 512
 	DefaultMaxCompletionTokens  = 16384
 
 	// Truncation defaults: two independent limits, first hit wins. The per-line
@@ -113,9 +109,6 @@ type Limits struct {
 	GrepMaxFileBytes           int           `json:"grep_max_file_bytes,omitempty"`
 	WindowsPerTarget           int           `json:"max_windows_per_target,omitempty"`
 	MaxTrackedTasks            int           `json:"max_tracked_tasks,omitempty"`
-	MaxSupervisedTasks         int           `json:"max_supervised_tasks,omitempty"`
-	TaskRetentionGrace         time.Duration `json:"task_retention_grace,omitempty"`
-	AuditTruncationChars       int           `json:"audit_truncation_chars,omitempty"`
 	NameMaxLength              int           `json:"agent_name_max_chars,omitempty"`
 	SkillDescMaxBytes          int           `json:"skill_desc_max_bytes,omitempty"`
 	SkillContentMaxBytes       int           `json:"skill_content_max_bytes,omitempty"`
@@ -179,10 +172,6 @@ var limitSpecs = []Spec{
 		func(l *Limits) int { return l.ParallelToolWorkers }, func(l *Limits, v int) { l.ParallelToolWorkers = v }),
 	intSpec("max_tracked_tasks", "max tracked tasks", "Max background tasks retained in the registry", DefaultMaxTrackedTasks, 1, AbsoluteMaxTrackedTasks,
 		func(l *Limits) int { return l.MaxTrackedTasks }, func(l *Limits, v int) { l.MaxTrackedTasks = v }),
-	intSpec("max_supervised_tasks", "max supervised tasks", "Max supervised tasks retained", DefaultSupervisedTasks, 1, AbsoluteMaxTrackedTasks,
-		func(l *Limits) int { return l.MaxSupervisedTasks }, func(l *Limits, v int) { l.MaxSupervisedTasks = v }),
-	durSpec("task_retention_grace", "task retention grace", "Retention grace period for finished tasks", DefaultTaskRetentionGrace, DefaultTaskRetentionGrace, AbsoluteMaxTaskRetention,
-		func(l *Limits) time.Duration { return l.TaskRetentionGrace }, func(l *Limits, v time.Duration) { l.TaskRetentionGrace = v }),
 	intSpec("repeat_guard_limit", "repeat guard limit (limit)", "Repetition guard consecutive streak ceiling", DefaultConsecutiveLimit, AbsoluteMinConsecutiveLimit, AbsoluteMaxConsecutiveLimit,
 		func(l *Limits) int { return l.ConsecutiveLimit }, func(l *Limits, v int) { l.ConsecutiveLimit = v }),
 
@@ -224,15 +213,13 @@ var limitSpecs = []Spec{
 	intSpec("max_completion_tokens_floor", "completion token floor", "Minimum completion token allocation floor", DefaultCompletionTokenFloor, 1, AbsoluteMaxCompletionFloor,
 		func(l *Limits) int { return l.CompletionTokenFloor }, func(l *Limits, v int) { l.CompletionTokenFloor = v }),
 
-	// Skills, audit, and naming
+	// Skills and naming
 	intSpec("skill_desc_max_bytes", "skill desc max bytes", "Max skill description length in bytes", DefaultSkillDescBytes, 1, AbsoluteMaxSkillDescBytes,
 		func(l *Limits) int { return l.SkillDescMaxBytes }, func(l *Limits, v int) { l.SkillDescMaxBytes = v }),
 	intSpec("skill_content_max_bytes", "skill content max bytes", "Max skill instruction body size in bytes", DefaultSkillContentBytes, 1, AbsoluteMaxSkillContentBytes,
 		func(l *Limits) int { return l.SkillContentMaxBytes }, func(l *Limits, v int) { l.SkillContentMaxBytes = v }),
 	intSpec("agent_name_max_chars", "identifier max chars", "Max length of a normalized skill/identifier name", DefaultNameMaxLength, 1, AbsoluteMaxNameLength,
 		func(l *Limits) int { return l.NameMaxLength }, func(l *Limits, v int) { l.NameMaxLength = v }),
-	intSpec("audit_truncation_chars", "audit truncation chars", "Max characters kept per audit log entry", DefaultAuditTruncationChars, 1, 0,
-		func(l *Limits) int { return l.AuditTruncationChars }, func(l *Limits, v int) { l.AuditTruncationChars = v }),
 
 	// MCP and terminal timing
 	intSpec("mcp_server_workers", "MCP server workers", "Concurrent MCP startup workers", DefaultMCPServerWorkers, 1, AbsoluteMaxMCPServerWorkers,
@@ -358,40 +345,10 @@ func WindowsPerTarget() int {
 	return Master.WindowsPerTarget
 }
 
-func MaxSupervisedTasks() int {
-	limitsMu.RLock()
-	defer limitsMu.RUnlock()
-	return Master.MaxSupervisedTasks
-}
-
-func TaskRetentionGrace() time.Duration {
-	limitsMu.RLock()
-	defer limitsMu.RUnlock()
-	return Master.TaskRetentionGrace
-}
-
-func AuditTruncationChars() int {
-	limitsMu.RLock()
-	defer limitsMu.RUnlock()
-	return Master.AuditTruncationChars
-}
-
 func NameMaxLength() int {
 	limitsMu.RLock()
 	defer limitsMu.RUnlock()
 	return Master.NameMaxLength
-}
-
-func SkillDescMaxBytes() int {
-	limitsMu.RLock()
-	defer limitsMu.RUnlock()
-	return Master.SkillDescMaxBytes
-}
-
-func SkillContentMaxBytes() int {
-	limitsMu.RLock()
-	defer limitsMu.RUnlock()
-	return Master.SkillContentMaxBytes
 }
 
 func ConsecutiveLimit() int {
@@ -410,24 +367,6 @@ func MaxOutputBytes() int {
 	limitsMu.RLock()
 	defer limitsMu.RUnlock()
 	return Master.MaxOutputBytes
-}
-
-func ListMaxEntries() int {
-	limitsMu.RLock()
-	defer limitsMu.RUnlock()
-	return Master.ListMaxEntries
-}
-
-func ListMaxDepth() int {
-	limitsMu.RLock()
-	defer limitsMu.RUnlock()
-	return Master.ListMaxDepth
-}
-
-func CompactionReserveTokens() int {
-	limitsMu.RLock()
-	defer limitsMu.RUnlock()
-	return Master.CompactionReserveTokens
 }
 
 func CompactionKeepRecentTokens() int {

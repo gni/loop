@@ -46,6 +46,24 @@ func saveProjectConfig(ctx context.Context, cfg *Config) error {
 			delete(patch, "providers")
 		}
 	}
+	if subagents, ok := patch["subagents"].(map[string]any); ok {
+		if profiles, ok := subagents["profiles"].(map[string]any); ok {
+			for name, value := range profiles {
+				if profile, ok := value.(map[string]any); ok {
+					stripProjectKey(profile)
+					if len(profile) == 0 {
+						delete(profiles, name)
+					}
+				}
+			}
+			if len(profiles) == 0 {
+				delete(subagents, "profiles")
+			}
+		}
+		if len(subagents) == 0 {
+			delete(patch, "subagents")
+		}
+	}
 	data, err := json.MarshalIndent(patch, "", "  ")
 	if err != nil {
 		return err

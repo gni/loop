@@ -3,13 +3,13 @@ package repl
 import (
 	"io"
 	"os"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/gni/loop/pkg/agent"
 	"github.com/gni/loop/pkg/ui"
 	"github.com/gni/loop/pkg/ui/input"
 	"github.com/gni/loop/pkg/ui/interceptor"
-	"slices"
 )
 
 type slashMenuController interface {

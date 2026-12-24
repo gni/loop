@@ -5,48 +5,24 @@
 *.dll
 *.so
 *.dylib
+bin/
 
 # Go workspace files
 go.work
 go.work.sum
 
-# Session history & local configs
-/config/sessions/
-/config/loop.db
+# Local secrets & runtime data
 .env
 .env.*
+.loop/
+loop_debug.log
 
-# IDEs & System files
+# IDEs & OS files
 .idea/
 .vscode/
 *.swp
 *.swo
 .DS_Store
 
-scratch
-dev.txt
-tmp
-
-loop_ubuntu
-loop_test
-loop_bin
-
-.codegraph
-
-.loop/
-loop_debug.log
-.build_result
-*_REPORT.md
-MEMORY.md
-
-.gotmp
-buildtmp
-.tmpgo
-
-bin/
-
-dev_*.txt
-
-.devcat
-
+# Optional local extras
 extras

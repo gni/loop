@@ -7,13 +7,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/gni/loop/pkg/db"
 	"github.com/gni/loop/pkg/ui/interactive"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 func RunSessionExplorerContext(ctx context.Context, theme style.UITheme, rlInput io.Reader, rlOutput io.Writer) (string, bool, error) {

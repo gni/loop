@@ -12,7 +12,7 @@ import (
 	"github.com/gni/loop/pkg/domain/diagnostic"
 )
 
-func RecoveryFor(name, arguments string, err error) *diagnostic.Recovery {
+func RecoveryFor(arguments string, err error) *diagnostic.Recovery {
 	if err == nil || errors.Is(err, context.Canceled) {
 		return nil
 	}

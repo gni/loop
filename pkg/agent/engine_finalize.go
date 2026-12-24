@@ -158,7 +158,7 @@ func (e *TurnEngine) prepareFinalizedToolResult(
 	if !isRepetitionError(toolErr) {
 		e.guard.RecordObservedResult(tc.Function.Name, tc.Function.Arguments, rawOutput, toolErr, rich.Evidence)
 	}
-	recovery := tool.RecoveryFor(tc.Function.Name, tc.Function.Arguments, toolErr)
+	recovery := tool.RecoveryFor(tc.Function.Arguments, toolErr)
 	if recovery != nil && recovery.Tool != "" {
 		allowed := false
 		if e.agent.Registry != nil {

@@ -20,21 +20,21 @@ func sessionStore() (*db.JSONLStore, error) {
 }
 
 func init() {
-	sessionCmd.AddCommand(&cobra.Command{Use: "name <session> <name>", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
+	sessionCmd.AddCommand(&cobra.Command{Use: "name <session> <name>", Short: "Rename a saved session", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
 		store, err := sessionStore()
 		if err != nil {
 			return err
 		}
 		return store.SetNameContext(cmd.Context(), args[0], args[1])
 	}})
-	sessionCmd.AddCommand(&cobra.Command{Use: "delete <session>", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	sessionCmd.AddCommand(&cobra.Command{Use: "delete <session>", Short: "Delete a saved session", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		store, err := sessionStore()
 		if err != nil {
 			return err
 		}
 		return store.ClearSessionContext(cmd.Context(), args[0])
 	}})
-	sessionCmd.AddCommand(&cobra.Command{Use: "search <query>", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	sessionCmd.AddCommand(&cobra.Command{Use: "search <query>", Short: "Search saved sessions by text", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		store, err := sessionStore()
 		if err != nil {
 			return err
@@ -74,14 +74,14 @@ func init() {
 		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(found)
 	}})
-	sessionCmd.AddCommand(&cobra.Command{Use: "export <session>", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	sessionCmd.AddCommand(&cobra.Command{Use: "export <session>", Short: "Export a saved session to stdout", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		store, err := sessionStore()
 		if err != nil {
 			return err
 		}
 		return store.ExportContext(cmd.Context(), args[0], cmd.OutOrStdout())
 	}})
-	sessionCmd.AddCommand(&cobra.Command{Use: "import [file]", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	sessionCmd.AddCommand(&cobra.Command{Use: "import [file]", Short: "Import a session from file or stdin", Args: cobra.MaximumNArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		store, err := sessionStore()
 		if err != nil {
 			return err
@@ -104,7 +104,7 @@ func init() {
 		_, err = fmt.Fprintln(cmd.OutOrStdout(), id)
 		return err
 	}})
-	sessionCmd.AddCommand(&cobra.Command{Use: "tree <session>", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	sessionCmd.AddCommand(&cobra.Command{Use: "tree <session>", Short: "Output session DAG entries as JSON", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		store, err := sessionStore()
 		if err != nil {
 			return err
@@ -115,14 +115,14 @@ func init() {
 		}
 		return json.NewEncoder(cmd.OutOrStdout()).Encode(entries)
 	}})
-	sessionCmd.AddCommand(&cobra.Command{Use: "branch <session> <entry>", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
+	sessionCmd.AddCommand(&cobra.Command{Use: "branch <session> <entry>", Short: "Switch active branch to an entry ID", Args: cobra.ExactArgs(2), RunE: func(cmd *cobra.Command, args []string) error {
 		store, err := sessionStore()
 		if err != nil {
 			return err
 		}
 		return store.BranchContext(cmd.Context(), args[0], args[1])
 	}})
-	sessionCmd.AddCommand(&cobra.Command{Use: "repair-tail <session>", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+	sessionCmd.AddCommand(&cobra.Command{Use: "repair-tail <session>", Short: "Repair an interrupted tool-call tail in a session", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		store, err := sessionStore()
 		if err != nil {
 			return err

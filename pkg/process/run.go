@@ -81,6 +81,13 @@ func (b *Buffer) Write(data []byte) (int, error) {
 	return size, nil
 }
 
+// Overflowed reports whether captured output exceeded Limit.
+func (b *Buffer) Overflowed() bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.Overflow
+}
+
 // String returns the retained output, up to Limit bytes.
 func (b *Buffer) String() string {
 	b.mu.Lock()
@@ -129,10 +136,10 @@ func Run(ctx context.Context, options Options) (Result, error) {
 	if ctx.Err() != nil {
 		return result, ctx.Err()
 	}
-	if output.Overflow {
+	if output.Overflowed() {
 		err = errors.Join(err, fmt.Errorf("process output exceeded %d bytes", output.Limit))
 	}
-	if diagnostics.Overflow {
+	if diagnostics.Overflowed() {
 		err = errors.Join(err, fmt.Errorf("process diagnostics exceeded %d bytes", diagnostics.Limit))
 	}
 	return result, err

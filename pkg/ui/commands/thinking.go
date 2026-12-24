@@ -3,13 +3,16 @@ package commands
 import (
 	"fmt"
 	"io"
+	"os"
 	"strings"
 
 	"github.com/gni/loop/pkg/agent"
 	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/ui"
+	"github.com/gni/loop/pkg/ui/style"
 )
 
-func handleThinkingCommand(a *agent.Agent, parts []string, w io.Writer) {
+func handleThinkingCommand(a *agent.Agent, parts []string, theme style.UITheme, w io.Writer) {
 	next, err := a.Configuration()
 	if err != nil {
 		fmt.Fprintln(w, err)
@@ -42,5 +45,7 @@ func handleThinkingCommand(a *agent.Agent, parts []string, w io.Writer) {
 	}
 
 	saveConfigUpdate(a, w)
-	fmt.Fprintf(w, "Reasoning effort set to: %s (show thinking: %v)\n", level, a.LiveSettings().ShowThinking)
+	live := a.LiveSettings()
+	ui.DrawStaticPromptSeparator(os.Stderr, live.ShowThinking, live.ReasoningEffort, theme)
+	fmt.Fprintf(w, "Reasoning effort set to: %s (show thinking: %v)\n", level, live.ShowThinking)
 }

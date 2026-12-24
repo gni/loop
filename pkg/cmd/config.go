@@ -43,7 +43,7 @@ var configEditCmd = &cobra.Command{
 		if err := config.SaveConfigContext(cmd.Context(), configPath, newConfig); err != nil {
 			return err
 		}
-		fmt.Printf("Configuration successfully updated and saved to %s\n", configPath)
+		fmt.Fprintf(cmd.OutOrStdout(), "Configuration successfully updated and saved to %s\n", configPath)
 		return nil
 	},
 }

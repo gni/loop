@@ -2,17 +2,18 @@ package commands
 
 import (
 	"fmt"
-	"github.com/gni/loop/pkg/ui/render"
 	"io"
+	"strings"
 
 	"github.com/gni/loop/pkg/agent"
 	"github.com/gni/loop/pkg/ui"
 	"github.com/gni/loop/pkg/ui/interceptor"
+	"github.com/gni/loop/pkg/ui/render"
 	"github.com/gni/loop/pkg/ui/style"
 )
 
 func handleTaskCommand(a *agent.Agent, parts []string, theme *style.UITheme, w io.Writer, kiReader *interceptor.KeyInterceptorReader) {
-	if len(parts) < 2 || parts[1] == "list" {
+	if len(parts) < 2 || strings.EqualFold(parts[1], "list") {
 		render.RenderBackgroundTasks(w, a.ListTasks(), *theme)
 		return
 	}
@@ -37,7 +38,7 @@ func handleTaskCommand(a *agent.Agent, parts []string, theme *style.UITheme, w i
 		return nil
 	}
 
-	sub := parts[1]
+	sub := strings.ToLower(parts[1])
 	switch sub {
 	case "view", "status", "info":
 		var id string

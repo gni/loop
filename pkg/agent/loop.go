@@ -173,6 +173,10 @@ func (a *Agent) RunAgentLoop(ctx context.Context, w io.Writer, messages *[]db.Me
 		}
 	}
 	a.SetActiveSessionID(sessionID)
+	if hasInput && a.subagentDepth == 0 && a.TurnBackups != nil {
+		backupTurnID := a.TurnBackups.BeginTurn(prompt)
+		defer a.TurnBackups.EndTurn(backupTurnID)
+	}
 	result.Status = RunCompleted
 	if err := runConfig.Nostop.Validate(); err != nil {
 		result.Status = RunFailed

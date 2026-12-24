@@ -1,11 +1,7 @@
 package agent
 
 import (
-	"errors"
-	"io/fs"
-	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"time"
 
@@ -13,41 +9,6 @@ import (
 	"github.com/gni/loop/pkg/config"
 	"github.com/gni/loop/pkg/resources"
 )
-
-// resolvePathWithAncestors resolves symlinks for path, walking up to the deepest
-// existing ancestor when trailing components do not yet exist. Dangling symlinks
-// fail closed so an untrusted symlink cannot bypass workspace trust checks.
-func resolvePathWithAncestors(path string) (string, error) {
-	abs, err := filepath.Abs(path)
-	if err != nil {
-		return "", err
-	}
-	cur := abs
-	var tail []string
-	for {
-		resolved, err := filepath.EvalSymlinks(cur)
-		if err == nil {
-			if len(tail) == 0 {
-				return resolved, nil
-			}
-			slices.Reverse(tail)
-			parts := append([]string{resolved}, tail...)
-			return filepath.Clean(filepath.Join(parts...)), nil
-		}
-		if !errors.Is(err, fs.ErrNotExist) {
-			return "", err
-		}
-		if _, lstatErr := os.Lstat(cur); !errors.Is(lstatErr, fs.ErrNotExist) {
-			return "", err
-		}
-		parent := filepath.Dir(cur)
-		if parent == cur {
-			return "", err
-		}
-		tail = append(tail, filepath.Base(cur))
-		cur = parent
-	}
-}
 
 // Filter before discovery so an untrusted resource cannot claim a name
 // ahead of a configured resource. Check both the path and its destination.
@@ -61,7 +22,7 @@ func (a *Agent) allowedResourceDirs(cfg *config.Config, dirs []string) []string 
 		if err != nil {
 			return nil
 		}
-		root, err = resolvePathWithAncestors(absRoot)
+		root, err = resources.ResolveExistingAncestorSymlinks(absRoot, a.WorkspaceRoot)
 		if err != nil {
 			return nil
 		}
@@ -82,7 +43,7 @@ func (a *Agent) allowedResourceDirs(cfg *config.Config, dirs []string) []string 
 			if err != nil || withinRoot(absRoot, abs) {
 				continue
 			}
-			resolved, err := resolvePathWithAncestors(abs)
+			resolved, err := resources.ResolveExistingAncestorSymlinks(abs, dir)
 			if err != nil || withinRoot(root, resolved) {
 				continue
 			}

@@ -4,13 +4,13 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"slices"
 	"strings"
 
 	"github.com/gni/loop/pkg/ui"
 	"github.com/gni/loop/pkg/ui/render"
 	"github.com/gni/loop/pkg/ui/render/scrollback"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 // collapsibleRecorder captures 0-based row spans for every individually

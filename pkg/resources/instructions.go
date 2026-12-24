@@ -5,12 +5,13 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gni/loop/pkg/storage"
-	"slices"
 )
 
 const (
@@ -167,7 +168,7 @@ func DiscoverInstructions(directories ...string) ([]InstructionFile, []Diagnosti
 					diagnostics = append(diagnostics, Diagnostic{path, "skipped: total instruction budget (16 KiB) reached"})
 					continue
 				}
-				trimmed = trimmed[:remaining]
+				trimmed = truncateUTF8Bytes(trimmed, remaining)
 			}
 			totalBytes += len(trimmed)
 			files = append(files, InstructionFile{
@@ -179,6 +180,20 @@ func DiscoverInstructions(directories ...string) ([]InstructionFile, []Diagnosti
 		}
 	}
 	return files, diagnostics
+}
+
+func truncateUTF8Bytes(s string, maxBytes int) string {
+	if maxBytes <= 0 {
+		return ""
+	}
+	if len(s) <= maxBytes {
+		return s
+	}
+	n := maxBytes
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 func FormatInstructions(files []InstructionFile) string {

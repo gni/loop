@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/gni/loop/pkg/db"
 	"github.com/gni/loop/pkg/process"
@@ -20,18 +19,29 @@ func (a *Agent) executeHookScript(script string, payload any) (string, string, e
 	if err != nil {
 		return "", "", err
 	}
-	timeout := 15 * time.Second
-	if a.Config != nil && a.Config.ExtensionTimeout > 0 {
-		timeout = time.Duration(a.Config.ExtensionTimeout) * time.Second
-	}
+	timeout := a.ExtensionTimeout()
 	environment := process.FilteredEnv(a.GetExecutionEnv())
 	shellExec, shellArgs, _ := process.ShellCommandArgs(script)
 	result, err := process.Run(a.Context(), process.Options{Executable: shellExec, Arguments: shellArgs, Directory: a.GetWorkspaceRoot(), Environment: environment, Input: bytes.NewReader(payloadBytes), Timeout: timeout})
 	return result.Stdout, result.Stderr, err
 }
 
+func (a *Agent) configuredToolHooks() (before, after string) {
+	if a == nil {
+		return "", ""
+	}
+	a.LLMProviderMu.RLock()
+	if a.Config != nil {
+		before = a.Config.BeforeToolHook
+		after = a.Config.AfterToolHook
+	}
+	a.LLMProviderMu.RUnlock()
+	return before, after
+}
+
 func (a *Agent) runBeforeToolHook(tc db.ToolCall) (bool, string) {
-	if a == nil || a.Config == nil || a.Config.BeforeToolHook == "" {
+	beforeHook, _ := a.configuredToolHooks()
+	if beforeHook == "" {
 		return true, ""
 	}
 	payload := map[string]string{
@@ -39,7 +49,7 @@ func (a *Agent) runBeforeToolHook(tc db.ToolCall) (bool, string) {
 		"name":         tc.Function.Name,
 		"arguments":    tc.Function.Arguments,
 	}
-	stdout, stderr, err := a.executeHookScript(a.Config.BeforeToolHook, payload)
+	stdout, stderr, err := a.executeHookScript(beforeHook, payload)
 	if err != nil {
 		return false, hookFailureReason(stdout, stderr, err)
 	}
@@ -47,7 +57,8 @@ func (a *Agent) runBeforeToolHook(tc db.ToolCall) (bool, string) {
 }
 
 func (a *Agent) runAfterToolHook(tc db.ToolCall, output string, toolErr error) (string, error) {
-	if a == nil || a.Config == nil || a.Config.AfterToolHook == "" {
+	_, afterHook := a.configuredToolHooks()
+	if afterHook == "" {
 		return output, toolErr
 	}
 	errStr := ""
@@ -61,7 +72,7 @@ func (a *Agent) runAfterToolHook(tc db.ToolCall, output string, toolErr error) (
 		"output":       output,
 		"error":        errStr,
 	}
-	stdout, stderr, err := a.executeHookScript(a.Config.AfterToolHook, payload)
+	stdout, stderr, err := a.executeHookScript(afterHook, payload)
 	if err != nil {
 		if reason := hookFailureReason(stdout, stderr, err); reason != err.Error() {
 			err = fmt.Errorf("%s: %w", reason, err)

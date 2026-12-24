@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -13,7 +14,6 @@ import (
 	"github.com/gni/loop/pkg/ui/input"
 	"github.com/gni/loop/pkg/ui/render/chrome"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 var promptNavigationKeyReplacer = strings.NewReplacer(
@@ -332,7 +332,9 @@ func (ki *KeyInterceptorReader) CycleTheme(step int) (string, style.UITheme, boo
 	if !ki.updateLiveSettings(func(next *agent.LiveSettings) {
 		nextName = style.NextThemeName(next.Theme, step)
 		next.Theme = nextName
-		next.SyntaxTheme = "auto"
+		if !style.IsSyntaxDisabled(next.SyntaxTheme) {
+			next.SyntaxTheme = "auto"
+		}
 	}) {
 		return "", style.UITheme{}, false
 	}

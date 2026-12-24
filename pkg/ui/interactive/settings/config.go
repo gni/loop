@@ -8,7 +8,7 @@ import (
 	"os/signal"
 	"strings"
 
-	"github.com/alecthomas/chroma/v3/quick"
+	"github.com/alecthomas/chroma/v2/quick"
 
 	"github.com/gni/loop/pkg/config"
 	"github.com/gni/loop/pkg/domain/limits"
@@ -267,56 +267,4 @@ func RunInteractiveConfigCategory(cfg *config.Config, theme style.UITheme, rlInp
 
 func RunInteractiveConfig(cfg *config.Config, theme style.UITheme, rlInput io.Reader, rlOutput io.Writer) (*config.Config, error) {
 	return RunInteractiveConfigCategory(cfg, theme, rlInput, rlOutput, "general")
-}
-
-// RunInteractiveLimitsConfig opens the interactive TUI focused directly on the Limits category.
-func RunInteractiveLimitsConfig(cfg *config.Config, theme style.UITheme, rlInput io.Reader, rlOutput io.Writer) (*config.Config, error) {
-	return RunInteractiveConfigCategory(cfg, theme, rlInput, rlOutput, "limits")
-}
-
-// RunLimitsMenu runs the interactive menu loop for editing Config.Limits.
-func RunLimitsMenu(rlInput io.Reader, rlOutput io.Writer, theme style.UITheme, cloned *config.Config) error {
-	limitItems := BuildLimitSettingItems(cloned, false)
-	resetItem := &interactive.SettingItem{
-		ID:          "reset_limits",
-		Name:        "reset all limits to defaults",
-		Description: "Restore every operational limit and reasoning token budget to its compiled default",
-		Value:       func() string { return config.FormatLimitsSummary(cloned.Limits) },
-		OnAction: func() error {
-			cloned.Limits = limits.Defaults()
-			return nil
-		},
-	}
-	return interactive.RunSettingsMenuLoop(rlInput, rlOutput, theme, "settings / limits", func() []*interactive.SettingItem {
-		result := make([]*interactive.SettingItem, 0, len(limitItems)+1)
-		result = append(result, resetItem)
-		result = append(result, limitItems...)
-		return result
-	}, nil)
-}
-
-// RunInteractiveCryptConfig opens the interactive TUI focused directly on the Security (PQC) category.
-func RunInteractiveCryptConfig(cfg *config.Config, theme style.UITheme, rlInput io.Reader, rlOutput io.Writer) (*config.Config, error) {
-	return RunInteractiveConfigCategory(cfg, theme, rlInput, rlOutput, "security")
-}
-
-// RunCryptMenu runs the interactive menu loop for editing Config.Crypt.
-func RunCryptMenu(rlInput io.Reader, rlOutput io.Writer, theme style.UITheme, cloned *config.Config) error {
-	cryptItems := BuildCryptSettingItems(cloned, false)
-	resetItem := &interactive.SettingItem{
-		ID:          "reset_crypt",
-		Name:        "reset crypt settings to defaults",
-		Description: "Restore post-quantum suite and TLS strictness defaults (does not delete vault keys)",
-		Value:       func() string { return config.FormatCryptSummary(cloned.Crypt) },
-		OnAction: func() error {
-			cloned.Crypt = config.DefaultCryptConfig()
-			return nil
-		},
-	}
-	return interactive.RunSettingsMenuLoop(rlInput, rlOutput, theme, "settings / crypt (PQC)", func() []*interactive.SettingItem {
-		result := make([]*interactive.SettingItem, 0, len(cryptItems)+1)
-		result = append(result, cryptItems...)
-		result = append(result, resetItem)
-		return result
-	}, nil)
 }

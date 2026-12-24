@@ -1,0 +1,111 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions: {}
+
+jobs:
+  build:
+    if: github.repository == 'gni/loop' && github.actor == 'gni'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Validate release tag
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
+            echo "Refusing non-semver tag: ${VERSION}" >&2
+            exit 1
+          fi
+
+      - name: Verify before release
+        run: make check
+
+      - name: Build release archives
+        env:
+          VERSION: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          COMMIT="$(git rev-parse --short=12 HEAD)"
+          LDFLAGS="-s -w -X github.com/gni/loop/pkg/buildinfo.Version=${VERSION} -X github.com/gni/loop/pkg/buildinfo.Commit=${COMMIT}"
+          mkdir -p dist
+
+          build_target() {
+            local goos="$1" goarch="$2"
+            local ext=""
+            if [ "$goos" = "windows" ]; then
+              ext=".exe"
+            fi
+            local stage="dist/stage-${goos}-${goarch}"
+            mkdir -p "$stage"
+            CGO_ENABLED=0 GOOS="$goos" GOARCH="$goarch" \
+              go build -trimpath -buildvcs=false -ldflags "$LDFLAGS" -o "${stage}/loop${ext}" .
+            cp LICENSE README.md "$stage/"
+            if [ "$goos" = "windows" ]; then
+              (cd "$stage" && zip -q "../../loop_${VERSION}_${goos}_${goarch}.zip" "loop${ext}" LICENSE README.md)
+            else
+              tar -C "$stage" -czf "dist/loop_${VERSION}_${goos}_${goarch}.tar.gz" "loop${ext}" LICENSE README.md
+            fi
+            rm -rf "$stage"
+          }
+
+          build_target linux amd64
+          build_target linux arm64
+          build_target darwin amd64
+          build_target darwin arm64
+          build_target windows amd64
+          build_target windows arm64
+
+          (cd dist && sha256sum loop_*.tar.gz loop_*.zip > checksums.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-dist
+          path: dist/
+          retention-days: 1
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    if: github.repository == 'gni/loop' && github.actor == 'gni'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-dist
+          path: dist
+
+      - name: Verify artifact checksums
+        run: |
+          set -euo pipefail
+          (cd dist && sha256sum -c checksums.txt)
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes \
+            dist/loop_*.tar.gz dist/loop_*.zip dist/checksums.txt

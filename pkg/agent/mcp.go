@@ -441,7 +441,7 @@ func (a *Agent) newMCPClient(name string, cfg config.MCPServerConfig) (*mcpClien
 	a.LLMProviderMu.RLock()
 	cfgSnapshot := a.Config
 	a.LLMProviderMu.RUnlock()
-	if cfgSnapshot != nil && (cfgSnapshot.CAFile != "" || cfgSnapshot.CertFile != "" || cfgSnapshot.KeyFile != "" || !cfgSnapshot.TLSVerify) {
+	if cfgSnapshot != nil && (cfgSnapshot.CAFile != "" || cfgSnapshot.CertFile != "" || cfgSnapshot.KeyFile != "" || !cfgSnapshot.TLSVerify || cfgSnapshot.Crypt.Enabled) {
 		var err error
 		tlsConfig, err = config.GetTLSConfig(cfgSnapshot)
 		if err != nil {

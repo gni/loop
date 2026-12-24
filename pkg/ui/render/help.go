@@ -25,7 +25,18 @@ func RenderHelp(w io.Writer, theme style.UITheme) {
 	fmt.Fprintln(w, headerStyle.Render("slash commands reference:"))
 	fmt.Fprintln(w)
 
-	colWidth := min(35, max(16, markdown.RenderWidth(w)/2))
+	termW := markdown.RenderWidth(w)
+	maxUsage := 16
+	for _, cmd := range slash.Builtins() {
+		usage := cmd.Name
+		if cmd.Args != "" {
+			usage += " " + cmd.Args
+		}
+		if cw := style.CellWidth(usage); cw > maxUsage {
+			maxUsage = cw
+		}
+	}
+	colWidth := min(maxUsage+2, max(16, termW/2))
 	for _, cmd := range slash.Builtins() {
 		usage := cmd.Name
 		if cmd.Args != "" {

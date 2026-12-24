@@ -460,11 +460,6 @@ func (g *compiledGitIgnore) shouldSkipWalkEntry(searchRoot string, explicitIgnor
 	return g.shouldHideEntry(searchRoot, explicitIgnored, path, false, name), nil
 }
 
-// IsIgnoredByGit checks if path matches any gitignore patterns, respecting negation rules.
-func IsIgnoredByGit(path string, workspaceRoot string, patterns []string) bool {
-	return IsIgnoredByGitEntry(path, workspaceRoot, patterns, false)
-}
-
 // IsIgnoredByGitEntry checks gitignore rules with knowledge of whether path is a directory,
 // so trailing-slash directory-only rules match directories (and their descendants) without
 // falsely ignoring regular files of the same name.

@@ -7,6 +7,7 @@ import (
 	"io"
 	"maps"
 	"os"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -16,7 +17,6 @@ import (
 	"github.com/gni/loop/pkg/db"
 	"github.com/gni/loop/pkg/domain/limits"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 // PromptHistory matches ui.CustomHistory without coupling to golang.org/x/term.
@@ -94,6 +94,7 @@ type KeyInterceptorReader struct {
 	ActiveTurn             atomic.Bool   // A foreground turn is still streaming.
 	PendingCollapseToggles atomic.Uint64 // Apply active Ctrl+O presses on the foreground renderer.
 	PendingThemeRefresh    atomic.Bool   // Repaint active turn after mid-turn theme switch.
+	PendingSubagentsModal  atomic.Bool   // Open /subagents inspector from idle prompt without clearing draft.
 }
 
 // ConsumePendingThemeRefresh reports whether a theme switch arrived during an

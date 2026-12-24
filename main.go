@@ -36,7 +36,10 @@ func main() {
 	// defer in main and leaves the alt screen and cursor dirty on Ctrl+C.
 	defer func() {
 		// Re-panic so a real panic still prints its traceback; os.Exit here would
-		// swallow it.
+		// swallow it. Restore terminal state first so a panic never leaves raw mode active.
+		if originalTerminal != nil {
+			_ = termpkg.Restore(originalTerminalFD, originalTerminal)
+		}
 		if r := recover(); r != nil {
 			panic(r)
 		}
@@ -51,9 +54,7 @@ func main() {
 		}
 	}()
 
-	defer term.RecoverPanic(func() {
-		term.ForceExitAltScreen()
-	})
+	defer term.RecoverPanic(nil)
 	defer term.ForceExitAltScreen()
 
 	supervisor.OnShutdown(func() {

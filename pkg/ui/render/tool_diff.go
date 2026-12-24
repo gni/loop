@@ -186,16 +186,6 @@ func CountDiffChanges(diffText string) evidence.LineChanges {
 	return stats
 }
 
-// FormatDiffStats colors added and deleted line counts independently.
-func FormatDiffStats(added, deleted int, theme style.UITheme) string {
-	addedStyle := style.NewStyle().Foreground(theme.Success)
-	deletedStyle := style.NewStyle().Foreground(theme.Error)
-	return fmt.Sprintf("%s / %s lines",
-		addedStyle.Render(fmt.Sprintf("+%d", added)),
-		deletedStyle.Render(fmt.Sprintf("-%d", deleted)),
-	)
-}
-
 // FormatDiffLineChanges colors modified (warning/orange), added (success/green),
 // and deleted (error/red) line counts independently.
 func FormatDiffLineChanges(stats evidence.LineChanges, theme style.UITheme) string {

@@ -82,7 +82,7 @@ func taskInstructionMessages(ctx context.Context, output []db.Message) []db.Mess
 	}
 	// Insert in the stable prefix slot right after any leading system message
 	// (matching pinnedTaskInstructions) rather than moving to the tail on every
-	// step, which would break KV cache reuse and merge into XML <tool_result> turns.
+	// step, which would break KV cache reuse.
 	pinned := db.Message{Role: "user", ContextKind: "instruction", Content: combined.String()}
 	insertAt := 0
 	if len(view) > 0 && view[0].Role == "system" {

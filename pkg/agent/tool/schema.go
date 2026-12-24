@@ -185,9 +185,8 @@ func coercePropValue(v any, prop SchemaProp) any {
 	return v
 }
 
-// coerceValueToSchema coerces stringified scalars/arrays/objects (common when
-// XML attributes or text parameters are mapped to typed tool schemas) into
-// the exact JSON types declared by the executor's parameter schema.
+// coerceValueToSchema coerces stringified scalars/arrays/objects into the exact
+// JSON types declared by the executor's parameter schema.
 func coerceValueToSchema(value any, params JSONSchema) any {
 	object, ok := value.(map[string]any)
 	if !ok || len(params.Properties) == 0 {

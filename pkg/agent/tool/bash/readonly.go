@@ -144,12 +144,53 @@ var readOnlyGitSubcommands = map[string]bool{
 
 func isReadOnlyWords(words []string) bool {
 	bin := filepath.Base(words[0])
+	if hasUnsafeReadOnlyFlag(bin, words[1:]) {
+		return false
+	}
 	if readOnlyCommands[bin] {
 		return true
 	}
 	if bin == "git" {
 		sub := gitSubcommand(words[1:])
 		return readOnlyGitSubcommands[sub]
+	}
+	return false
+}
+
+func hasUnsafeReadOnlyFlag(bin string, args []string) bool {
+	for _, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if arg == "--output" || strings.HasPrefix(arg, "--output=") {
+			return true
+		}
+		switch bin {
+		case "git":
+			switch arg {
+			case "-D", "--force", "-f", "--hard", "--delete", "--mirror",
+				"--ext-diff", "--textconv", "--open-files-in-pager", "-O",
+				"--exec", "--upload-pack":
+				return true
+			}
+			for _, prefix := range []string{"-O", "--open-files-in-pager=", "--exec=", "--upload-pack="} {
+				if strings.HasPrefix(arg, prefix) {
+					return true
+				}
+			}
+		case "rg", "grep":
+			if arg == "--pre" || strings.HasPrefix(arg, "--pre=") || arg == "--pre-glob" || strings.HasPrefix(arg, "--pre-glob=") {
+				return true
+			}
+		case "fd", "fdfind":
+			if arg == "-x" || arg == "-X" || arg == "--exec" || strings.HasPrefix(arg, "--exec=") || arg == "--exec-batch" || strings.HasPrefix(arg, "--exec-batch=") {
+				return true
+			}
+		case "tree":
+			if arg == "-o" || strings.HasPrefix(arg, "-o") {
+				return true
+			}
+		}
 	}
 	return false
 }

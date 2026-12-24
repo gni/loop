@@ -80,7 +80,7 @@ func RenderMCPServers(w io.Writer, cfg *config.Config, theme style.UITheme) {
 		}
 	}
 
-	sb.WriteString("\ntip: manage mcp servers via REPL: /mcp list/add/remove or interactive setup: /mcp")
+	sb.WriteString("\ntip: manage mcp servers via REPL: /mcp list|add|enable|disable|remove|tools")
 
 	fmt.Fprintln(w, borderStyle.Render(sb.String()))
 }

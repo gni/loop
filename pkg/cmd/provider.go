@@ -58,7 +58,7 @@ var providerAddCmd = &cobra.Command{
 		if err := config.SaveConfigContext(cmd.Context(), configPath, cfg); err != nil {
 			return err
 		}
-		fmt.Printf("Provider '%s' successfully added/updated.\n", name)
+		fmt.Fprintf(cmd.OutOrStdout(), "Provider '%s' successfully added/updated.\n", name)
 		return nil
 	},
 }
@@ -90,7 +90,7 @@ var providerSelectCmd = &cobra.Command{
 				if err := config.SaveConfigContext(cmd.Context(), configPath, cfg); err != nil {
 					return err
 				}
-				fmt.Println("Switched active provider to 'default'.")
+				fmt.Fprintln(cmd.OutOrStdout(), "Switched active provider to 'default'.")
 				return nil
 			}
 		}
@@ -99,7 +99,7 @@ var providerSelectCmd = &cobra.Command{
 			if err := config.SaveConfigContext(cmd.Context(), configPath, cfg); err != nil {
 				return err
 			}
-			fmt.Println("Switched active provider to default settings.")
+			fmt.Fprintln(cmd.OutOrStdout(), "Switched active provider to default settings.")
 			return nil
 		}
 
@@ -113,7 +113,7 @@ var providerSelectCmd = &cobra.Command{
 		if err := config.SaveConfigContext(cmd.Context(), configPath, cfg); err != nil {
 			return err
 		}
-		fmt.Printf("Switched active provider to '%s'.\n", name)
+		fmt.Fprintf(cmd.OutOrStdout(), "Switched active provider to '%s'.\n", name)
 		return nil
 	},
 }
@@ -134,9 +134,9 @@ var providerModelCmd = &cobra.Command{
 			return err
 		}
 		if cfg.ActiveProvider != "" {
-			fmt.Printf("Updated model for provider '%s' to '%s'.\n", cfg.ActiveProvider, model)
+			fmt.Fprintf(cmd.OutOrStdout(), "Updated model for provider '%s' to '%s'.\n", cfg.ActiveProvider, model)
 		} else {
-			fmt.Printf("Updated default model to '%s'.\n", model)
+			fmt.Fprintf(cmd.OutOrStdout(), "Updated default model to '%s'.\n", model)
 		}
 		return nil
 	},
@@ -169,7 +169,7 @@ var providerRemoveCmd = &cobra.Command{
 		if err := config.SaveConfigContext(cmd.Context(), configPath, cfg); err != nil {
 			return err
 		}
-		fmt.Printf("Provider '%s' removed.\n", name)
+		fmt.Fprintf(cmd.OutOrStdout(), "Provider '%s' removed.\n", name)
 		return nil
 	},
 }
@@ -193,9 +193,9 @@ var providerTimeoutCmd = &cobra.Command{
 			return err
 		}
 		if cfg.ActiveProvider != "" {
-			fmt.Printf("Updated timeout for provider '%s' to %ds.\n", cfg.ActiveProvider, sec)
+			fmt.Fprintf(cmd.OutOrStdout(), "Updated timeout for provider '%s' to %ds.\n", cfg.ActiveProvider, sec)
 		} else {
-			fmt.Printf("Updated default timeout to %ds.\n", sec)
+			fmt.Fprintf(cmd.OutOrStdout(), "Updated default timeout to %ds.\n", sec)
 		}
 		return nil
 	},

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/gni/loop/pkg/agent"
@@ -12,7 +14,6 @@ import (
 	"github.com/gni/loop/pkg/ui/interceptor"
 	"github.com/gni/loop/pkg/ui/render"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 func HandleMCPCommand(
@@ -83,7 +84,7 @@ func HandleMCPCommand(
 
 	sub := "list"
 	if len(parts) >= 2 {
-		sub = parts[1]
+		sub = strings.ToLower(parts[1])
 	}
 	next, err := a.Configuration()
 	if err != nil {

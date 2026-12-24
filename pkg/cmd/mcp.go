@@ -44,7 +44,7 @@ var mcpAddCmd = &cobra.Command{
 		if err := config.SaveConfigContext(cmd.Context(), configPath, cfg); err != nil {
 			return err
 		}
-		fmt.Printf("MCP Server '%s' successfully added/updated.\n", name)
+		fmt.Fprintf(cmd.OutOrStdout(), "MCP Server '%s' successfully added/updated.\n", name)
 		return nil
 	},
 }
@@ -67,7 +67,7 @@ var mcpRemoveCmd = &cobra.Command{
 		if err := config.SaveConfigContext(cmd.Context(), configPath, cfg); err != nil {
 			return err
 		}
-		fmt.Printf("MCP Server '%s' removed.\n", name)
+		fmt.Fprintf(cmd.OutOrStdout(), "MCP Server '%s' removed.\n", name)
 		return nil
 	},
 }

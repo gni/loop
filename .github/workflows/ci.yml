@@ -1,0 +1,42 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    if: github.repository == 'gni/loop' && github.actor == 'gni'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Format check
+        run: make fmt-check
+
+      - name: Vet (Linux & Windows)
+        run: |
+          go vet ./...
+          GOOS=windows go vet ./...
+
+      - name: Race tests
+        run: go test -race -count=1 ./...
+
+      - name: Build
+        run: make build

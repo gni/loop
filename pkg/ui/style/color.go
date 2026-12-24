@@ -31,14 +31,6 @@ func (c colorVal) Hex() string {
 	return string(buf[:])
 }
 
-// ColorHex formats any color.Color as #RRGGBB (or "" if nil).
-func ColorHex(c color.Color) string {
-	if cv := toColorVal(c); cv != nil {
-		return cv.Hex()
-	}
-	return ""
-}
-
 func hexNibble(b byte) (uint8, bool) {
 	switch {
 	case b >= '0' && b <= '9':
@@ -50,32 +42,6 @@ func hexNibble(b byte) (uint8, bool) {
 	default:
 		return 0, false
 	}
-}
-
-// IsValidHexColor reports whether s is a valid #RGB or #RRGGBB hex color.
-func IsValidHexColor(s string) bool {
-	s = strings.TrimSpace(s)
-	if len(s) > 0 && s[0] == '#' {
-		s = s[1:]
-	}
-	if len(s) != 3 && len(s) != 6 {
-		return false
-	}
-	for i := 0; i < len(s); i++ {
-		if _, ok := hexNibble(s[i]); !ok {
-			return false
-		}
-	}
-	return true
-}
-
-// NormalizeHexColor converts #RGB or #RRGGBB (with or without leading '#') to #RRGGBB.
-func NormalizeHexColor(s string) (string, bool) {
-	cv, err := ParseColor(s)
-	if err != nil {
-		return "", false
-	}
-	return cv.Hex(), true
 }
 
 // ParseColor strictly parses #RGB or #RRGGBB (with optional leading '#').

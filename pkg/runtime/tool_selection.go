@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"fmt"
+
 	"github.com/gni/loop/pkg/agent/tool"
 )
 
@@ -14,7 +15,10 @@ func (s *Session) validateTools(names []string) error {
 			continue
 		}
 		if owner, found := s.Agent.MCPToolServer(name); found {
-			if server, exists := s.Agent.Config.MCPServers[owner]; exists && server.Enabled {
+			s.Agent.LLMProviderMu.RLock()
+			enabled := s.Agent.Config != nil && s.Agent.Config.MCPServers[owner].Enabled
+			s.Agent.LLMProviderMu.RUnlock()
+			if enabled {
 				continue
 			}
 		}

@@ -16,8 +16,5 @@ func FormatBytes(size int) string {
 // TruncateEllipsis truncates s to maxCells display columns, appending an ellipsis
 // when s overflows and maxCells > 1.
 func TruncateEllipsis(s string, maxCells int) string {
-	if CellWidth(s) > maxCells && maxCells > 1 {
-		return TruncateCells(s, maxCells-1) + "…"
-	}
 	return TruncateCells(s, maxCells)
 }

@@ -4,11 +4,11 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/gni/loop/pkg/ui/input"
-	"slices"
 )
 
 const pasteDrainTimeout = 50 * time.Millisecond

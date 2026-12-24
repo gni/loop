@@ -3,6 +3,7 @@ package repl
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -10,7 +11,6 @@ import (
 	"github.com/gni/loop/pkg/resources"
 	"github.com/gni/loop/pkg/ui"
 	"github.com/gni/loop/pkg/ui/slash"
-	"slices"
 )
 
 // CompletePromptLine runs Tab completion for a prompt line at byte offset pos.

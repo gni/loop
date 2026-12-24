@@ -1,9 +1,7 @@
 package cmd
 
 import (
-	"bufio"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -21,14 +19,28 @@ import (
 const maxPassphraseLineBytes = 4096
 
 func readStdinLineUnbuffered() (string, error) {
-	line, err := storage.ReadBoundedLine(bufio.NewReaderSize(os.Stdin, maxPassphraseLineBytes+1), maxPassphraseLineBytes)
-	if errors.Is(err, storage.ErrLineTooLong) {
-		return "", fmt.Errorf("passphrase input exceeds %d bytes", maxPassphraseLineBytes)
+	// Read byte-by-byte so a piped confirmation line is never over-buffered and discarded.
+	var buf []byte
+	var b [1]byte
+	for {
+		n, err := os.Stdin.Read(b[:])
+		if n > 0 {
+			if b[0] == '\n' {
+				break
+			}
+			if len(buf) >= maxPassphraseLineBytes {
+				return "", fmt.Errorf("passphrase input exceeds %d bytes", maxPassphraseLineBytes)
+			}
+			buf = append(buf, b[0])
+		}
+		if err != nil {
+			if err == io.EOF {
+				break
+			}
+			return "", err
+		}
 	}
-	if err != nil && !errors.Is(err, io.EOF) {
-		return "", err
-	}
-	return strings.TrimRight(string(line), "\r\n"), nil
+	return strings.TrimRight(string(buf), "\r"), nil
 }
 
 func readHiddenSecret(prompt string, out io.Writer) (string, error) {
@@ -47,12 +59,19 @@ func readHiddenSecret(prompt string, out io.Writer) (string, error) {
 	return readStdinLineUnbuffered()
 }
 
-func resolvePassphraseForUnlock(prompt string, out io.Writer) (string, error) {
-	envName := strings.TrimSpace(pqcPassphraseEnvFlag)
-	if envName == "" {
-		envName = "LOOP_PQC_PASSPHRASE"
+func passphraseEnvName() string {
+	if name := strings.TrimSpace(pqcPassphraseEnvFlag); name != "" {
+		return name
 	}
-	if v := os.Getenv(envName); v != "" {
+	return "LOOP_PQC_PASSPHRASE"
+}
+
+func passphraseFromEnv() string {
+	return os.Getenv(passphraseEnvName())
+}
+
+func resolvePassphraseForUnlock(prompt string, out io.Writer) (string, error) {
+	if v := passphraseFromEnv(); v != "" {
 		return v, nil
 	}
 	return readHiddenSecret(prompt, out)
@@ -108,8 +127,8 @@ func prepareStartupPQC(cmd *cobra.Command, configDir string, noninteractive bool
 	if err != nil {
 		return noop, err
 	}
-	if noninteractive && os.Getenv(strings.TrimSpace(pqcPassphraseEnvFlag)) == "" && os.Getenv("LOOP_PQC_PASSPHRASE") == "" && !term.IsTerminal(int(os.Stdin.Fd())) {
-		return noop, fmt.Errorf("PQC vault requires unlock passphrase (set %s or run interactively)", pqcPassphraseEnvFlag)
+	if noninteractive && passphraseFromEnv() == "" && !term.IsTerminal(int(os.Stdin.Fd())) {
+		return noop, fmt.Errorf("PQC vault requires unlock passphrase (set %s or run interactively)", passphraseEnvName())
 	}
 	pass, err := resolvePassphraseForUnlock("PQC vault passphrase: ", cmd.ErrOrStderr())
 	if err != nil {
@@ -167,7 +186,7 @@ func newCryptCommand() *cobra.Command {
 			if err != nil {
 				return err
 			}
-			if os.Getenv(strings.TrimSpace(pqcPassphraseEnvFlag)) == "" && os.Getenv("LOOP_PQC_PASSPHRASE") == "" {
+			if passphraseFromEnv() == "" {
 				confirm, err := readHiddenSecret("Confirm PQC vault passphrase: ", cmd.ErrOrStderr())
 				if err != nil {
 					return err

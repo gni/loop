@@ -6,12 +6,12 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 
 	"github.com/gni/loop/pkg/agent"
 	"github.com/gni/loop/pkg/terminal"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 func RunInteractiveToolsConfig(a *agent.Agent, theme style.UITheme, rlInput io.Reader, rlOutput io.Writer) error {

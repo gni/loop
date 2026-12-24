@@ -2,6 +2,7 @@ package history
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -10,7 +11,6 @@ import (
 	"github.com/gni/loop/pkg/ui"
 	"github.com/gni/loop/pkg/ui/render/chrome"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 const queueMenuMaxVisible = 10

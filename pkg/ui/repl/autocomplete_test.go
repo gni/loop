@@ -144,7 +144,7 @@ func TestCommandHelpAndPaste(t *testing.T) {
 
 func TestActiveCommands(t *testing.T) {
 	reader := &interceptor.KeyInterceptorReader{Agent: completionAgent(t)}
-	for _, input := range []string{"/cancel", "/stop", "/stop job42", "/queues", "/kill", "/taskstop", "/guide plan", "/thinking high", "/themes list"} {
+	for _, input := range []string{"/cancel", "/stop", "/stop job42", "/queues", "/kill", "/taskstop", "/guide plan", "/themes list"} {
 		aborted := false
 		var notice string
 		handled := handleActiveTurnSlashCommand(reader, strings.Fields(input), nil, func(_ func(), clear bool) { aborted = clear }, func(msg string) { notice = msg })
@@ -152,6 +152,15 @@ func TestActiveCommands(t *testing.T) {
 		if aborted != wantAbort || handled != (wantAbort || input == "/queues") || (input == "/queues" && !strings.Contains(notice, "empty")) {
 			t.Errorf("%s: handled=%t, aborted=%t, notice=%q", input, handled, aborted, notice)
 		}
+	}
+
+	// Live reasoning effort update via /thinking applies immediately without queueing.
+	var thinkNotice string
+	if !handleActiveTurnSlashCommand(reader, []string{"/thinking", "high"}, nil, func(_ func(), _ bool) {}, func(msg string) { thinkNotice = msg }) {
+		t.Fatal("expected /thinking high to be handled immediately during active turn")
+	}
+	if live := reader.Agent.LiveSettings(); live.ReasoningEffort != "high" || !live.ShowThinking || !strings.Contains(thinkNotice, "high") {
+		t.Fatalf("after /thinking high: effort=%q showThinking=%v notice=%q", live.ReasoningEffort, live.ShowThinking, thinkNotice)
 	}
 
 	// Live currency update must apply immediately without queueing.

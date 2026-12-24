@@ -287,7 +287,7 @@ func (h *ChatHistory) handleChromeClick(target chrome.HoverTarget) (bool, []byte
 		}
 		return true, nil
 	case chrome.HoverReasoningBadge:
-		order := []string{"off", "low", "medium", "high", "max"}
+		order := []string{"off", "minimal", "low", "medium", "high", "xhigh", "max"}
 		if err := h.a.UpdateLiveSettings(func(next *agent.LiveSettings) {
 			cur := strings.ToLower(strings.TrimSpace(next.ReasoningEffort))
 			if cur == "" || cur == "none" {
@@ -301,6 +301,7 @@ func (h *ChatHistory) handleChromeClick(target chrome.HoverTarget) (bool, []byte
 				}
 			}
 			next.ReasoningEffort = order[nextIdx]
+			next.ShowThinking = next.ReasoningEffort != "off"
 		}); err != nil {
 			return false, nil
 		}
@@ -381,8 +382,8 @@ func (h *ChatHistory) handleChromeClick(target chrome.HoverTarget) (bool, []byte
 			return true, nil
 		}
 		if h.reader.IsAtMainPrompt.Load() && !h.reader.ActiveTurn.Load() {
-			h.reader.SetPendingLineReplace("/subagents")
-			return true, append([]byte(string(interceptor.PromptReplaceLineKey)), '\r')
+			h.reader.PendingSubagentsModal.Store(true)
+			return true, []byte{'\r'}
 		}
 		if h.reader.OnOpenSubagentsModal != nil {
 			h.reader.OnOpenSubagentsModal()

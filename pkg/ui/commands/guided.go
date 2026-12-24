@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/gni/loop/pkg/agent"
+	"github.com/gni/loop/pkg/config"
 	"github.com/gni/loop/pkg/db"
 	"github.com/gni/loop/pkg/domain/message"
 	"github.com/gni/loop/pkg/ui"
@@ -62,7 +63,7 @@ func handleGuidedCommand(
 		}
 		return
 	default:
-		fmt.Fprintln(w, "usage: /guided [on | off | status | approve]")
+		fmt.Fprintln(w, "usage: /guided [on | off | status | plan | approve]")
 		return
 	}
 
@@ -74,6 +75,51 @@ func handleGuidedCommand(
 		stateStr = "enabled"
 	}
 	fmt.Fprintf(w, "guided mode %s.\n", stateStr)
+	live := a.LiveSettings()
+	ui.DrawStaticPromptSeparator(os.Stderr, live.ShowThinking, live.ReasoningEffort, *theme)
+	ui.DrawStatusBar(os.Stderr, *theme)
+	if kiReader != nil {
+		ui.RefreshConsoleAfterTurn(os.Stderr, a, kiReader)
+	}
+}
+
+func handleAutoCommand(
+	a *agent.Agent,
+	parts []string,
+	theme *style.UITheme,
+	w io.Writer,
+	kiReader *interceptor.KeyInterceptorReader,
+) {
+	if a == nil {
+		return
+	}
+	var enabled bool
+	hasArg := len(parts) > 1
+	if hasArg {
+		var err error
+		enabled, err = config.ParseBoolValue(parts[1])
+		if err != nil {
+			fmt.Fprintln(w, "usage: /auto [on | off]")
+			return
+		}
+	}
+	if err := a.UpdateLiveSettings(func(next *agent.LiveSettings) {
+		if !hasArg {
+			enabled = !next.AutoApprove
+		}
+		next.AutoApprove = enabled
+	}); err != nil {
+		fmt.Fprintln(w, err)
+		return
+	}
+	if a.ConfigPath != "" {
+		saveConfigUpdate(a, w)
+	}
+	stateStr := "disabled"
+	if enabled {
+		stateStr = "enabled"
+	}
+	fmt.Fprintf(w, "auto-approve %s.\n", stateStr)
 	live := a.LiveSettings()
 	ui.DrawStaticPromptSeparator(os.Stderr, live.ShowThinking, live.ReasoningEffort, *theme)
 	ui.DrawStatusBar(os.Stderr, *theme)
@@ -144,11 +190,19 @@ func handleUndoCommand(
 		}
 	}
 
-	if history := ui.GetUI().GetChatHistory(); history != nil {
-		ui.MarkSessionReloaded()
-	} else if kiReader != nil {
-		ui.RedrawScreen(w, a, kiReader)
+	notice := fmt.Sprintf("undid last turn: %q (%d message(s) removed, %d remaining).", userPreview, removedCount, len(*messages))
+	if a.TurnBackupCount() > 0 {
+		notice += " (file backups remain; run /rollback list to inspect or switch backups)"
 	}
 
-	fmt.Fprintf(w, "undid last turn: %q (%d message(s) removed, %d remaining).\n", userPreview, removedCount, len(*messages))
+	if history := ui.GetUI().GetChatHistory(); history != nil {
+		history.SetNotice(notice)
+		ui.MarkSessionReloaded()
+		return
+	}
+	if kiReader != nil {
+		ui.RedrawScreenWithNotice(w, a, kiReader, notice)
+		return
+	}
+	fmt.Fprintln(w, notice)
 }

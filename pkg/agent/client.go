@@ -15,6 +15,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/gni/loop/pkg/buildinfo"
 	"github.com/gni/loop/pkg/config"
 	"github.com/gni/loop/pkg/domain/limits"
 	"github.com/gni/loop/pkg/process"
@@ -550,7 +551,7 @@ func (c *mcpClient) handshake() error {
 		"capabilities":    map[string]any{},
 		"clientInfo": map[string]string{
 			"name":    "loop-client",
-			"version": "1.0.0",
+			"version": buildinfo.Version,
 		},
 	}
 

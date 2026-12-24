@@ -15,9 +15,9 @@ func (s *Session) event(event agent.Event) error {
 	return s.eventContext(ctx, event)
 }
 
-func (s *Session) eventContext(_ context.Context, event agent.Event) error {
+func (s *Session) eventContext(ctx context.Context, event agent.Event) error {
 	if event.Type == "tool_execution_end" && event.ToolCall != nil && event.ToolCall.Function.Name == "todo" && !event.IsError {
-		if err := s.persistSettings(); err != nil {
+		if err := s.persistSettingsForContext(ctx, s.ID); err != nil {
 			return err
 		}
 	}

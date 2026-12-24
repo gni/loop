@@ -75,18 +75,6 @@ func (gc *GuidedController) IsPlanApproved() bool {
 	return gc.planApproved
 }
 
-func (gc *GuidedController) ResetForNewUserTurn(todos []domaintool.TodoItem) {
-	if gc == nil {
-		return
-	}
-	gc.mu.Lock()
-	defer gc.mu.Unlock()
-	if !gc.enabled {
-		return
-	}
-	gc.resetCompletedPlanLocked(todos)
-}
-
 // BeginTask keeps approval with its task, including explicit continuations.
 func (gc *GuidedController) BeginTask(taskID string, todos []domaintool.TodoItem) {
 	if gc == nil {
@@ -133,14 +121,6 @@ func (gc *GuidedController) resetPlanApprovalLocked() {
 	gc.phase = GuidedPhaseExplore
 	gc.planApproved = false
 	gc.planKey = ""
-}
-
-func (gc *GuidedController) CheckToolAllowed(a *Agent, toolName string) (bool, error) {
-	var todos []domaintool.TodoItem
-	if a != nil {
-		todos = currentTaskPlan(a.Context(), a.GetTodos)
-	}
-	return gc.CheckPlanAllowed(todos, toolName)
 }
 
 // CheckPlanAllowed uses the calling agent's plan rather than shared base state.

@@ -99,10 +99,6 @@ func runListDirectory(ctx domaintool.AgentContext, args listArgs) (string, error
 	return listDirectoryTreeWithLimits(ctx.Context(), safePath, ctx.GetWorkspaceRoot(), depth, bounds.ListMaxEntries, offset, bounds)
 }
 
-func ListDirectoryTreeContext(ctx context.Context, dirPath, workspaceRoot string, maxDepth, maxEntries, offset int) (string, error) {
-	return listDirectoryTreeWithLimits(ctx, dirPath, workspaceRoot, maxDepth, maxEntries, offset, limits.Current())
-}
-
 func listDirectoryTreeWithLimits(ctx context.Context, dirPath, workspaceRoot string, maxDepth, maxEntries, offset int, bounds limits.Limits) (string, error) {
 	if err := ctx.Err(); err != nil {
 		return "", err

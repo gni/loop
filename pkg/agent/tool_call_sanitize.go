@@ -93,7 +93,7 @@ func sanitizeToolArgField(normName, key, val string) (string, bool) {
 	}
 	lowerKey := strings.ToLower(strings.TrimSpace(key))
 	switch normName {
-	case "read", "list_directory", "write", "edit", "delete":
+	case "read", "list_directory", "write", "edit":
 		if isPathArgKey(key, lowerKey) {
 			return filetool.SanitizeLeakedToolPath(val)
 		}

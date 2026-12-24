@@ -1,6 +1,7 @@
 package history
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -8,7 +9,6 @@ import (
 	"github.com/gni/loop/pkg/ui/interceptor"
 	"github.com/gni/loop/pkg/ui/render/chrome"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 const (

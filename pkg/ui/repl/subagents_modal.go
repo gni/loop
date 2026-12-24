@@ -73,13 +73,16 @@ func formatSubagentTokensSummary(rec agent.SubagentRunRecord) string {
 	return usedStr + " tok"
 }
 
-func runSubagentsInspector(a *agent.Agent, in io.Reader, out io.Writer) error {
+func runSubagentsInspector(ctx context.Context, a *agent.Agent, in io.Reader, out io.Writer) error {
 	if a == nil {
 		return nil
 	}
-	return interactive.RunAltScreenSession(context.Background(), in, out, func(sr *interactive.SessionReader, signals chan os.Signal) error {
-		_, _ = io.WriteString(out, terminal.HideCursor)
-		defer io.WriteString(out, terminal.ShowCursor)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return interactive.RunAltScreenSession(ctx, in, out, func(sr *interactive.SessionReader, signals chan os.Signal) error {
+		_, _ = io.WriteString(out, terminal.HideCursor+terminal.EnableMouseMotionTracking)
+		defer io.WriteString(out, "\x1b[?1003l"+terminal.ShowCursor)
 
 		selected := 0
 		detailID := ""
@@ -88,19 +91,28 @@ func runSubagentsInspector(a *agent.Agent, in io.Reader, out io.Writer) error {
 		collapse := a.LiveSettings().CollapseResults
 		lastMaxScroll := 0
 		listStart := 0
+		listVisibleCount := 0
 		hintRow := 1
 		hintStartCol := 0
 		hoverClose := false
 		hoverListIdx := -1
-		lastPointer := ""
-		setPointer := func(shape string) {
-			if shape == lastPointer {
+		pointerActive := false
+		setPointer := func(pointer bool) {
+			if pointer == pointerActive {
 				return
 			}
-			lastPointer = shape
-			_, _ = io.WriteString(out, "\x1b]22;"+shape+"\x1b\\")
+			pointerActive = pointer
+			if pointer {
+				_, _ = io.WriteString(out, terminal.PointerShapePointer)
+			} else {
+				_, _ = io.WriteString(out, terminal.PointerShapeReset)
+			}
 		}
-		defer setPointer("default")
+		defer func() {
+			if pointerActive {
+				_, _ = io.WriteString(out, terminal.PointerShapeReset)
+			}
+		}()
 		var runs []agent.SubagentRunRecord
 
 		type detailCacheKey struct {
@@ -204,6 +216,7 @@ func runSubagentsInspector(a *agent.Agent, in io.Reader, out io.Writer) error {
 			bodyH := max(1, termH-4)
 			if len(runs) == 0 {
 				listStart = 0
+				listVisibleCount = 0
 				rows = append(rows, "", "  "+mutedStyle.Render("No subagent runs in this session yet."))
 			} else {
 				start := 0
@@ -212,6 +225,7 @@ func runSubagentsInspector(a *agent.Agent, in io.Reader, out io.Writer) error {
 				}
 				listStart = start
 				end := min(len(runs), start+bodyH)
+				listVisibleCount = end - start
 				avail := max(10, termW-4)
 				for i := start; i < end; i++ {
 					rec := runs[i]
@@ -302,7 +316,6 @@ func runSubagentsInspector(a *agent.Agent, in io.Reader, out io.Writer) error {
 			}
 			mutedStyle := style.NewStyle().Foreground(activeTheme.TextMuted)
 			var buf bytes.Buffer
-			buf.WriteString("\x1b[?25l")
 			if len(rec.Transcript) > 0 {
 				var hooks render.HistoryRenderHooks
 				if live.MarkdownRender {
@@ -327,8 +340,7 @@ func runSubagentsInspector(a *agent.Agent, in io.Reader, out io.Writer) error {
 					fmt.Fprintln(&buf, mutedStyle.Render("Waiting for subagent output…"))
 				}
 			}
-			raw := strings.TrimPrefix(buf.String(), "\x1b[?25l")
-			cachedLines = scrollback.ChatHistoryRows(raw, max(1, termW))
+			cachedLines = scrollback.ChatHistoryRows(buf.String(), max(1, termW))
 			cachedDetailKey = key
 			return rec, cachedLines, true
 		}
@@ -384,7 +396,11 @@ func runSubagentsInspector(a *agent.Agent, in io.Reader, out io.Writer) error {
 			if !collapse {
 				foldLabel = "collapse"
 			}
-			footer := fmt.Sprintf("  ↑↓/jk/wheel scroll (%d-%d/%d) · c/Ctrl+O %s · Esc back · q close", scroll+1, end, len(allLines), foldLabel)
+			rangeLabel := fmt.Sprintf("%d-%d/%d", scroll+1, end, len(allLines))
+			if len(allLines) == 0 {
+				rangeLabel = "0/0"
+			}
+			footer := fmt.Sprintf("  ↑↓/jk/wheel scroll (%s) · c/Ctrl+O %s · Esc back · q close", rangeLabel, foldLabel)
 			rows = append(rows, borderStyle.Render(strings.Repeat("─", max(1, termW))))
 			rows = append(rows, mutedStyle.Render(style.TruncateCells(footer, max(1, termW-1))))
 			flushRows(rows, termW, termH)
@@ -439,17 +455,13 @@ func runSubagentsInspector(a *agent.Agent, in io.Reader, out io.Writer) error {
 				if mev.IsMotion() {
 					nextClose := mev.Y == hintRow && mev.X >= hintStartCol
 					nextIdx := -1
-					if detailID == "" && !nextClose && mev.Y >= 3 {
+					if detailID == "" && !nextClose && mev.Y >= 3 && mev.Y < 3+listVisibleCount {
 						idx := listStart + (mev.Y - 3)
 						if idx >= 0 && idx < len(runs) {
 							nextIdx = idx
 						}
 					}
-					if nextClose || nextIdx >= 0 {
-						setPointer("pointer")
-					} else {
-						setPointer("default")
-					}
+					setPointer(nextClose || nextIdx >= 0)
 					if nextClose != hoverClose || nextIdx != hoverListIdx {
 						hoverClose = nextClose
 						hoverListIdx = nextIdx
@@ -493,9 +505,10 @@ func runSubagentsInspector(a *agent.Agent, in io.Reader, out io.Writer) error {
 						detailID = ""
 						hoverClose = false
 						hoverListIdx = -1
+						setPointer(false)
 						return false, true, true
 					}
-					if detailID == "" && mev.Y >= 3 {
+					if detailID == "" && mev.Y >= 3 && mev.Y < 3+listVisibleCount {
 						idx := listStart + (mev.Y - 3)
 						if idx >= 0 && idx < len(runs) {
 							selected = idx
@@ -503,6 +516,7 @@ func runSubagentsInspector(a *agent.Agent, in io.Reader, out io.Writer) error {
 							scroll = 0
 							hoverClose = false
 							hoverListIdx = -1
+							setPointer(false)
 							followBottom = runs[idx].Status == "running" || runs[idx].Status == "queued"
 							return false, true, true
 						}
@@ -629,15 +643,41 @@ func runSubagentsInspector(a *agent.Agent, in io.Reader, out io.Writer) error {
 	}, nil)
 }
 
+func subagentsInspectorContext(kiReader *interceptor.KeyInterceptorReader, a *agent.Agent) context.Context {
+	if kiReader != nil && kiReader.InputContext != nil {
+		return kiReader.InputContext
+	}
+	if a != nil && a.Lifetime != nil {
+		return a.Lifetime
+	}
+	return context.Background()
+}
+
 func openSubagentsInspectorSync(kiReader *interceptor.KeyInterceptorReader) {
 	if kiReader == nil || kiReader.Agent == nil {
 		return
 	}
 	a := kiReader.Agent
-	in, out, cleanup := interactive.GetInteractiveIO(kiReader)
-	defer cleanup()
-	_ = runSubagentsInspector(a, in, out)
+	var runErr error
+	func() {
+		in, out, cleanup := interactive.GetInteractiveIO(kiReader)
+		defer cleanup()
+		ui.ShutdownStatusBar(os.Stderr)
+		runErr = runSubagentsInspector(subagentsInspectorContext(kiReader, a), a, in, out)
+		ui.InitStatusBar(os.Stderr)
+	}()
 	ui.RestoreAfterModal(os.Stderr, a, kiReader)
+	if runErr != nil {
+		runs := a.SubagentRuns()
+		if len(runs) == 0 {
+			fmt.Fprintln(os.Stderr, "no subagent runs in this session.")
+		} else {
+			for _, rec := range runs {
+				fmt.Fprintf(os.Stderr, "  %s %s [%s · %s · step %d · %s]\n", rec.ID, rec.Name, rec.TaskKind, rec.Status, rec.Step, formatSubagentTokensSummary(rec))
+			}
+		}
+		return
+	}
 	if history := ui.GetUI().GetChatHistory(); history != nil && !a.LiveSettings().NativeScroll {
 		history.RepaintTurns()
 	} else {
@@ -647,7 +687,7 @@ func openSubagentsInspectorSync(kiReader *interceptor.KeyInterceptorReader) {
 
 func openActiveTurnSubagentsInspector(kiReader *interceptor.KeyInterceptorReader, showNotice func(string)) {
 	withActiveTurnModal(kiReader, showNotice, func(a *agent.Agent, _ style.UITheme, in io.Reader, out io.Writer) string {
-		if err := runSubagentsInspector(a, in, out); err != nil {
+		if err := runSubagentsInspector(subagentsInspectorContext(kiReader, a), a, in, out); err != nil {
 			return fmt.Sprintf("subagents viewer failed: %v", err)
 		}
 		return ""

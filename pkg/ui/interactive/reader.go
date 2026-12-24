@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -18,7 +19,6 @@ import (
 	"github.com/gni/loop/pkg/terminal"
 	"github.com/gni/loop/pkg/ui/input"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 type ReadResult struct {

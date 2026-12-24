@@ -313,10 +313,10 @@ func (t *bashTool) runBashForeground(
 func formatBashCommandResult(stdout, stderr *process.Buffer, err error, timeoutCtx context.Context, timeout time.Duration) (string, error) {
 	output := cleanShellOutput(stdout.String())
 	errOutput := cleanShellOutput(stderr.String())
-	if stdout.Overflow {
+	if stdout.Overflowed() {
 		output += "\n[stdout capture limit reached at 8 MiB; middle output omitted]\n"
 	}
-	if stderr.Overflow {
+	if stderr.Overflowed() {
 		errOutput += "\n[stderr capture limit reached at 8 MiB; middle output omitted]\n"
 	}
 	combined := output

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -21,7 +22,6 @@ import (
 	"github.com/gni/loop/pkg/ui/render/chrome"
 	"github.com/gni/loop/pkg/ui/render/scrollback"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 // ChatHistory owns the rendered chat document. ui.TerminalMu protects the buffer,

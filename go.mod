@@ -3,7 +3,7 @@ module github.com/gni/loop
 go 1.26.1
 
 require (
-	github.com/alecthomas/chroma/v3 v3.0.0-alpha.5
+	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/cloudflare/circl v1.6.5
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/spf13/cobra v1.10.2

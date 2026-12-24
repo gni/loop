@@ -490,7 +490,9 @@ func (a *Agent) runCompressionSummaryAttempt(
 	select {
 	case <-drained:
 	case <-time.After(2 * time.Second):
+		writeMu.Lock()
 		abandoned.Store(true)
+		writeMu.Unlock()
 	}
 	if callErr == nil && (!hasUsableAssistantResponse(msg) || strings.TrimSpace(msg.Content) == "" || len(msg.ToolCalls) > 0) {
 		callErr = ErrEmptyResponse

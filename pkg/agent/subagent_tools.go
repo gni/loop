@@ -269,10 +269,6 @@ func formatSubagentsOverview(a *Agent) string {
 	return strings.TrimSpace(b.String())
 }
 
-func FormatSubagentTranscript(rec SubagentRunRecord) string {
-	return FormatSubagentTranscriptIn(rec, "")
-}
-
 func FormatSubagentTranscriptIn(rec SubagentRunRecord, currency string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "Subagent run %s (%s)\n", rec.ID, rec.Name)

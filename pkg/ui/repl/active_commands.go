@@ -2,12 +2,14 @@ package repl
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"time"
 
@@ -23,7 +25,6 @@ import (
 	"github.com/gni/loop/pkg/ui/render"
 	"github.com/gni/loop/pkg/ui/slash"
 	"github.com/gni/loop/pkg/ui/style"
-	"slices"
 )
 
 // handleActiveTurnSlashCommand runs local control and live-settings slash
@@ -81,44 +82,48 @@ func handleActiveTurnSlashCommand(
 		kiReader.RedrawTypeAhead()
 		return true
 
-	case "/thinking", "/guided", "/auto":
-		return handleActiveTurnBoolToggle(kiReader, cmd, parts[1:], showNotice)
-
-	case "/effort":
+	case "/thinking", "/effort":
 		if len(parts) < 2 {
-			kiReader.HandleCtrlR()
-			showNotice("reasoning effort: " + a.LiveSettings().ReasoningEffort)
+			live := a.LiveSettings()
+			showNotice(fmt.Sprintf("reasoning effort: %s (show thinking: %v)", live.ReasoningEffort, live.ShowThinking))
 			return true
 		}
-		effort, err := config.ParseReasoningEffort(parts[1])
+		arg := strings.ToLower(strings.TrimSpace(parts[1]))
+		if arg == "on" || arg == "true" || arg == "1" {
+			return handleActiveTurnBoolToggle(kiReader, "/thinking", parts[1:], showNotice)
+		}
+		effort, err := config.ParseReasoningEffort(arg)
 		if err != nil {
 			showNotice(err.Error())
 			return true
 		}
 		if err := a.UpdateLiveSettings(func(next *agent.LiveSettings) {
 			next.ReasoningEffort = effort
+			next.ShowThinking = effort != "off"
 		}); err != nil {
 			showNotice(err.Error())
 			return true
 		}
-		if saveErr := a.SaveConfig(); saveErr != nil {
-			refreshActiveTurnChrome(kiReader)
-			showNotice(fmt.Sprintf("reasoning effort: %s (could not save: %v)", effort, saveErr))
-			return true
-		}
+		saveErr := a.SaveConfig()
 		refreshActiveTurnChrome(kiReader)
-		showNotice("reasoning effort: " + effort)
+		if saveErr != nil {
+			showNotice(fmt.Sprintf("reasoning effort: %s (could not save: %v)", effort, saveErr))
+		} else {
+			showNotice(fmt.Sprintf("reasoning effort: %s (show thinking: %v)", effort, effort != "off"))
+		}
 		return true
+
+	case "/guided", "/auto":
+		return handleActiveTurnBoolToggle(kiReader, cmd, parts[1:], showNotice)
 
 	case "/theme":
 		if len(parts) == 1 {
-			kiReader.HandleCtrlY()
-			showNotice("theme: " + a.LiveSettings().Theme)
+			showNotice(fmt.Sprintf("theme: %s (use /theme <name> or Ctrl+Y to cycle)", a.LiveSettings().Theme))
 			return true
 		}
 		canon := style.CanonicalThemeName(parts[1])
 		if canon == "" {
-			// Theme management commands need the full terminal after this turn.
+			// Other /theme arguments (e.g. list, next, prev) run after this turn.
 			return false
 		}
 		if err := a.UpdateLiveSettings(func(next *agent.LiveSettings) {
@@ -268,8 +273,7 @@ func handleActiveTurnBoolToggle(kiReader *interceptor.KeyInterceptorReader, cmd 
 		var err error
 		enabled, err = config.ParseBoolValue(args[0])
 		if err != nil {
-			// Queue /guided plan and /thinking high for the idle dispatcher.
-			// Only /auto is exclusive to active turns.
+			// Queue /guided subcommands (such as /guided plan) for the idle dispatcher.
 			if cmd != "/auto" {
 				return false
 			}
@@ -648,96 +652,110 @@ func openActiveTurnProviderModal(kiReader *interceptor.KeyInterceptorReader, sho
 func openActiveTurnStatsModal(kiReader *interceptor.KeyInterceptorReader, showNotice func(string)) {
 	render.RefreshStatsSessions()
 	withActiveTurnModal(kiReader, showNotice, func(a *agent.Agent, _ style.UITheme, input io.Reader, output io.Writer) string {
-		sr := interactive.NewSessionReader(input)
-		defer sr.Close()
-
-		terminal.Default().EnterAltScreen(output)
-		defer terminal.Default().ExitAltScreen(output)
-		_, _ = io.WriteString(output, terminal.HideCursor)
-		defer io.WriteString(output, terminal.ShowCursor)
-
-		scroll := 0
-		lastMaxScroll := 0
-		draw := func() {
-			live := a.LiveSettings()
-			activeTheme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
-			msgs, _ := a.SessionMessagesSnapshot()
-			var buf bytes.Buffer
-			render.RenderStats(&buf, a, msgs, activeTheme)
-			allLines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
-			_, termH := ui.GetTerminalSize()
-			if termH <= 0 {
-				termH = 32
-			}
-			viewH := max(1, termH-2)
-			maxScroll := max(0, len(allLines)-viewH)
-			lastMaxScroll = maxScroll
-			scroll = max(0, min(scroll, maxScroll))
-			end := min(len(allLines), scroll+viewH)
-			var frame strings.Builder
-			for _, line := range allLines[scroll:end] {
-				frame.WriteString(line)
-				frame.WriteString("\r\n")
-			}
-			muted := style.NewStyle().Foreground(activeTheme.TextMuted)
-			footer := "  Esc / q / Enter close · refreshes live"
-			if maxScroll > 0 {
-				footer = fmt.Sprintf("  ↑↓/jk scroll (%d-%d/%d) · Esc / q / Enter close · refreshes live", scroll+1, end, len(allLines))
-			}
-			frame.WriteString(muted.Render(footer))
-			_, _ = io.WriteString(output, terminal.BeginSyncOutput+"\x1b[H\x1b[2J"+frame.String()+terminal.EndSyncOutput)
+		ctx := context.Background()
+		if kiReader != nil && kiReader.InputContext != nil {
+			ctx = kiReader.InputContext
+		} else if a != nil && a.Lifetime != nil {
+			ctx = a.Lifetime
 		}
+		err := interactive.RunAltScreenSession(ctx, input, output, func(sr *interactive.SessionReader, signals chan os.Signal) error {
+			_, _ = io.WriteString(output, terminal.HideCursor)
+			defer io.WriteString(output, terminal.ShowCursor)
 
-		draw()
-		keyCh := make(chan string, 8)
-		go func() {
-			defer close(keyCh)
+			scroll := 0
+			lastMaxScroll := 0
+			draw := func() {
+				live := a.LiveSettings()
+				activeTheme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
+				msgs, _ := a.SessionMessagesSnapshot()
+				var buf bytes.Buffer
+				render.RenderStats(&buf, a, msgs, activeTheme)
+				allLines := strings.Split(strings.TrimRight(buf.String(), "\n"), "\n")
+				_, termH := ui.GetTerminalSize()
+				if termH <= 0 {
+					termH = 32
+				}
+				viewH := max(1, termH-2)
+				maxScroll := max(0, len(allLines)-viewH)
+				lastMaxScroll = maxScroll
+				scroll = max(0, min(scroll, maxScroll))
+				end := min(len(allLines), scroll+viewH)
+				var frame strings.Builder
+				for _, line := range allLines[scroll:end] {
+					frame.WriteString(line)
+					frame.WriteString("\r\n")
+				}
+				muted := style.NewStyle().Foreground(activeTheme.TextMuted)
+				footer := "  Esc / q / Enter close · refreshes live"
+				if maxScroll > 0 {
+					footer = fmt.Sprintf("  ↑↓/jk scroll (%d-%d/%d) · Esc / q / Enter close · refreshes live", scroll+1, end, len(allLines))
+				}
+				frame.WriteString(muted.Render(footer))
+				_, _ = io.WriteString(output, terminal.BeginSyncOutput+"\x1b[H\x1b[2J"+frame.String()+terminal.EndSyncOutput)
+			}
+
+			draw()
+			keyCh := make(chan string, 8)
+			go func() {
+				defer close(keyCh)
+				for {
+					key, resized, err := sr.ReadKeyOrResize(signals)
+					if err != nil {
+						return
+					}
+					if resized {
+						terminal.RefreshDimensions()
+						keyCh <- ""
+						continue
+					}
+					keyCh <- string(key)
+				}
+			}()
+			ticker := time.NewTicker(500 * time.Millisecond)
+			defer ticker.Stop()
 			for {
-				key, _, err := sr.ReadKeyOrResize(nil)
-				if err != nil {
-					return
-				}
-				keyCh <- string(key)
-			}
-		}()
-		ticker := time.NewTicker(500 * time.Millisecond)
-		defer ticker.Stop()
-		for {
-			select {
-			case key, ok := <-keyCh:
-				if !ok {
-					return ""
-				}
-				switch key {
-				case "\x1b", "q", "Q", "\r", "\n", "\x03", "\x04":
-					return ""
-				case "\x1b[A", "\x1bOA", "k":
-					if scroll > 0 {
-						scroll--
+				select {
+				case key, ok := <-keyCh:
+					if !ok {
+						return nil
+					}
+					switch key {
+					case "":
+						draw()
+					case "\x1b", "q", "Q", "\r", "\n", "\x03", "\x04":
+						return nil
+					case "\x1b[A", "\x1bOA", "k":
+						if scroll > 0 {
+							scroll--
+							draw()
+						}
+					case "\x1b[B", "\x1bOB", "j":
+						if scroll < lastMaxScroll {
+							scroll++
+							draw()
+						}
+					case "\x1b[5~":
+						scroll = max(0, scroll-10)
+						draw()
+					case "\x1b[6~":
+						scroll = min(lastMaxScroll, scroll+10)
+						draw()
+					case "\x1b[H", "\x1bOH", "g":
+						scroll = 0
+						draw()
+					case "\x1b[F", "\x1bOF", "G":
+						scroll = lastMaxScroll
 						draw()
 					}
-				case "\x1b[B", "\x1bOB", "j":
-					if scroll < lastMaxScroll {
-						scroll++
-						draw()
-					}
-				case "\x1b[5~":
-					scroll = max(0, scroll-10)
-					draw()
-				case "\x1b[6~":
-					scroll = min(lastMaxScroll, scroll+10)
-					draw()
-				case "\x1b[H", "\x1bOH", "g":
-					scroll = 0
-					draw()
-				case "\x1b[F", "\x1bOF", "G":
-					scroll = lastMaxScroll
+				case <-ticker.C:
 					draw()
 				}
-			case <-ticker.C:
-				draw()
 			}
+		}, nil)
+		if err != nil {
+			return fmt.Sprintf("stats viewer failed: %v", err)
 		}
+		return ""
 	})
 }
 
