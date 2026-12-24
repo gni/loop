@@ -4,6 +4,12 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing semver git tag to build and publish (e.g. v1.0.0)"
+        required: true
+        type: string
 
 permissions: {}
 
@@ -14,32 +20,39 @@ jobs:
     timeout-minutes: 25
     permissions:
       contents: read
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
       - name: Validate release tag
+        id: tag
         env:
-          VERSION: ${{ github.ref_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          REF_NAME: ${{ github.ref_name }}
         run: |
           set -euo pipefail
+          VERSION="${INPUT_TAG:-${REF_NAME}}"
           if [[ ! "${VERSION}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
             echo "Refusing non-semver tag: ${VERSION}" >&2
             exit 1
           fi
+          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/tags/${{ steps.tag.outputs.version }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
 
       - name: Verify before release
         run: make check
 
       - name: Build release archives
         env:
-          VERSION: ${{ github.ref_name }}
+          VERSION: ${{ steps.tag.outputs.version }}
         run: |
           set -euo pipefail
           COMMIT="$(git rev-parse --short=12 HEAD)"
@@ -74,7 +87,7 @@ jobs:
 
           (cd dist && sha256sum loop_*.tar.gz loop_*.zip > checksums.txt)
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: release-dist
           path: dist/
@@ -89,7 +102,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           name: release-dist
           path: dist
@@ -102,10 +115,11 @@ jobs:
       - name: Publish GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
           set -euo pipefail
-          gh release create "${GITHUB_REF_NAME}" \
+          gh release create "${VERSION}" \
             --repo "${GITHUB_REPOSITORY}" \
-            --title "${GITHUB_REF_NAME}" \
+            --title "${VERSION}" \
             --generate-notes \
             dist/loop_*.tar.gz dist/loop_*.zip dist/checksums.txt
