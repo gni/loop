@@ -337,7 +337,7 @@ func (h *ChatHistory) snapshotPanelItems(mode inlinePanelMode) ([]chrome.QueueMe
 }
 
 func (h *ChatHistory) decorateQueueMenuLocked(rows []string) []string {
-	if !h.shouldRenderQueueMenuLocked() || len(rows) < 2 || h.buffer == nil {
+	if !h.shouldRenderQueueMenuLocked() || len(rows) < 3 || h.buffer == nil {
 		h.queueMenuHeaderRow = 0
 		h.queueMenuStartRow = 0
 		h.queueMenuEndRow = 0
@@ -356,9 +356,9 @@ func (h *ChatHistory) decorateQueueMenuLocked(rows []string) []string {
 		h.queueSelected = 0
 	}
 
-	// Cap the panel to at most half the chat viewport height (minus 1 for the header).
-	halfBudget := max(1, len(rows)/2-1)
-	maxVisible := min(queueMenuMaxVisible, min(halfBudget, max(1, len(rows)-1)))
+	// Cap the panel to at most half the chat viewport height (minus header and footer).
+	halfBudget := max(1, len(rows)/2-2)
+	maxVisible := min(queueMenuMaxVisible, min(halfBudget, max(1, len(rows)-2)))
 
 	live := h.a.LiveSettings()
 	theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
@@ -377,10 +377,14 @@ func (h *ChatHistory) decorateQueueMenuLocked(rows []string) []string {
 
 	out := slices.Clone(rows)
 	startIdx := len(out) - len(layout.Rows)
+	for i := 0; i < startIdx; i++ {
+		out[i] = style.DimBackdropRow(out[i])
+	}
 	for i, line := range layout.Rows {
 		out[startIdx+i] = line
 	}
-	// Terminal rows are 1-based; row 0 of layout.Rows is the header line, rows 1..VisibleCount are items.
+	// Terminal rows are 1-based; row 0 is header, rows 1..VisibleCount are items,
+	// and the last row is the closing bottom modal border.
 	h.queueMenuHeaderRow = startIdx + 1
 	h.queueMenuStartRow = startIdx + 2
 	h.queueMenuEndRow = startIdx + len(layout.Rows)
@@ -548,7 +552,7 @@ func (h *ChatHistory) handleQueueMenuWheel(delta, x, y int) bool {
 	if total == 0 {
 		return true
 	}
-	visCount := max(1, h.queueMenuEndRow-h.queueMenuStartRow+1)
+	visCount := max(1, h.queueMenuLayout.VisibleCount)
 	maxStart := max(0, total-visCount)
 	nextScroll := min(maxStart, max(0, h.queueScroll+delta))
 	nextSel := max(min(total-1, max(0, h.queueSelected+delta)), nextScroll)

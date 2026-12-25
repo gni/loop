@@ -225,6 +225,66 @@ func formatColorEscape(c *colorVal, isBG bool) string {
 	return string(out)
 }
 
+// RichBackgroundSequence returns an ANSI background escape for c on TrueColor
+// and ANSI-256 terminals, or "" on ANSI-16 / NO_COLOR terminals where subtle
+// surface tints would quantize poorly.
+func RichBackgroundSequence(c color.Color) string {
+	profile := detectColorProfile()
+	if profile != profileTrueColor && profile != profile256 {
+		return ""
+	}
+	return formatColorEscape(toColorVal(c), true)
+}
+
+// DimBackdropRow softens a chat viewport row rendered behind an open inline
+// modal by removing bold emphasis and forcing SGR faint/dim across all spans.
+func DimBackdropRow(line string) string {
+	if line == "" || detectColorProfile() == profileNone {
+		return line
+	}
+	var out strings.Builder
+	out.Grow(len(line) + 16)
+	var active, emitted SGRState
+	syncStyle := func() {
+		target := active
+		target.Bold = false
+		target.Dim = true
+		if target == emitted {
+			return
+		}
+		if !emitted.IsZero() {
+			out.WriteString("\x1b[0m")
+		}
+		var buf [64]byte
+		seq := target.AppendSequence(buf[:0])
+		out.Write(seq)
+		emitted = target
+	}
+	for i := 0; i < len(line); {
+		if line[i] == '\x1b' {
+			end := SkipAnsiEscape(line, i)
+			seq := line[i:end]
+			if strings.HasPrefix(seq, "\x1b[") && strings.HasSuffix(seq, "m") {
+				active.Apply(seq)
+			}
+			i = end
+			continue
+		}
+		syncStyle()
+		next := strings.IndexByte(line[i:], '\x1b')
+		if next < 0 {
+			out.WriteString(line[i:])
+			break
+		}
+		out.WriteString(line[i : i+next])
+		i += next
+	}
+	if !emitted.IsZero() {
+		out.WriteString("\x1b[0m")
+	}
+	return out.String()
+}
+
 // AppendRGBForeground appends the ANSI foreground escape sequence matching the
 // active terminal color profile directly into dst without heap allocations.
 // Reports false when color output is disabled (NO_COLOR or TERM=dumb).

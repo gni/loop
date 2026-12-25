@@ -82,6 +82,16 @@ func Color(hex string) colorVal {
 	return colorVal{255, 255, 255}
 }
 
+// IsLightColor reports whether c has perceived luminance above mid-gray.
+func IsLightColor(c color.Color) bool {
+	cv := toColorVal(c)
+	if cv == nil {
+		return false
+	}
+	lum := 0.2126*float64(cv.R) + 0.7152*float64(cv.G) + 0.0722*float64(cv.B)
+	return lum >= 128
+}
+
 // BlendColor linearly interpolates between colors a (t=0) and b (t=1).
 func BlendColor(a, b color.Color, t float64) color.Color {
 	ca, cb := toColorVal(a), toColorVal(b)

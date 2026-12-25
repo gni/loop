@@ -32,8 +32,9 @@ func RenderSlashMenuRows(
 	maxStart := max(0, len(items)-visibleCount)
 	visibleStart = min(max(0, visibleStart), maxStart)
 
-	borderStyle := style.NewStyle().Foreground(theme.Border)
-	headerLabelStyle := style.NewStyle().Foreground(theme.TextMuted).Bold(true)
+	modalBg, selectedBg, modalBorder := ModalSurfaceColors(theme)
+	borderStyle := style.NewStyle().Foreground(modalBorder)
+	headerLabelStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
 	counterStyle := style.NewStyle().Foreground(theme.TextMuted)
 
 	if headerTitle == "" {
@@ -119,14 +120,16 @@ func RenderSlashMenuRows(
 	descStyle := style.NewStyle().Foreground(theme.TextMuted)
 	divider := borderStyle.Render(" │ ")
 
-	rows = make([]string, 0, visibleCount+1)
-	rows = append(rows, headerLine)
+	rows = make([]string, 0, visibleCount+2)
+	rows = append(rows, PaintModalRow(headerLine, available, modalBg))
 
 	for i, it := range window {
 		isSelected := visibleStart+i == selected
+		rowBg := modalBg
 		prefix := "  "
 		cStyle, aStyle, dStyle := cmdStyle, argsStyle, descStyle
 		if isSelected {
+			rowBg = selectedBg
 			prefix = selIndicatorStyle.Render("▹ ")
 			cStyle, aStyle, dStyle = selCmdStyle, selArgsStyle, selDescStyle
 		}
@@ -154,7 +157,7 @@ func RenderSlashMenuRows(
 		}
 
 		if !showDivider {
-			rows = append(rows, prefix+cmdPart)
+			rows = append(rows, PaintModalRow(prefix+cmdPart, available, rowBg))
 			continue
 		}
 
@@ -172,7 +175,17 @@ func RenderSlashMenuRows(
 			descPart = dStyle.Render(desc)
 		}
 
-		rows = append(rows, prefix+cmdPart+pad+divider+descPart)
+		rows = append(rows, PaintModalRow(prefix+cmdPart+pad+divider+descPart, available, rowBg))
 	}
+
+	var footerLine string
+	if showDivider {
+		leftSpan := cmdColWidth + 3
+		rightSpan := max(0, available-leftSpan-1)
+		footerLine = borderStyle.Render(strings.Repeat("─", leftSpan) + "┴" + strings.Repeat("─", rightSpan))
+	} else {
+		footerLine = borderStyle.Render(strings.Repeat("─", available))
+	}
+	rows = append(rows, PaintModalRow(footerLine, available, modalBg))
 	return rows, visibleStart, visibleCount
 }

@@ -8,6 +8,7 @@ import (
 
 	"github.com/gni/loop/pkg/agent"
 	"github.com/gni/loop/pkg/config"
+	"github.com/gni/loop/pkg/ui/render/chrome"
 	"github.com/gni/loop/pkg/ui/render/scrollback"
 	"github.com/gni/loop/pkg/ui/style"
 )
@@ -82,5 +83,56 @@ func TestHoverUsesForegroundColorOnly(t *testing.T) {
 	}
 	if orig[1] != "⋮  3 lines hidden" {
 		t.Fatalf("decorateChatLocked must not mutate input slice")
+	}
+}
+
+func TestSlashModalSurfaceAndDimmedBackdrop(t *testing.T) {
+	if prev, ok := os.LookupEnv("NO_COLOR"); ok {
+		_ = os.Unsetenv("NO_COLOR")
+		t.Cleanup(func() { _ = os.Setenv("NO_COLOR", prev) })
+	}
+	t.Setenv("COLORTERM", "truecolor")
+	t.Setenv("TERM", "xterm-256color")
+	style.ResetColorProfileForTest()
+	t.Cleanup(style.ResetColorProfileForTest)
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	cfg := config.DefaultConfig()
+	cfg.ContextFiles = false
+	a := agent.NewAgentAt(cfg, filepath.Join(home, ".loop", "config.json"), nil, t.TempDir())
+	t.Cleanup(a.CancelLifetime)
+
+	buf := scrollback.NewScrollback(60, 10)
+	h := &ChatHistory{
+		a:             a,
+		buffer:        buf,
+		slashMenuOpen: true,
+		slashItems: []chrome.SlashCommandItem{
+			{Name: "/help", Description: "show help"},
+			{Name: "/config", Description: "open settings"},
+		},
+		slashSelected: 0,
+	}
+	orig := []string{"chat 1", "chat 2", "chat 3", "chat 4", "chat 5", "chat 6", "chat 7", "chat 8"}
+	got := h.decorateChatLocked(orig)
+	// Modal renders 1 header + 2 items + 1 bottom border = 4 rows at indices 4..7.
+	if h.slashMenuHeaderRow != 5 || h.slashMenuStartRow != 6 || h.slashMenuEndRow != 7 {
+		t.Fatalf("unexpected slash menu row bounds: header=%d start=%d end=%d", h.slashMenuHeaderRow, h.slashMenuStartRow, h.slashMenuEndRow)
+	}
+	// Backdrop rows above the modal must be dimmed (\x1b[2m).
+	for i := 0; i < 4; i++ {
+		if !strings.Contains(got[i], "\x1b[2m") {
+			t.Fatalf("expected dimmed backdrop on row %d, got %q", i, got[i])
+		}
+	}
+	// Modal rows must carry elevated background surface (\x1b[48;2;) and closing border.
+	for i := 4; i < len(got); i++ {
+		if !strings.Contains(got[i], "\x1b[48;2;") {
+			t.Fatalf("expected modal background fill on row %d, got %q", i, got[i])
+		}
+	}
+	if !strings.Contains(style.StripAnsi(got[len(got)-1]), "┴") {
+		t.Fatalf("expected bottom modal delimiter row, got %q", style.StripAnsi(got[len(got)-1]))
 	}
 }

@@ -123,7 +123,8 @@ func RenderInlinePanelRows(
 	maxStart := max(0, len(items)-visibleCount)
 	visibleStart = min(max(0, visibleStart), maxStart)
 
-	borderStyle := style.NewStyle().Foreground(theme.Border)
+	modalBg, selectedBg, modalBorder := ModalSurfaceColors(theme)
+	borderStyle := style.NewStyle().Foreground(modalBorder)
 	headerLabelStyle := style.NewStyle().Foreground(theme.Highlight).Bold(true)
 	counterStyle := style.NewStyle().Foreground(theme.TextMuted)
 	delStyle := style.NewStyle().Foreground(theme.Error)
@@ -235,8 +236,8 @@ func RenderInlinePanelRows(
 	numStyle := style.NewStyle().Foreground(theme.TextMuted)
 	selNumStyle := style.NewStyle().Foreground(theme.Primary).Bold(true)
 
-	rows := make([]string, 0, visibleCount+1)
-	rows = append(rows, headerLine)
+	rows := make([]string, 0, visibleCount+2)
+	rows = append(rows, PaintModalRow(headerLine, available, modalBg))
 	rowHits := make([]QueueMenuRowHit, 0, visibleCount)
 
 	delPlain := "[×]"
@@ -307,6 +308,10 @@ func RenderInlinePanelRows(
 			ItemID:    it.ID,
 			ItemKey:   it.Key,
 		}
+		rowBg := modalBg
+		if isSelected {
+			rowBg = selectedBg
+		}
 		if opts.AllowDelete {
 			textW := style.CellWidth(displayText)
 			gap := max(2, rightEdge-leadW-textW-delW)
@@ -316,16 +321,17 @@ func RenderInlinePanelRows(
 			} else if isSelected {
 				renderedDel = delSelStyle.Render(delPlain)
 			}
-			rows = append(rows, prefixRendered+statusRendered+numRendered+renderedText+strings.Repeat(" ", gap)+renderedDel)
+			rows = append(rows, PaintModalRow(prefixRendered+statusRendered+numRendered+renderedText+strings.Repeat(" ", gap)+renderedDel, available, rowBg))
 			delStart := leadW + textW + gap + 1
 			hit.DelStartCol = delStart
 			hit.DelEndCol = delStart + delW - 1
 		} else {
-			rows = append(rows, prefixRendered+statusRendered+numRendered+renderedText)
+			rows = append(rows, PaintModalRow(prefixRendered+statusRendered+numRendered+renderedText, available, rowBg))
 		}
 		rowHits = append(rowHits, hit)
 	}
 
+	rows = append(rows, PaintModalRow(borderStyle.Render(strings.Repeat("─", available)), available, modalBg))
 	layout.Rows = rows
 	layout.RowHits = rowHits
 	return layout

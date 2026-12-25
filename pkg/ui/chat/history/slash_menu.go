@@ -233,7 +233,7 @@ func (h *ChatHistory) shouldRenderSlashMenuLocked() bool {
 }
 
 func (h *ChatHistory) decorateSlashMenuLocked(rows []string) []string {
-	if !h.shouldRenderSlashMenuLocked() || len(rows) < 2 || h.buffer == nil {
+	if !h.shouldRenderSlashMenuLocked() || len(rows) < 3 || h.buffer == nil {
 		h.slashMenuHeaderRow = 0
 		h.slashMenuStartRow = 0
 		h.slashMenuEndRow = 0
@@ -242,8 +242,8 @@ func (h *ChatHistory) decorateSlashMenuLocked(rows []string) []string {
 	}
 	live := h.a.LiveSettings()
 	theme := style.ResolveConfiguredTheme(live.Theme, live.SyntaxTheme)
-	halfBudget := max(1, len(rows)/2-1)
-	maxVisible := min(slashMenuMaxVisible, min(halfBudget, max(1, len(rows)-1)))
+	halfBudget := max(1, len(rows)/2-2)
+	maxVisible := min(slashMenuMaxVisible, min(halfBudget, max(1, len(rows)-2)))
 	menuRows, visStart, visCount := chrome.RenderSlashMenuRows(
 		h.slashItems, h.slashTitle, h.slashSelected, h.slashScroll, h.buffer.Width, maxVisible, theme,
 	)
@@ -259,13 +259,17 @@ func (h *ChatHistory) decorateSlashMenuLocked(rows []string) []string {
 
 	out := slices.Clone(rows)
 	startIdx := len(out) - len(menuRows)
+	for i := 0; i < startIdx; i++ {
+		out[i] = style.DimBackdropRow(out[i])
+	}
 	for i, line := range menuRows {
 		out[startIdx+i] = line
 	}
-	// Terminal rows are 1-based; row 0 of menuRows is the header line, rows 1..visCount are items.
+	// Terminal rows are 1-based; row 0 is the header, rows 1..visCount are items,
+	// and the final row is the bottom modal border.
 	h.slashMenuHeaderRow = startIdx + 1
 	h.slashMenuStartRow = startIdx + 2
-	h.slashMenuEndRow = startIdx + len(menuRows)
+	h.slashMenuEndRow = startIdx + 1 + visCount
 	return out
 }
 
@@ -447,7 +451,7 @@ func (h *ChatHistory) handleSlashMenuHover(x, y int) (inside, clickable bool) {
 	if !h.shouldRenderSlashMenuLocked() || h.slashMenuStartRow <= 0 {
 		return false, false
 	}
-	if y < h.slashMenuHeaderRow || y > h.slashMenuEndRow {
+	if y < h.slashMenuHeaderRow || y > h.slashMenuEndRow+1 {
 		return false, false
 	}
 	if y >= h.slashMenuStartRow && y <= h.slashMenuEndRow {
@@ -490,7 +494,7 @@ func (h *ChatHistory) handleSlashMenuClick(x, y int) (handled bool, emit []byte)
 		ui.TerminalMu.Unlock()
 		return true, nil
 	}
-	if y == h.slashMenuHeaderRow {
+	if y == h.slashMenuHeaderRow || y == h.slashMenuEndRow+1 {
 		ui.TerminalMu.Unlock()
 		return true, nil
 	}
@@ -533,7 +537,7 @@ func (h *ChatHistory) handleSlashMenuWheel(delta int, x, y int) bool {
 	if !h.shouldRenderSlashMenuLocked() || h.slashMenuHeaderRow <= 0 {
 		return false
 	}
-	if y < h.slashMenuHeaderRow || y > h.slashMenuEndRow {
+	if y < h.slashMenuHeaderRow || y > h.slashMenuEndRow+1 {
 		return false
 	}
 	visCount := max(1, h.slashMenuEndRow-h.slashMenuStartRow+1)
